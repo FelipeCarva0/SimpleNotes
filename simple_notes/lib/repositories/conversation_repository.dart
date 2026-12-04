@@ -9,7 +9,6 @@ import '../storage/media_storage.dart';
 import '../security/password_crypto.dart';
 import 'new_message.dart';
 import 'tag_repository.dart';
-import 'dart:typed_data';
 import '../services/edit_draft_store.dart';
 
 class _DecryptedFields {
@@ -65,6 +64,150 @@ class ConversationRepository {
       db.conversations,
     )..where((c) => c.id.equals(id))).getSingleOrNull();
     return row == null ? null : _toModel(row);
+  }
+
+  /// Leitura bruta para backup. Não decifra nem transforma os campos cifrados.
+  Future<ConversationRow?> getConversationRowRaw(String id) async {
+    return (db.select(
+      db.conversations,
+    )..where((c) => c.id.equals(id))).getSingleOrNull();
+  }
+
+  Future<List<TagRow>> getTagRowsRaw(String conversationId) async {
+    return (db.select(
+      db.tags,
+    )..where((t) => t.conversationId.equals(conversationId))).get();
+  }
+
+  Future<List<MessageRow>> getMessageRowsRaw(String conversationId) async {
+    final query = db.select(db.messages)
+      ..where((m) => m.conversationId.equals(conversationId))
+      ..orderBy([(m) => OrderingTerm.asc(m.position)]);
+    return query.get();
+  }
+
+  /// Restaura um manifest como uma conversa totalmente nova.
+  ///
+  /// Gera novos ids, remapeia tags e mensagens, copia os arquivos extraídos
+  /// e grava conversas, tags e mensagens numa única transação.
+  Future<String> restoreBackup({
+    required Map<String, dynamic> conversation,
+    required List<Map<String, dynamic>> tags,
+    required List<Map<String, dynamic>> messages,
+    required List<String> missingFiles,
+    required Map<String, String> conversationIds,
+    required Map<String, String> tagIds,
+    required Map<String, String> messageIds,
+    required Map<String, File> extractedMedia,
+  }) async {
+    final oldConversationId = conversation['id'] as String;
+    final newConversationId = conversationIds[oldConversationId] ?? _uuid.v4();
+
+    final originalTitle = conversation['titulo'] as String;
+    var title = '$originalTitle (restaurada)';
+    var suffix = 2;
+    while (await (db.select(
+          db.conversations,
+        )..where((c) => c.titulo.equals(title))).getSingleOrNull() !=
+        null) {
+      title = '$originalTitle (restaurada $suffix)';
+      suffix++;
+    }
+
+    final copiedPaths = <String>[];
+    final messageFiles = <String, StoredMedia>{};
+    try {
+      for (final raw in messages) {
+        final messageId = raw['id'] as String;
+        if (missingFiles.contains(messageId)) continue;
+        final zipName = raw['arquivoZipName'] as String?;
+        final source = zipName == null ? null : extractedMedia[zipName];
+        if (source == null) continue;
+        if (!await source.exists()) continue;
+        final stored = await storage.saveFile(source, newConversationId);
+        copiedPaths.add(stored.relativePath);
+        messageFiles[messageId] = stored;
+      }
+
+      await db.transaction(() async {
+        await db
+            .into(db.conversations)
+            .insert(
+              ConversationsCompanion.insert(
+                id: newConversationId,
+                titulo: title,
+                criadoEm: DateTime.parse(conversation['criadoEm'] as String),
+                atualizadoEm: DateTime.parse(
+                  conversation['atualizadoEm'] as String,
+                ),
+                protegidoPorSenha: Value(
+                  conversation['protegidoPorSenha'] as bool? ?? false,
+                ),
+                senhaHash: Value(conversation['senhaHash'] as String?),
+                salt: Value(conversation['salt'] as String?),
+                rascunho: Value(conversation['rascunho'] as String? ?? ''),
+              ),
+            );
+
+        for (final raw in tags) {
+          final oldId = raw['id'] as String;
+          await db
+              .into(db.tags)
+              .insert(
+                TagsCompanion.insert(
+                  id: tagIds[oldId]!,
+                  conversationId: newConversationId,
+                  nome: raw['nome'] as String,
+                  cor: raw['cor'] as String,
+                ),
+              );
+        }
+
+        for (final raw in messages) {
+          final oldId = raw['id'] as String;
+          final oldTagId = raw['tagId'] as String?;
+          final stored = messageFiles[oldId];
+          final tipoIndex = raw['tipo'] as int;
+          final tipo = MessageType.values[tipoIndex];
+          await db
+              .into(db.messages)
+              .insert(
+                MessagesCompanion.insert(
+                  id: messageIds[oldId]!,
+                  conversationId: newConversationId,
+                  tagId: Value(oldTagId == null ? null : tagIds[oldTagId]),
+                  position: raw['position'] as int,
+                  tipo: Value(tipo),
+                  conteudoTexto: Value(raw['conteudoTexto'] as String?),
+                  arquivoPath: Value(stored?.relativePath),
+                  arquivoNomeOriginal: Value(
+                    raw['arquivoNomeOriginal'] as String?,
+                  ),
+                  arquivoNomeExibicao: Value(
+                    raw['arquivoNomeExibicao'] as String?,
+                  ),
+                  arquivoMimeType: Value(
+                    stored?.mimeType ?? raw['arquivoMimeType'] as String?,
+                  ),
+                  arquivoTamanhoBytes: Value(
+                    stored?.sizeBytes ?? raw['arquivoTamanhoBytes'] as int?,
+                  ),
+                  data: DateTime.parse(raw['data'] as String),
+                  dataEditadaManualmente: Value(
+                    raw['dataEditadaManualmente'] as bool? ?? false,
+                  ),
+                ),
+              );
+        }
+      });
+
+      return newConversationId;
+    } catch (_) {
+      for (final path in copiedPaths) {
+        await storage.delete(path);
+      }
+      rethrow;
+    }
   }
 
   Future<Conversation> create({required String titulo}) async {

@@ -1,0 +1,85 @@
+import 'dart:convert';
+
+const backupFormat = 'arquivo-backup';
+const backupFormatVersion = 1;
+
+bool isSafeEntryName(String name) {
+  if (name.isEmpty || name.startsWith('/') || name.startsWith(r'\')) {
+    return false;
+  }
+  if (RegExp(r'^[A-Za-z]:').hasMatch(name)) return false;
+  if (name.contains(r'\') || name.contains('\u0000')) return false;
+  final segments = name.split('/');
+  if (segments.any(
+    (segment) => segment.isEmpty || segment == '.' || segment == '..',
+  )) {
+    return false;
+  }
+  if (name == 'manifest.json') return true;
+  if (segments.length != 2 || segments.first != 'media') return false;
+  return !segments.last.contains(RegExp(r'[<>:"|?*\x00-\x1F]'));
+}
+
+Map<String, dynamic> validateBackupManifest(
+  Object? raw, {
+  required int appSchema,
+}) {
+  if (raw is! Map) throw const FormatException('manifest.json inválido.');
+  final map = Map<String, dynamic>.from(raw);
+  if (map['format'] != backupFormat) {
+    throw const FormatException('O arquivo não é um backup do SimpleNotes.');
+  }
+  final version = map['formatVersion'];
+  if (version is! int || version != backupFormatVersion) {
+    throw FormatException('Versão do backup não suportada: $version.');
+  }
+  final backupSchema = map['appSchema'];
+  if (backupSchema is! int || backupSchema < 1) {
+    throw const FormatException('appSchema inválido no backup.');
+  }
+  if (backupSchema > appSchema) {
+    throw FormatException(
+      'Este backup usa o schema $backupSchema, mais novo que o schema '
+      '$appSchema deste aplicativo.',
+    );
+  }
+  if (map['conversation'] is! Map ||
+      map['tags'] is! List ||
+      map['messages'] is! List ||
+      map['missingFiles'] is! List) {
+    throw const FormatException('Estrutura do manifest inválida.');
+  }
+  return map;
+}
+
+({
+  Map<String, String> conversations,
+  Map<String, String> tags,
+  Map<String, String> messages,
+})
+remapBackupIds(Map<String, dynamic> manifest, String Function() uuid) {
+  final conversation = Map<String, dynamic>.from(
+    manifest['conversation'] as Map,
+  );
+  final oldConversationId = conversation['id'] as String;
+
+  final conversationMap = <String, String>{oldConversationId: uuid()};
+  final tagMap = <String, String>{};
+  for (final raw in manifest['tags'] as List) {
+    final tag = Map<String, dynamic>.from(raw as Map);
+    final oldId = tag['id'] as String;
+    tagMap[oldId] = uuid();
+  }
+
+  final messageMap = <String, String>{};
+  for (final raw in manifest['messages'] as List) {
+    final message = Map<String, dynamic>.from(raw as Map);
+    final oldId = message['id'] as String;
+    messageMap[oldId] = uuid();
+  }
+
+  return (conversations: conversationMap, tags: tagMap, messages: messageMap);
+}
+
+Map<String, dynamic> decodeManifestBytes(List<int> bytes) =>
+    jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;

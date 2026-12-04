@@ -1,0 +1,62 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:simple_notes/backup/backup_manifest.dart';
+
+void main() {
+  test('aceita nomes seguros e rejeita zip-slip', () {
+    expect(isSafeEntryName('manifest.json'), isTrue);
+    expect(isSafeEntryName('media/foto.jpg'), isTrue);
+    expect(isSafeEntryName('../arquivo.zip'), isFalse);
+    expect(isSafeEntryName(r'..\arquivo.zip'), isFalse);
+    expect(isSafeEntryName('/tmp/arquivo.zip'), isFalse);
+    expect(isSafeEntryName(r'C:\tmp\arquivo.zip'), isFalse);
+    expect(isSafeEntryName('media/../foto.jpg'), isFalse);
+  });
+
+  test('valida formato e schema', () {
+    final manifest = {
+      'format': 'arquivo-backup',
+      'formatVersion': 1,
+      'appSchema': 4,
+      'conversation': {'id': 'c1'},
+      'tags': <dynamic>[],
+      'messages': <dynamic>[],
+      'missingFiles': <dynamic>[],
+    };
+    expect(validateBackupManifest(manifest, appSchema: 4), equals(manifest));
+    expect(
+      () => validateBackupManifest({
+        ...manifest,
+        'format': 'outro',
+      }, appSchema: 4),
+      throwsFormatException,
+    );
+    expect(
+      () => validateBackupManifest({...manifest, 'appSchema': 5}, appSchema: 4),
+      throwsFormatException,
+    );
+  });
+
+  test('remapeia ids de conversa, tags e mensagens', () {
+    final manifest = {
+      'conversation': {'id': 'old-conv'},
+      'tags': [
+        {'id': 'old-tag'},
+      ],
+      'messages': [
+        {'id': 'old-msg'},
+      ],
+    };
+    var i = 0;
+    final mapped = remapBackupIds(manifest, () => 'new-${++i}');
+    expect(mapped.conversations['old-conv'], 'new-1');
+    expect(mapped.tags['old-tag'], 'new-2');
+    expect(mapped.messages['old-msg'], 'new-3');
+  });
+
+  test('decodifica manifest JSON', () {
+    final bytes = utf8.encode('{"format":"arquivo-backup"}');
+    expect(decodeManifestBytes(bytes)['format'], 'arquivo-backup');
+  });
+}

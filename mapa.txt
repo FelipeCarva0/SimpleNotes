@@ -1,6 +1,6 @@
 ================================================================================
 MAPA DO PROJETO — ARQUIVO (pasta: simple_notes) — Flutter
-Spec: v5.5 | Schema drift: v4 | Estado: Sprint 10 concluída
+Spec: v5.5 | Schema drift: v4 | Estado: Sprint 12 concluída
 ================================================================================
 Objetivo deste arquivo: referência rápida para localizar onde alterar sem reler
 o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
@@ -25,7 +25,8 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   record, video_thumbnail, open_filex, scrollable_positioned_list, mime, uuid,
   cryptography (Sprint 5), share_plus 12.0.2 (Sprint 7), video_player e pdfrx
   (Sprint 9), flutter_markdown_plus, flutter_highlight, flutter_svg (Sprint 9),
-  local_auth (Sprint 10 — via FlutterFragmentActivity).
+  local_auth (Sprint 10 — via FlutterFragmentActivity), archive 4.1.0
+  (Sprint 12 — backup ZIP).
   REMOVIDO na Sprint 10: receive_sharing_intent 1.8.0 (substituído por
   MethodChannels nativos).
 - Locale fixo pt_BR. Tema Material3 seed indigo.
@@ -40,6 +41,8 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   `arquivo/open_with`). Temporários de ENTRADA em <cache>/share_in/<uuid>/ e
   de "Abrir com" em <cache>/open_with/<uuid>/ — apagados no fluxo e varridos
   na abertura, antes do payload inicial.
+- Sprint 12: backup/restauração de uma conversa em ZIP. Temporários em
+  <docs>/share_tmp/ e <cache>/restore_tmp/<uuid>/; varredura na abertura.
 
 --------------------------------------------------------------------------------
 1. ESTRUTURA DE DIRETÓRIOS (real)

@@ -3,6 +3,7 @@ package com.example.simple_notes
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -63,6 +64,26 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         shareChannel = share
+
+        val storage = MethodChannel(messenger, "simple_notes/storage")
+        storage.setMethodCallHandler { call, result ->
+            if (call.method == "getAvailableBytes") {
+                try {
+                    val stat = StatFs(applicationContext.filesDir.absolutePath)
+                    val available = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+                        stat.availableBytes
+                    } else {
+                        @Suppress("DEPRECATION")
+                        stat.availableBlocksLong * stat.blockSizeLong
+                    }
+                    result.success(available)
+                } catch (e: Exception) {
+                    result.error("storage_error", e.message, null)
+                }
+            } else {
+                result.notImplemented()
+            }
+        }
     }
 
     // App já aberto (launchMode singleTask).

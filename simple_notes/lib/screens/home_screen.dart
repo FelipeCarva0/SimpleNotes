@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
+import 'dart:io';
 import '../models/conversation.dart';
 import '../providers/conversation_providers.dart';
 import '../providers/security_providers.dart';
@@ -9,6 +11,7 @@ import 'chat_screen.dart';
 import '../widgets/password_change_dialog.dart';
 import '../widgets/password_setup_dialog.dart';
 import '../widgets/unlock_dialog.dart';
+import '../services/backup_service.dart';
 
 /// RF06 — tela inicial: lista de todas as Conversas, com busca por título
 /// (RF06.1) e o CRUD de Conversa (RF01).
@@ -31,6 +34,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// Anti-reentrância do handler "Biometria" (não deixa abrir dois
   /// diálogos do menu em sequência antes do primeiro fechar).
   bool _biometricBusy = false;
+  int _backupCurrent = 0;
+  int _backupTotal = 0;
+  bool _backupCancelled = false;
+  bool _backupDialogShown = false;
 
   @override
   void dispose() {
@@ -334,10 +341,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
 
       // Ativar.
-      final ok = await bio.enable(
-        conversationId: conversation.id,
-        key: key,
-      );
+      final ok = await bio.enable(conversationId: conversation.id, key: key);
       if (!mounted) return;
       _showSnack(
         ok
@@ -346,6 +350,125 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     } finally {
       _biometricBusy = false;
+    }
+  }
+
+  Future<void> _backupConversation(Conversation conversation) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Fazer backup'),
+        content: const Text(
+          'A mídia será exportada em claro dentro do arquivo ZIP. '
+          'Guarde o backup em um local seguro.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    final repo = ref.read(conversationRepositoryProvider);
+    if (conversation.protegidoPorSenha && !repo.isUnlocked(conversation.id)) {
+      final outcome = await runUnlockFlow(
+        context: context,
+        conversationId: conversation.id,
+        conversationTitle: conversation.titulo,
+        repo: repo,
+        bio: ref.read(biometricUnlockProvider),
+      );
+      if (!mounted) return;
+      if (outcome != UnlockOutcome.unlockedByBiometric &&
+          outcome != UnlockOutcome.unlockedByPassword) {
+        return;
+      }
+    }
+
+    _backupCurrent = 0;
+    _backupTotal = 0;
+    _backupCancelled = false;
+    _backupDialogShown = true;
+    void Function(VoidCallback)? dialogProgress;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          dialogProgress = setDialogState;
+          return AlertDialog(
+            title: const Text('Criando backup'),
+            content: Text(
+              _backupTotal == 0
+                  ? 'Preparando...'
+                  : '$_backupCurrent de $_backupTotal',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  _backupCancelled = true;
+                  _backupDialogShown = false;
+                  Navigator.pop(dialogContext);
+                },
+                child: const Text('Cancelar'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    try {
+      await ref
+          .read(backupServiceProvider)
+          .exportConversation(
+            conversation.id,
+            onProgress: (current, total) {
+              _backupCurrent = current;
+              _backupTotal = total;
+              if (mounted) setState(() {});
+              dialogProgress?.call(() {});
+            },
+            isCancelled: () => _backupCancelled,
+          );
+      if (mounted && _backupDialogShown) {
+        _backupDialogShown = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      _showSnack('Backup criado.');
+    } on BackupCancelled {
+      if (mounted) _showSnack('Backup cancelado.');
+    } catch (e) {
+      if (mounted) _showSnack('Não foi possível criar o backup: $e');
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['zip'],
+      withData: false,
+    );
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    final path = picked.files.single.path;
+    if (path == null) return;
+
+    try {
+      await ref.read(backupServiceProvider).restoreBackup(File(path));
+      if (!mounted) return;
+      ref.invalidate(conversationsStreamProvider);
+      _showSnack('Backup restaurado como nova conversa.');
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack('Não foi possível restaurar o backup: $e');
     }
   }
 
@@ -361,6 +484,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return AppBar(
         title: const Text('Arquivo'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.restore),
+            tooltip: 'Restaurar backup',
+            onPressed: _restoreBackup,
+          ),
           IconButton(
             icon: const Icon(Icons.search),
             tooltip: 'Buscar conversa',
@@ -436,6 +564,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       onChangePassword: _changeConversationPassword,
                       onUnprotect: _unprotectConversation,
                       onBiometric: _onBiometricPressed,
+                      onBackup: _backupConversation,
                     );
                   },
                 );
@@ -464,6 +593,7 @@ class _ConversationTile extends StatelessWidget {
   final Future<void> Function(Conversation) onChangePassword;
   final Future<void> Function(Conversation) onUnprotect;
   final Future<void> Function(Conversation) onBiometric;
+  final Future<void> Function(Conversation) onBackup;
 
   const _ConversationTile({
     required this.conversation,
@@ -474,6 +604,7 @@ class _ConversationTile extends StatelessWidget {
     required this.onChangePassword,
     required this.onUnprotect,
     required this.onBiometric,
+    required this.onBackup,
   });
 
   @override
@@ -503,10 +634,13 @@ class _ConversationTile extends StatelessWidget {
               onBiometric(conversation);
             case 'unprotect':
               onUnprotect(conversation);
+            case 'backup':
+              onBackup(conversation);
           }
         },
         itemBuilder: (context) => [
           const PopupMenuItem(value: 'rename', child: Text('Renomear')),
+          const PopupMenuItem(value: 'backup', child: Text('Fazer backup')),
           if (!protected)
             const PopupMenuItem(value: 'protect', child: Text('Definir senha')),
           if (protected) ...[

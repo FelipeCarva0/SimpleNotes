@@ -30,6 +30,12 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
     }
 
     try {
+      await ref.read(backupServiceProvider).cleanupOrphans();
+    } catch (e) {
+      debugPrint('Falha na limpeza de temporarios de backup: $e');
+    }
+
+    try {
       await EditDraftStore.sweep(
         ref.read(conversationRepositoryProvider).existingMessageIds,
       );
