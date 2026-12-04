@@ -99,6 +99,7 @@ class ConversationRepository {
     required Map<String, String> tagIds,
     required Map<String, String> messageIds,
     required Map<String, File> extractedMedia,
+    required void Function(int current, int total)? onProgress,
   }) async {
     final oldConversationId = conversation['id'] as String;
     final newConversationId = conversationIds[oldConversationId] ?? _uuid.v4();
@@ -117,16 +118,25 @@ class ConversationRepository {
     final copiedPaths = <String>[];
     final messageFiles = <String, StoredMedia>{};
     try {
+      final fileCount = messages
+          .where((raw) => raw['arquivoZipName'] is String)
+          .length;
+      var copiedCount = 0;
       for (final raw in messages) {
         final messageId = raw['id'] as String;
-        if (missingFiles.contains(messageId)) continue;
         final zipName = raw['arquivoZipName'] as String?;
-        final source = zipName == null ? null : extractedMedia[zipName];
-        if (source == null) continue;
-        if (!await source.exists()) continue;
-        final stored = await storage.saveFile(source, newConversationId);
-        copiedPaths.add(stored.relativePath);
-        messageFiles[messageId] = stored;
+        if (zipName == null) continue;
+        if (missingFiles.contains(messageId)) {
+          onProgress?.call(++copiedCount, fileCount);
+          continue;
+        }
+        final source = extractedMedia[zipName];
+        if (source != null && await source.exists()) {
+          final stored = await storage.saveFile(source, newConversationId);
+          copiedPaths.add(stored.relativePath);
+          messageFiles[messageId] = stored;
+        }
+        onProgress?.call(++copiedCount, fileCount);
       }
 
       await db.transaction(() async {
@@ -186,9 +196,10 @@ class ConversationRepository {
                   arquivoNomeExibicao: Value(
                     raw['arquivoNomeExibicao'] as String?,
                   ),
-                  arquivoMimeType: Value(
-                    stored?.mimeType ?? raw['arquivoMimeType'] as String?,
-                  ),
+                  // Os metadados de conversas protegidas já estão cifrados
+                  // no manifest. Não substitua o MIME cifrado pelo inferido
+                  // do arquivo, que faria a descriptografia falhar ao abrir.
+                  arquivoMimeType: Value(raw['arquivoMimeType'] as String?),
                   arquivoTamanhoBytes: Value(
                     stored?.sizeBytes ?? raw['arquivoTamanhoBytes'] as int?,
                   ),

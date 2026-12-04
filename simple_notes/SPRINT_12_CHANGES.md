@@ -15,6 +15,14 @@
 - UI na Home com "Fazer backup" no menu da conversa e "Restaurar backup" no AppBar.
 - Canal Android `simple_notes/storage/getAvailableBytes` usa `StatFs`.
 - Varredura de `share_tmp` e `restore_tmp` na abertura.
+- Restauração de anexos protegidos preserva o MIME cifrado do manifest; uma
+  descriptografia de regressão confirma que a conversa restaurada abre.
+- Leitura e extração do ZIP ocorrem em isolate e escrevem cada entrada em
+  streaming, sem materializar arquivos grandes em memória.
+- A restauração mostra progresso e aviso para não fechar/interromper o app;
+  o fluxo não oferece cancelamento durante a gravação.
+- A checagem de espaço usa o total descomprimido das mídias e considera a
+  cópia temporária e a cópia final.
 
 ## Arquivos principais
 
@@ -26,6 +34,7 @@
 - `lib/providers/conversation_providers.dart`
 - `android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt`
 - `test/backup/manifest_test.dart`
+- `test/backup/restore_protected_test.dart`
 
 ## Smoke manual
 
@@ -39,3 +48,5 @@
 6. Testar ZIP com entrada `../arquivo.txt` e schema mais novo; ambos devem ser
    recusados.
 7. Confirmar que temporários de backup/restauração não permanecem após o fluxo.
+8. Restaurar um backup grande e confirmar que o progresso permanece visível
+   durante a extração e cópia dos arquivos.

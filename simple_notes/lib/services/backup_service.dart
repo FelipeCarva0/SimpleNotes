@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -15,6 +17,120 @@ import '../storage/media_storage.dart';
 
 class BackupCancelled implements Exception {
   const BackupCancelled();
+}
+
+class BackupRestoreProgress {
+  final String message;
+  final int current;
+  final int total;
+
+  const BackupRestoreProgress({
+    required this.message,
+    this.current = 0,
+    this.total = 0,
+  });
+
+  double? get fraction => total <= 0 ? null : current / total;
+}
+
+Future<void> _extractBackupZip(Map<String, Object> args) async {
+  final sendPort = args['sendPort']! as SendPort;
+  final inputPath = args['inputPath']! as String;
+  final outputDir = args['outputDir']! as String;
+  final manifestPath = args['manifestPath']! as String;
+  final maxManifestBytes = args['maxManifestBytes']! as int;
+  final input = InputFileStream(inputPath);
+  try {
+    final archive = ZipDecoder().decodeStream(input);
+    final entries = archive.files;
+    for (final entry in entries) {
+      if (!isSafeEntryName(entry.name)) {
+        throw FormatException('Entrada ZIP insegura: ${entry.name}');
+      }
+      if (!entry.isFile) {
+        throw FormatException('Entrada ZIP inesperada: ${entry.name}');
+      }
+      if (entry.name == 'manifest.json' && entry.size > maxManifestBytes) {
+        throw const FormatException(
+          'O manifesto do backup é grande demais para ser processado.',
+        );
+      }
+    }
+
+    final manifestEntries = entries
+        .where((entry) => entry.name == 'manifest.json')
+        .toList();
+    if (manifestEntries.length != 1) {
+      throw const FormatException(
+        'O ZIP deve conter exatamente um manifest.json.',
+      );
+    }
+    final mediaEntries = entries
+        .where((entry) => entry.name.startsWith('media/'))
+        .toList();
+    final duplicateNames = mediaEntries
+        .map((entry) => entry.name.substring('media/'.length))
+        .toSet();
+    if (duplicateNames.length != mediaEntries.length) {
+      throw const FormatException('O ZIP contém nomes de mídia duplicados.');
+    }
+
+    final mediaBytes = mediaEntries.fold<int>(
+      0,
+      (total, entry) => total + entry.size,
+    );
+    final manifestSize = manifestEntries.single.size;
+
+    final control = ReceivePort();
+    sendPort.send({
+      'type': 'started',
+      'mediaCount': mediaEntries.length,
+      'entryCount': entries.length,
+      'mediaBytes': mediaBytes,
+      'manifestBytes': manifestSize,
+      'controlPort': control.sendPort,
+    });
+    final allowExtraction = await control.first;
+    control.close();
+    if (allowExtraction != true) {
+      throw const FileSystemException(
+        'Espaço insuficiente para restaurar o backup.',
+      );
+    }
+
+    final manifestOut = OutputFileStream(manifestPath);
+    manifestEntries.single.writeContent(manifestOut);
+    manifestOut.closeSync();
+
+    for (var i = 0; i < mediaEntries.length; i++) {
+      final entry = mediaEntries[i];
+      final fileName = entry.name.substring('media/'.length);
+      final dest = File(p.join(outputDir, fileName));
+      final out = OutputFileStream(dest.path);
+      entry.writeContent(out);
+      out.closeSync();
+      sendPort.send({
+        'type': 'progress',
+        'current': i + 1,
+        'total': mediaEntries.length,
+      });
+    }
+
+    sendPort.send({
+      'type': 'done',
+      'files': mediaEntries
+          .map((entry) => entry.name.substring('media/'.length))
+          .toList(),
+    });
+  } catch (error, stackTrace) {
+    sendPort.send({
+      'type': 'error',
+      'message': error.toString(),
+      'stackTrace': stackTrace.toString(),
+    });
+  } finally {
+    input.closeSync();
+  }
 }
 
 class BackupService {
@@ -33,6 +149,7 @@ class BackupService {
   static const _storageChannel = MethodChannel('simple_notes/storage');
   static const _shareTmp = 'share_tmp';
   static const _restoreTmp = 'restore_tmp';
+  static const _maxManifestBytes = 16 * 1024 * 1024;
   final _uuid = const Uuid();
 
   Future<int?> availableBytes() async {
@@ -197,45 +314,121 @@ class BackupService {
     }
   }
 
-  Future<String> restoreBackup(File zip) async {
+  Future<String> restoreBackup(
+    File zip, {
+    required void Function(BackupRestoreProgress progress) onProgress,
+  }) async {
     final cache = await getApplicationCacheDirectory();
     final restoreDir = Directory(p.join(cache.path, _restoreTmp, _uuid.v4()));
     await restoreDir.create(recursive: true);
 
     try {
-      await _ensureRestoreSpace(await zip.length() * 2);
+      onProgress(
+        const BackupRestoreProgress(message: 'Verificando espaço livre...'),
+      );
+      onProgress(
+        const BackupRestoreProgress(message: 'Lendo estrutura do backup...'),
+      );
 
-      final input = InputFileStream(zip.path);
-      final archive = ZipDecoder().decodeStream(input);
-      await input.close();
+      final manifestFile = File(p.join(restoreDir.path, 'manifest.json'));
+      final mediaDir = Directory(p.join(restoreDir.path, 'media'));
+      await mediaDir.create(recursive: true);
+      final messagePort = ReceivePort();
+      final errors = ReceivePort();
+      final exit = ReceivePort();
+      final result = Completer<List<String>>();
 
-      final manifestEntry = archive.findFile('manifest.json');
-      if (manifestEntry == null) {
-        throw const FormatException('manifest.json não encontrado.');
+      messagePort.listen((message) {
+        if (message is! Map) return;
+        switch (message['type']) {
+          case 'started':
+            final controlPort = message['controlPort'] as SendPort;
+            unawaited(() async {
+              try {
+                final requiredBytes =
+                    (message['mediaBytes'] as int) * 2 +
+                    (message['manifestBytes'] as int);
+                await _ensureRestoreSpace(requiredBytes);
+                onProgress(
+                  BackupRestoreProgress(
+                    message: 'Extraindo arquivos do backup...',
+                    total: message['mediaCount'] as int,
+                  ),
+                );
+                controlPort.send(true);
+              } catch (error) {
+                controlPort.send(false);
+                if (!result.isCompleted) result.completeError(error);
+              }
+            }());
+          case 'progress':
+            onProgress(
+              BackupRestoreProgress(
+                message: 'Extraindo arquivos do backup...',
+                current: message['current'] as int,
+                total: message['total'] as int,
+              ),
+            );
+          case 'done':
+            if (!result.isCompleted) {
+              result.complete((message['files'] as List).cast<String>());
+            }
+          case 'error':
+            if (!result.isCompleted) {
+              result.completeError(
+                FormatException(message['message'] as String),
+              );
+            }
+        }
+      });
+      errors.listen((error) {
+        if (!result.isCompleted) {
+          result.completeError(StateError('Falha ao ler o ZIP: $error'));
+        }
+      });
+      exit.listen((_) {
+        if (!result.isCompleted) {
+          result.completeError(
+            StateError('O processamento do ZIP foi interrompido.'),
+          );
+        }
+      });
+
+      List<String> fileNames;
+      try {
+        await Isolate.spawn(
+          _extractBackupZip,
+          {
+            'sendPort': messagePort.sendPort,
+            'inputPath': zip.path,
+            'outputDir': mediaDir.path,
+            'manifestPath': manifestFile.path,
+            'maxManifestBytes': _maxManifestBytes,
+          },
+          onError: errors.sendPort,
+          onExit: exit.sendPort,
+        );
+        fileNames = await result.future;
+      } finally {
+        messagePort.close();
+        errors.close();
+        exit.close();
       }
 
-      final manifestBytes = manifestEntry.readBytes();
-      if (manifestBytes == null) {
-        throw const FormatException('manifest.json vazio ou ilegível.');
+      if (await manifestFile.length() > _maxManifestBytes) {
+        throw const FormatException(
+          'O manifesto do backup é grande demais para ser processado.',
+        );
       }
+      final manifestBytes = await manifestFile.readAsBytes();
       final manifest = validateBackupManifest(
-        decodeManifestBytes(Uint8List.fromList(manifestBytes)),
+        decodeManifestBytes(manifestBytes),
         appSchema: db.schemaVersion,
       );
 
       final extractedMedia = <String, File>{};
-      for (final entry in archive.files) {
-        final name = entry.name;
-        if (!isSafeEntryName(name)) {
-          throw FormatException('Entrada ZIP insegura: $name');
-        }
-        if (name == 'manifest.json') continue;
-        if (!name.startsWith('media/')) continue;
-        final bytes = entry.readBytes();
-        if (bytes == null) continue;
-        final dest = File(p.join(restoreDir.path, p.basename(name)));
-        await dest.writeAsBytes(bytes, flush: true);
-        extractedMedia[p.basename(name)] = dest;
+      for (final name in fileNames) {
+        extractedMedia[name] = File(p.join(mediaDir.path, name));
       }
 
       final mapped = remapBackupIds(manifest, _uuid.v4);
@@ -250,6 +443,12 @@ class BackupService {
           .toSet()
           .toList();
 
+      onProgress(
+        BackupRestoreProgress(
+          message: 'Gravando conversa e copiando mídia...',
+          total: extractedMedia.length,
+        ),
+      );
       final restoredId = await repo.restoreBackup(
         conversation: Map<String, dynamic>.from(
           manifest['conversation'] as Map,
@@ -261,6 +460,22 @@ class BackupService {
         tagIds: mapped.tags,
         messageIds: mapped.messages,
         extractedMedia: extractedMedia,
+        onProgress: (current, total) {
+          onProgress(
+            BackupRestoreProgress(
+              message: 'Copiando mídia para a biblioteca...',
+              current: current,
+              total: total,
+            ),
+          );
+        },
+      );
+      onProgress(
+        const BackupRestoreProgress(
+          message: 'Finalizando restauração...',
+          current: 1,
+          total: 1,
+        ),
       );
       return restoredId;
     } finally {

@@ -461,12 +461,70 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final path = picked.files.single.path;
     if (path == null) return;
 
+    var progress = const BackupRestoreProgress(
+      message: 'Preparando restauração...',
+    );
+    StateSetter? updateProgress;
+    var progressDialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          updateProgress = setDialogState;
+          return PopScope(
+            canPop: false,
+            child: AlertDialog(
+              title: const Text('Restaurando backup'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'A restauração está em andamento. Não feche o aplicativo '
+                    'nem interrompa este processo.',
+                  ),
+                  const SizedBox(height: 20),
+                  LinearProgressIndicator(value: progress.fraction),
+                  const SizedBox(height: 12),
+                  Text(progress.message),
+                  if (progress.total > 0) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '${progress.current} de ${progress.total}',
+                      textAlign: TextAlign.end,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
     try {
-      await ref.read(backupServiceProvider).restoreBackup(File(path));
+      await ref
+          .read(backupServiceProvider)
+          .restoreBackup(
+            File(path),
+            onProgress: (next) {
+              progress = next;
+              updateProgress?.call(() {});
+            },
+          );
+      if (mounted && progressDialogOpen) {
+        progressDialogOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
       if (!mounted) return;
       ref.invalidate(conversationsStreamProvider);
       _showSnack('Backup restaurado como nova conversa.');
     } catch (e) {
+      if (mounted && progressDialogOpen) {
+        progressDialogOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
       if (!mounted) return;
       _showSnack('Não foi possível restaurar o backup: $e');
     }
