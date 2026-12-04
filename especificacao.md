@@ -1,6 +1,6 @@
 # Especificação da Aplicação — Arquivo
 
-**Versão:** 5.5
+**Versão:** 6.0
 **Plataforma:** Mobile (Flutter)
 
 > **Nota de versão (5.0 → 5.1) — decisões confirmadas:** (1) cada Mensagem
@@ -69,6 +69,15 @@
 > é descartada. **Nenhuma alteração de schema** (continua v4) e nenhuma
 > permissão nova; `INTERNET` continua ausente no release. Foram
 > acrescentados os invariantes 38–43 e alterado o 32.
+
+> **Nota de versão (5.5 → 6.0) — Sprints 11–16 entregues:** RF15 a RF18
+> cobrem edição de arquivos de texto, backup/restauração, envelopes e
+> calendário com lembretes locais. O schema evoluiu de v4 para v6: v5
+> adiciona `Messages.envelopeId`; v6 cria `CalendarMarks` e
+> `MarkReminders`. Conversas podem conter envelopes aninhados e marcações
+> recorrentes. Backups de conversa estão no formato 3; incluem marcações e
+> lembretes vinculados, mas não marcações avulsas nem o vínculo biométrico
+> do aparelho. Foram acrescentados os invariantes 44–61.
 ---
 
 ## Visão geral
@@ -92,6 +101,11 @@ data original e/ou levar a tag, e com aviso de rebaixamento de segurança se
 a origem for protegida e o destino não); **compartilhar para outros apps**
 via share sheet do Android; e **receber compartilhamento** de outros apps,
 escolhendo a Conversa de destino.
+
+Nas versões 6.0, o usuário também pode editar arquivos de texto compatíveis,
+criar e restaurar backups ZIP de conversas, organizar mensagens em envelopes
+aninhados e marcar mensagens ou datas no calendário com recorrência e
+lembretes locais. O aplicativo continua funcionando offline.
 
 ---
 
@@ -412,6 +426,67 @@ outros apps (gerenciador de arquivos, e-mail, mensageiros).
 - A cópia temporária é apagada ao fechar o visualizador e varrida na
   abertura do app.
 - Funciona com o app frio e aberto (`onNewIntent`).
+
+### RF15 (novo em 6.0) — Edição de arquivos de texto
+O usuário pode editar anexos textuais compatíveis dentro do aplicativo,
+separadamente do visualizador, com desfazer/refazer e confirmação ao sair
+com alterações não salvas. Markdown oferece alternância entre edição e
+visualização; arquivos de código são editados em texto monoespaçado.
+
+- A edição preserva BOM UTF-8, CRLF/LF e a quebra de linha final.
+- Arquivos acima de 1 MB, com UTF-8 inválido ou identificados como binários
+  não são editados; o usuário recebe um aviso e pode abrir o arquivo em outro
+  aplicativo.
+- Rascunhos são salvos automaticamente e recuperáveis; bloquear uma conversa
+  protegida salva o rascunho e fecha o editor sem alterar o arquivo original.
+- Salvar substitui atomicamente os bytes do anexo e atualiza seu tamanho,
+  sem alterar data, posição, tag ou atividade da conversa.
+- Edição de RTF, CSV/TSV, PDF e mídia não faz parte deste requisito.
+
+### RF16 (novo em 6.0) — Backup e restauração de conversas
+O usuário pode exportar uma conversa para ZIP e restaurá-la como uma nova
+conversa. O backup preserva mensagens, anexos, tags, envelopes e marcações
+ligadas, com ids remapeados na restauração.
+
+- Conversas protegidas precisam ser desbloqueadas para exportação. Os campos
+  cifrados são preservados como estão no banco; a mídia incluída no ZIP fica
+  em claro e isso é avisado antes da exportação. A biometria do aparelho não
+  é restaurada.
+- O formato 3 registra o schema de origem, marcações e lembretes vinculados.
+  Marcações avulsas não pertencem ao backup de uma conversa.
+- A restauração valida formato e schema, rejeita entradas inseguras (zip-slip)
+  e backups de schema mais novo, verifica espaço disponível e grava os dados
+  atomicamente. Arquivos ausentes são restaurados como indisponíveis.
+- Exportação/restauração mostram progresso e permitem cancelar quando
+  aplicável; temporários são removidos ao final e limpos na inicialização.
+
+### RF17 (novo em 6.0) — Envelopes
+O usuário pode organizar mensagens e anexos dentro de envelopes aninhados,
+navegar pela árvore, pesquisar na conversa inteira e mover itens entre
+contêineres.
+
+- Envelopes são mensagens do tipo `envelope`; `envelopeId` identifica o
+  envelope pai. Envelopes não são anexos e não podem conter a si mesmos ou
+  seus descendentes.
+- Mover, retirar, transferir, esvaziar, copiar/duplicar e excluir seguem as
+  opções de origem e posição da Sprint 14. Exclusões removem a subárvore e
+  seus arquivos físicos.
+- Backup e restauração preservam a árvore e remapeiam os vínculos.
+- Encaminhar ou compartilhar uma subárvore de envelope ainda não é suportado.
+
+### RF18 (novo em 6.0) — Calendário e lembretes
+O usuário pode criar marcações avulsas ou vinculadas a mensagens, escolher
+data/hora e navegar do calendário até a mensagem original. Marcações podem
+ser diárias, semanais, mensais ou anuais, com término e exceções.
+
+- A lista e os detalhes usam a prévia da mensagem ou o nome do arquivo. O
+  conteúdo de conversas protegidas só aparece após desbloqueio.
+- Lembretes são locais; marcações sem horário usam o horário padrão
+  configurável. O aplicativo solicita as permissões necessárias e usa
+  agendamento inexato quando alarmes exatos não estão disponíveis.
+- Notificações de conversas protegidas são genéricas e privadas. Alterações
+  e exclusões de marcações atualizam ou cancelam os lembretes.
+- Backup de conversa inclui as marcações e lembretes vinculados.
 ---
 
 ## Requisitos não funcionais
@@ -468,9 +543,10 @@ Conversa (antiga Página)
 Mensagem (antiga Linha, generalizada)
 - id
 - conversa_id
+- envelope_id (nullable — FK para a Mensagem que representa o envelope pai)
 - tag_id (nullable — no máximo uma Tag por Mensagem)
 - position (posição de envio dentro da conversa; ESPARSA — gaps de 1000)
-- tipo (enum: texto | imagem | video | audio | documento)
+- tipo (enum: texto | imagem | video | audio | documento | envelope)
 - conteudo_texto (nullable — usado quando tipo = texto)
 - arquivo_path (nullable — caminho local RELATIVO do arquivo físico)
 - arquivo_nome_original (nullable)
@@ -485,6 +561,21 @@ Tag
 - conversa_id (FK — a Tag pertence a uma Conversa)
 - nome
 - cor (hex)
+
+CalendarMark
+- id
+- titulo / descricao (nullable — não persistidos em marcações ligadas a
+  conversas protegidas)
+- data / hora_minutos?
+- conversation_id? / message_id? (nulos em marcações avulsas)
+- recurrencia_tipo / recurrencia_intervalo / recurrencia_dias
+- recurrencia_ate? / recurrencia_count? / excecoes (JSON)
+- criado_em
+
+MarkReminder
+- id
+- mark_id (FK para CalendarMark)
+- offset_minutos
 ```
 
 `Mensagem.tag_id` é uma FK simples (1:N — uma Tag pode estar em várias
@@ -496,14 +587,15 @@ O conteúdo de uma Conversa é reconstruído ordenando as Mensagens por
 sobre seu `id`. O rascunho continua persistido separadamente, sem afetar as
 Mensagens já enviadas.
 
-**Nenhuma alteração de schema em 5.2.** O schema drift continua **v4**. As
-novas operações (inserção em lote, encaminhamento, importação, recepção de
-compartilhamento) usam as tabelas existentes.
+O schema Drift atual é **v6**. A migração v4→v5 adiciona
+`Messages.envelope_id`; a migração v5→v6 cria `CalendarMarks` e
+`MarkReminders`. Migrações usam blocos `if (from < N)` e preservam os dados
+anteriores; a restauração continua aceitando backups de formatos anteriores.
 
-### Invariantes (v5.2)
+### Invariantes (v6.0)
 
-Os invariantes 1–14 da v5.1 continuam válidos. A v5.2 acrescenta os
-seguintes (numeração contínua):
+Os invariantes 1–46 das versões anteriores continuam válidos. A lista abaixo
+consolida os itens 15–61; os itens 47–61 foram acrescentados na versão 6.0.
 
 15. Encaminhar gera **novo `id`** e **novo arquivo físico** por mensagem;
     nenhum arquivo é referenciado por mais de uma Mensagem.
@@ -543,7 +635,7 @@ seguintes (numeração contínua):
 28. Excluir uma Conversa **não afeta** mensagens encaminhadas para outras
     Conversas (cópia física independente, invariante 15).
 
-    29. Ativar biometria exige a chave na sessão (`unlockedKeyOrNull`);
+29. Ativar biometria exige a chave na sessão (`unlockedKeyOrNull`);
     nunca guarda a chave sem que o usuário tenha provado a senha nesta
     execução.
 30. Senha e biometria são portas **independentes**; remover uma não
@@ -583,6 +675,32 @@ seguintes (numeração contínua):
     arquivos recebidos.
 43. `dispose()` de qualquer `State` não usa `ref` (Riverpod 2.x lança
     exceção); dependências necessárias são guardadas no `initState`.
+44. `MainActivity` estende `FlutterFragmentActivity`; o `local_auth` depende
+    desse tipo de Activity.
+45. A cópia de `content://` no `MainActivity` ocorre em thread de fundo.
+46. `ExternalViewerScreen` não persiste a mensagem sintética; apenas a ação
+    explícita de salvar cria uma mensagem.
+47. O visualizador é somente leitura; a edição ocorre em tela separada.
+48. Salvar edição de arquivo altera apenas os bytes e `arquivoTamanhoBytes`;
+    não altera `data`, `position`, `tagId` ou `atualizadoEm`.
+49. Rascunho de edição nunca substitui o arquivo sem ação explícita de salvar.
+50. Restauração gera ids novos, é atômica e não deixa arquivos órfãos.
+51. Temporários de backup/restauração são apagados ao final e varridos na
+    inicialização.
+52. Backup e restauração não abrem conexão de rede.
+53. Um envelope nunca é descendente de si mesmo.
+54. Excluir envelope, mensagem ou conversa exclui toda a subárvore e seus
+    arquivos físicos.
+55. Mover item para envelope não altera `position`, `data`, `tagId` nem
+    `atualizadoEm`.
+56. Conteúdo de conversa protegida nunca é persistido em `CalendarMarks`.
+57. Excluir mensagem, envelope ou conversa exclui marcações vinculadas na
+    mesma transação.
+58. Prévia de marcação vinculada a conversa protegida só é revelada após
+    desbloqueio.
+59. Notificação de conversa protegida nunca contém título ou prévia sensível.
+60. Alterações e exclusões de marcações reagendam ou cancelam lembretes.
+61. O APK de release não declara a permissão `INTERNET`.
 
 ---
 
@@ -600,10 +718,19 @@ seguintes (numeração contínua):
 | 7 — Seleção, múltiplas mídias e compartilhamento | Seleção de mensagens na Conversa com ações em lote; importação de múltiplas mídias; encaminhar; compartilhar para outros apps; receber compartilhamento; `AppLockShield` |
 | 8 — Biometria | Segunda porta de desbloqueio: biometria do aparelho
   como alternativa à senha, com `runUnlockFlow` unificando os fluxos
-  (biometria primeiro quando há enrolamento); migração de
-  `showUnlockDialog` → `showPasswordUnlockDialog` + `PasswordUnlockResult`
-  (sealed); bugfix do `switch` no menu ⋮ da Home que disparava
+  (biometria primeiro quando há enrolamento); diálogos devolvem
+  `PasswordUnlockResult`, e `runUnlockFlow` retorna `UnlockOutcome`;
+  bugfix do `switch` no menu ⋮ da Home que disparava
   `onChangePassword` + `onBiometric` juntos. |
+| 9 — Visualizador de anexos | Visualização interna de imagens, mídia, PDF, texto, Markdown, CSV e código, com fallback externo e navegação entre mídias |
+| 10 — Integração Android | Recebimento de compartilhamento e "Abrir com" por canais nativos; cópia de `content://` em segundo plano |
+| 11 — Edição de arquivos | Editor textual com preservação de encoding/line endings, rascunhos recuperáveis e gravação atômica |
+| 12 — Backup e restauração | Backup ZIP por conversa, validação segura, progresso e restauração atômica com ids remapeados |
+| 13 — Envelopes I | Envelopes aninhados, navegação, filtros por contêiner e exclusão da subárvore |
+| 14 — Envelopes II | Mover, retirar, transferir, esvaziar, copiar/duplicar e desfazer operações de envelope |
+| 15 — Calendário I | Marcações ligadas a mensagens e marcações avulsas, editor e abertura da mensagem marcada |
+| 16 — Calendário II | Recorrência, lembretes locais, permissões Android e notificações protegidas genéricas |
+| 17 — Consolidação | Especificação v6.0, mapa e bússola atualizados, revisão Android e validação da suíte |
 
 ---
 
@@ -625,6 +752,9 @@ seguintes (numeração contínua):
   (novo em 5.2); barra de seleção do `SearchResultsScreen` continua
   funcionando
 - **Compartilhar para fora:** `share_plus` (novo em 5.2)
+- **Backup ZIP:** `archive` (formatos 1–3; Sprint 12).
+- **Calendário:** `table_calendar` (Sprint 15); `flutter_local_notifications`,
+  `timezone`, `flutter_timezone` e `shared_preferences` (Sprint 16).
 - **Recebimento de compartilhamento e "Abrir com" (5.5):** código nativo
   próprio no `MainActivity` (Kotlin), com dois `MethodChannel`
   (`arquivo/share_in`, `arquivo/open_with`); `ContentResolver` para copiar
@@ -635,16 +765,14 @@ seguintes (numeração contínua):
 - **Criptografia:** `cryptography`/`encrypt` (AES-256-GCM) + derivação de
   chave via PBKDF2 (155k iterações, em isolate) + salt via
   `flutter_secure_storage` *(mantido)*
-- **Diff de texto** *(herdado, sem uso no fluxo principal)*: o utilitário
-  `line_diff_engine.dart` continua sem papel na datação; candidato a
-  remoção.
-- **Criptografia:** `cryptography`/`encrypt` (AES-256-GCM) + derivação de
-  chave via PBKDF2 (155k iterações, em isolate) + salt via
-  `flutter_secure_storage` *(mantido)*
 - **Biometria (novo em 5.3):** `local_auth` (autenticação nativa) +
   `flutter_secure_storage` (guarda a chave derivada, cifrada pelo
   Keystore do sistema). Ativação exige a senha na sessão; senha e
   biometria são portas independentes.
+- **Edição de arquivos:** `EditDraftStore` persiste rascunhos fora do banco;
+  `text_encoding.dart` preserva BOM, quebras de linha e newline final.
+- **Backup e notificações:** serviços locais `BackupService` e
+  `NotificationScheduler`; não dependem de rede.
 - **Visualizador de anexos (novo em 5.4):** `video_player` (vídeo e áudio,
   ExoPlayer no Android), `pdfrx` (PDF, PDFium),
   `flutter_markdown_plus` (Markdown), `flutter_highlight` (destaque de
@@ -666,7 +794,16 @@ lib/
 ├── database/
 │   ├── app_database.dart         # drift instance, migrations,
 │   │                             # AppDatabase.forTesting (novo em 5.2)
-│   └── tables.dart               # Conversations, Messages (com tag_id), Tags
+│   └── tables.dart               # Conversations, Messages, Tags,
+│                                 # CalendarMarks, MarkReminders
+│
+├── backup/
+│   └── backup_manifest.dart      # versões, validação e remapeamento
+│
+├── calendar/
+│   ├── calendar_mark.dart
+│   ├── mark_preview.dart
+│   └── recurrence.dart
 │
 ├── models/
 │   ├── conversation.dart
@@ -677,6 +814,7 @@ lib/
 │   ├── conversation_repository.dart   # Conversa + Mensagem + appendMessages +
 │   │                                  # forwardMessages + getMessagesByIds +
 │   │                                  # getMessageIds + *Many com blocagem
+│   ├── calendar_repository.dart       # marcações, recorrência e lembretes
 │   ├── new_message.dart               # novo em 5.2 — formato de entrada do
 │   │                                  # appendMessages
 │   └── tag_repository.dart
@@ -691,6 +829,9 @@ lib/
 ├── services/
 │   ├── attachment_service.dart   # pickers (unitários e múltiplos)
 │   ├── share_service.dart        # novo em 5.2 — share sheet + share_tmp
+│   ├── backup_service.dart       # exportação/restauração ZIP
+│   ├── edit_draft_store.dart     # rascunhos do editor
+│   ├── notification_scheduler.dart # agendamento local de lembretes
 │   ├── open_with_receiver.dart   # novo em 5.5 — canal arquivo/open_with
 │   └── share_receiver.dart       # reescrito em 5.5 — canal arquivo/share_in
 │
@@ -701,10 +842,8 @@ lib/
 ├── providers/
 │   ├── conversation_providers.dart
 │   ├── security_providers.dart   # novo em 5.2 — appLockShieldProvider
+│   ├── notification_providers.dart
 │   └── tag_providers.dart
-│
-├── diff/
-│   └── line_diff_engine.dart     # utilitário legado (uso futuro, se houver)
 │
 ├── screens/
 │   ├── home_screen.dart          # lista de Conversas
@@ -712,7 +851,11 @@ lib/
 │   ├── tags_screen.dart
 │   ├── search_results_screen.dart
 │   ├── destination_picker_screen.dart  # novo em 5.2 — escolha de destino
-│   └── file_viewer_screen.dart   # + ExternalViewerScreen (5.5)
+│   ├── file_viewer_screen.dart   # + ExternalViewerScreen (5.5)
+│   ├── file_editor_screen.dart   # editor textual e rascunhos
+│   ├── calendar_screen.dart
+│   ├── calendar_mark_editor.dart
+│   └── calendar_settings_screen.dart
 │
 ├── widgets/
 │   ├── message_bubble.dart       # balão (com selectionMode a partir de 5.2)
@@ -733,16 +876,23 @@ lib/
 │   ├── lost_capture_gate.dart    # recuperação de captura; + cleanupOrphans
 │   ├──share_receiver_gate.dart  # novo em 5.2 — recebe SEND
 │   ├── open_with_gate.dart       # novo em 5.5 — abre ExternalViewerScreen
+│   ├── calendar_notification_gate.dart
+│   ├── envelope_picker_sheet.dart
+│   ├── biometric_unlock_dialog.dart
 │   └── file_viewers.dart         # novo em 5.4 — Image/Svg/Media/Pdf/Text/
 │                                 #   Markdown/Csv/Unsupported
 │
 ├── utils/
-│   └── file_kind.dart            # novo em 5.4 — FileKind, fileKindOf(),
-│                                 #   codeLanguageOf(), isTsv()
+│   ├── file_kind.dart            # novo em 5.4 — FileKind, fileKindOf(),
+│   │                             # codeLanguageOf(), isTsv()
+│   └── text_encoding.dart        # BOM, line endings e UTF-8 (Sprint 11)
 │
-└── theme/
-    └── app_theme.dart            # (a spec cita; diretório real não tem —
-                                  #  ver pendências do mapa.txt)
+└── test/
+    ├── backup/
+    ├── calendar/
+    ├── envelope/
+    ├── security/
+    └── utils/
 
 android/app/src/main/kotlin/com/example/simple_notes/
 │   └── MainActivity.kt           # canais, onNewIntent, copyOne()
@@ -758,13 +908,15 @@ android/app/src/main/kotlin/com/example/simple_notes/
 - `AndroidManifest.xml`: `launchMode="singleTask"`; `intent-filter` de
   `SEND`/`SEND_MULTIPLE` e, novos em 5.5, dois de `VIEW` (um com
   `scheme content|file` + `mimeType */*`, outro só com `scheme content`).
-- O plugin `receive_sharing_intent` foi removido; a exceção de JVM 1.8 por
-  nome em `android/build.gradle.kts` não casa mais com nada e pode ser
-  apagada (`JVM_17` para todos). `kotlin.jvm.target.validation.mode=warning`
-  pode ser revisto.
+- `android:enableOnBackInvokedCallback="true"` habilita o callback preditivo;
+  os fluxos protegidos por `PopScope` devem ser preservados.
+- Java e Kotlin compilam para JVM 17. A exceção da dependência removida
+  `receive_sharing_intent` e o override permissivo
+  `kotlin.jvm.target.validation.mode=warning` foram removidos; a validação
+  padrão de compatibilidade JVM permanece ativa.
 ---
 
-## Pendências e limitações conhecidas (v5.5)
+## Pendências e limitações conhecidas (v6.0)
 
 - **"Abrir com"**: a cópia usa espaço temporário igual ao arquivo e não há
   indicador de progresso; `file://` é restrito pelo Android 7+; o Arquivo
@@ -772,5 +924,12 @@ android/app/src/main/kotlin/com/example/simple_notes/
 - **Recebimento**: arquivo que falhar na cópia é ignorado e só aparece no
   log; legenda com vários nomes concatenados não é reconhecida como nome de
   arquivo.
-- `android:enableOnBackInvokedCallback` não habilitado (aviso no log);
-  habilitar exige testar o `PopScope`.
+- A prévia da última mensagem na Home (RF06) ainda não está implementada.
+- Backup de todas as conversas, restauração da biometria, encaminhamento de
+  subárvores de envelope e edição de RTF/CSV/PDF/mídia não fazem parte do
+  escopo atual.
+- Lembretes além da janela móvel de 90 dias só são agendados novamente
+  quando o aplicativo é aberto.
+- O upgrade de banco com dados reais deve ser validado após gerar uma cópia
+  de segurança do arquivo local. A validação desta entrega cobre a suíte
+  automatizada e o APK, não substitui esse smoke test de dados do usuário.

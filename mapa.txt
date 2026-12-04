@@ -1,6 +1,6 @@
 ================================================================================
 MAPA DO PROJETO — ARQUIVO (pasta: simple_notes) — Flutter
-Spec: v5.5 | Schema drift: v4 | Estado: Sprint 12 concluída
+Spec: v6.0 | Schema Drift: v6 | Estado: implementação concluída; smoke manual pendente
 ================================================================================
 Objetivo deste arquivo: referência rápida para localizar onde alterar sem reler
 o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
@@ -9,8 +9,10 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 0. RESUMO DA APLICAÇÃO
 --------------------------------------------------------------------------------
 - App de chat-consigo-mesmo (offline) para arquivar texto e mídia.
-- Entidades: Conversa (Conversations), Mensagem (Messages), Tag (Tags).
-- Mensagem: tipo {texto, imagem, video, audio, documento}; no máx. 1 Tag;
+- Entidades: Conversa (Conversations), Mensagem (Messages), Tag (Tags),
+  CalendarMark e MarkReminder.
+- Mensagem: tipo {texto, imagem, video, audio, documento, envelope};
+  `envelopeId` aponta para o envelope pai; no máx. 1 Tag;
   `data` só dia (sem hora), imutável por edição; `position` define a ordem
   (esparsa — gaps de 1000).
 - Tag pertence a UMA Conversa; nome normalizado MAIÚSCULAS, único por conversa.
@@ -41,8 +43,15 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   `arquivo/open_with`). Temporários de ENTRADA em <cache>/share_in/<uuid>/ e
   de "Abrir com" em <cache>/open_with/<uuid>/ — apagados no fluxo e varridos
   na abertura, antes do payload inicial.
-- Sprint 12: backup/restauração de uma conversa em ZIP. Temporários em
+- Sprint 12: backup/restauração de uma conversa em ZIP (formato 3, schema v6,
+  com marcações/lembretes vinculados). Temporários em
   <docs>/share_tmp/ e <cache>/restore_tmp/<uuid>/; varredura na abertura.
+- Sprints 13/14: envelopes aninhados, operações de movimentação, cópia,
+  duplicação e exclusão de subárvore.
+- Sprints 15/16: calendário, recorrência e lembretes locais; notificações
+  protegidas genéricas. O release continua sem INTERNET.
+- Sprint 17: Spec v6.0, mapa e bússola consolidados; JVM 17 alinhado e
+  callback preditivo de retorno habilitado.
 
 --------------------------------------------------------------------------------
 1. ESTRUTURA DE DIRETÓRIOS (real)
@@ -50,16 +59,18 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 lib/
 ├── main.dart
 ├── app.dart
-├── SPRINT_0..7_CHANGES.md      # SPRINT_7_CHANGES.md documenta a Sprint 7
-│                                #   (Sprint 10 documentada em CHANGES próprio)
-├── BUILD_ANDROID_CHANGES.md     # Sprint 7 (histórico) + Sprint 10:
-│                                #   FlutterFragmentActivity, canais nativos,
-│                                #   onNewIntent, copyOne, +2 intent-filters VIEW
+├── backup/
+│   └── backup_manifest.dart     # validação do ZIP, compatibilidade e remapeamento
+├── calendar/
+│   ├── calendar_mark.dart
+│   ├── mark_preview.dart
+│   └── recurrence.dart
 ├── database/
 │   ├── app_database.dart          # AppDatabase, migrações, PRAGMA FK,
-│   │                              #   AppDatabase.forTesting (Sprint 7 — 7.1f)
+│   │                              #   schema v6; AppDatabase.forTesting
 │   ├── app_database.g.dart        # GERADO (build_runner) — não editar
-│   └── tables.dart                # MessageType, Tags, Conversations, Messages
+│   └── tables.dart                # Tags, Conversations, Messages,
+│                                  # CalendarMarks, MarkReminders
 ├── models/
 │   ├── conversation.dart
 │   ├── message.dart
@@ -68,11 +79,13 @@ lib/
 │   ├── conversation_repository.dart   # Conversa + Mensagem (texto/anexo/tag/
 │   │                                  # ordem/paginação/cache/lote/forward)
 │   │                                  # + senha/cripto
-│   ├── new_message.dart               # Sprint 7 (7.1a) — NewMessage
+│   ├── calendar_repository.dart       # CRUD de marcações e lembretes
+│   ├── new_message.dart               # Sprint 7 — NewMessage
 │   └── tag_repository.dart
 ├── providers/
 │   ├── conversation_providers.dart
 │   ├── security_providers.dart        # Sprint 7 (7.1d) — appLockShieldProvider
+│   ├── notification_providers.dart
 │   └── tag_providers.dart
 ├── security/                      # Sprint 5
 │   ├── password_crypto.dart       # PBKDF2(155k), sha256, AES-256-GCM,
@@ -82,6 +95,9 @@ lib/
 │   ├── attachment_service.dart    # câmera/galeria/arquivos/gravador + captura
 │   │                              # perdida + pickMultiple* (Sprint 7 — 7.3)
 │   ├── share_service.dart         # Sprint 7 (7.5) — share sheet + temporários
+│   ├── backup_service.dart        # ZIP, progresso, validação e restore atômico
+│   ├── edit_draft_store.dart      # rascunhos do editor textual
+│   ├── notification_scheduler.dart # lembretes locais (janela 90d, teto 400)
 │   ├── share_receiver.dart        # Sprint 7 -> reescrito na Sprint 10
 │   │                              #   canal arquivo/share_in
 │   └── open_with_receiver.dart    # Sprint 10 — canal arquivo/open_with
@@ -96,8 +112,11 @@ lib/
 │   ├── tags_screen.dart           # gerenciar tags da conversa
 │   ├── search_results_screen.dart # lista de resultados (Sprint 4, 4.5/4.6)
 │   ├── destination_picker_screen.dart  # Sprint 7 (7.4/7.6) — escolher destino
-│   └── file_viewer_screen.dart    # Sprint 9 — visualizador interno (RF13)
-│                                  #   + ExternalViewerScreen (Sprint 10)
+│   ├── file_viewer_screen.dart    # Sprint 9 — visualizador interno (RF13)
+│   ├── file_editor_screen.dart    # Sprint 11 — editor e rascunhos
+│   ├── calendar_screen.dart       # calendário e detalhes da marcação
+│   ├── calendar_mark_editor.dart  # editor de marcação/recorrência
+│   └── calendar_settings_screen.dart # horário padrão e permissões
 ├── widgets/
 │   ├── message_bubble.dart        # balão (selectionMode/selected na 7.2a)
 │   ├── message_details_sheet.dart
@@ -115,25 +134,30 @@ lib/
 │   ├── password_change_dialog.dart# Sprint 5 — troca senha
 │   ├── lock_on_background.dart    # Sprint 6 — ATIVO, +Sprint 7 (7.1e) consulta
 │   │                              #   AppLockShield
+│   ├── calendar_notification_gate.dart # abre marcação acionada por notificação
+│   ├── envelope_picker_sheet.dart # destinos em árvore para movimentação
 │   ├── lost_capture_gate.dart     # +Sprint 7 (7.5): cleanupOrphans() em
 │   │                              #   share_tmp/ no início de _recover
 │   ├── share_receiver_gate.dart   # Sprint 7 -> revisto na Sprint 10
 │   │                              #   (fila, sem WidgetsBindingObserver)
 │   ├── open_with_gate.dart        # Sprint 10 — ACTION_VIEW -> ExternalViewerScreen
+│   ├── biometric_unlock_dialog.dart
 │   └── file_viewers.dart          # Sprint 9 — viewers por tipo
 ├── utils/
 │   ├── format.dart                # formatBytes, formatDate
 │   ├── tag_colors.dart            # kTagPalette, tagColorFromHex
 │   ├── text_normalize.dart        # normalizeText, findMatches, MatchRange
+│   ├── text_encoding.dart         # BOM/CRLF/LF, validação UTF-8 (Sprint 11)
 │   └── file_kind.dart             # Sprint 9 — FileKind + fileKindOf
-└── diff/
-    └── line_diff_engine.dart      # LEGADO, sem uso no fluxo (candidato a remoção)
 
 test/
-└── security/
-    └── password_crypto_test.dart  # Sprint 5 — 8 testes unitários
-    (Sprint 7/10: testes unitários formais NÃO foram criados — decisão do
-     usuário "produção; sem teste automatizado". Smoke manual no CHANGES.)
+├── backup/                        # manifest + restauração protegida
+├── calendar/                      # recorrência, repositório, preview e pin
+├── envelope/                      # ciclo, repositório e UI
+├── utils/text_encoding_test.dart  # BOM, line endings, UTF-8 e recusas
+├── password_crypto_test.dart
+├── media_storage_test.dart
+└── widget_test.dart
 
 android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt
                                     # Sprint 10 — FlutterFragmentActivity
@@ -144,13 +168,13 @@ android/app/src/main/AndroidManifest.xml  # permissões CAMERA, RECORD_AUDIO,
                                           # READ_MEDIA_*; queries VIEW */*;
                                           # Sprint 7: launchMode="singleTask" +
                                           # intent-filters SEND/SEND_MULTIPLE;
-                                          # Sprint 10: +2 intent-filters VIEW
+                                          # Sprint 10: +2 intent-filters VIEW;
+                                          # Sprint 16: notificações/boot/alarmes;
+                                          # back callback preditivo habilitado
 android/build.gradle.kts, android/app/build.gradle.kts, android/gradle.properties
-                                          # Sprint 7: ajustes de JVM target p/
-                                          # receive_sharing_intent (AGORA CÓDIGO
-                                          # MORTO — plugin removido na Sprint 10)
+                                          # Java/Kotlin JVM 17 alinhados;
+                                          # validação de target sem override
 pubspec.yaml; assets/icon/logo.png
-(NÃO existe theme/app_theme.dart, apesar de constar na spec)
 (NÃO existe lib/dev/seed_carros.dart — removido; `_DevSeedOnStart` saiu do
  app.dart em 7.6)
 
@@ -158,37 +182,48 @@ pubspec.yaml; assets/icon/logo.png
 2. CAMADA DE DADOS
 --------------------------------------------------------------------------------
 [database/tables.dart]
-  enum MessageType { texto, imagem, video, audio, documento }   // persistido por índice: só adicionar ao final
+  enum MessageType { texto, imagem, video, audio, documento, envelope }
+      // persistido por índice: só adicionar ao final
   class Tags extends Table          (@DataClassName 'TagRow')
       id TEXT PK | conversationId TEXT FK conversations | nome TEXT | cor TEXT(hex)
   class Conversations               (@DataClassName 'ConversationRow')
       id | titulo | criadoEm | atualizadoEm | protegidoPorSenha(bool,false)
       senhaHash? (hex sha256 da chave) | salt? (base64) | rascunho(text,'')
   class Messages                    (@DataClassName 'MessageRow')
-      id | conversationId FK | tagId? FK tags ON DELETE SET NULL | position int
+      id | conversationId FK | envelopeId? FK messages ON DELETE CASCADE
+      tagId? FK tags ON DELETE SET NULL | position int
       tipo intEnum(default 0) | conteudoTexto? | arquivoPath? (RELATIVO)
       arquivoNomeOriginal? | arquivoNomeExibicao? | arquivoMimeType?
       arquivoTamanhoBytes? | data DateTime | dataEditadaManualmente bool(false)
+  class CalendarMarks               (@DataClassName 'CalendarMarkRow')
+      id | titulo? | descricao? | data | horaMinutos?
+      conversationId? FK conversations ON DELETE CASCADE
+      messageId? FK messages ON DELETE CASCADE
+      recurrenciaTipo | recurrenciaIntervalo | recurrenciaDias
+      recurrenciaAte? | recurrenciaCount? | excecoes JSON | criadoEm
+  class MarkReminders                (@DataClassName 'MarkReminderRow')
+      id | markId FK calendar_marks ON DELETE CASCADE | offsetMinutos
   OBS Sprint 5: `conteudoTexto`, `arquivoNomeOriginal`, `arquivoNomeExibicao`
   e `arquivoMimeType` guardam `base64(nonce||ciphertext||tag)` quando a
   conversa tem `protegidoPorSenha = true`. Caso contrário, texto puro.
   Colunas NÃO cifradas: id, conversationId, tagId, position, tipo, arquivoPath,
   arquivoTamanhoBytes, data, dataEditadaManualmente; e Conversations.titulo.
-  OBS Sprint 6: `position` é ESPARSA (gaps de 1000). Schema inalterado (v4).
-  OBS Sprint 7: NENHUMA alteração em tables.dart. Schema continua v4.
-  OBS Sprint 9: NENHUMA alteração em tables.dart. Schema continua v4.
-  OBS Sprint 10: NENHUMA alteração em tables.dart. Schema continua v4.
+  `envelopeId`, `tagId`, posição, datas, caminho e tamanhos ficam em claro;
+  os metadados sensíveis das conversas protegidas são cifrados pelo repositório.
+  `position` é esparsa (gaps de 1000). Schema atual: v6.
 
 [database/app_database.dart]
-  @DriftDatabase(tables: [Conversations, Messages, Tags])
+  @DriftDatabase(tables: [Conversations, Messages, Tags, CalendarMarks, MarkReminders])
   class AppDatabase extends _$AppDatabase
     AppDatabase()
     AppDatabase.forTesting(QueryExecutor executor)   // Sprint 7 (7.1f) — TESTES
-    int get schemaVersion => 4          # INALTERADO nas Sprints 5, 6, 7, 9, 10
+    int get schemaVersion => 6
     MigrationStrategy get migration
         onCreate: createAll
         onUpgrade: from<3 => DROP blocks/lines/pages + cria 3 tabelas (destrutivo)
                    from>=3 && <4 => ADD COLUMN tags.conversation_id + clona tags por conversa
+                   from<5 => ADD COLUMN messages.envelope_id (ON DELETE CASCADE)
+                   from<6 => cria calendar_marks e mark_reminders
         beforeOpen: PRAGMA foreign_keys = ON
   LazyDatabase _openConnection()   -> <docs>/arquivo.sqlite
   OBS: nova coluna/tabela => subir schemaVersion + bloco em onUpgrade + rodar
@@ -196,10 +231,13 @@ pubspec.yaml; assets/icon/logo.png
 
 [models/]  (classes imutáveis simples, todas const)
   Conversation { id, titulo, criadoEm, atualizadoEm, protegidoPorSenha=false, rascunho='' }
-  Message { id, conversationId, tagId?, position, tipo(MessageType), conteudoTexto?,
+  Message { id, conversationId, envelopeId?, tagId?, position, tipo(MessageType), conteudoTexto?,
             arquivoPath?, arquivoNomeOriginal?, arquivoNomeExibicao?, arquivoMimeType?,
             arquivoTamanhoBytes?, data, dataEditadaManualmente=false }
   Tag { id, conversationId, nome, cor }
+  CalendarMark { id, title?, description?, date, timeMinutes?, conversationId?,
+                 messageId?, recurrenceType/interval/days/until/count, exceptions }
+  MarkReminder { id, markId, offsetMinutes }
   (Conversation NÃO expõe senhaHash/salt — eles ficam só no ConversationRow.)
 
 --------------------------------------------------------------------------------
@@ -415,10 +453,33 @@ class OpenWithReceiver
   Future<void> sweep()                         // apaga cache/open_with
   static Future<void> deleteCopy(File)         // só dentro de open_with
 
+[services/backup_service.dart]  (Sprint 12; formato 3)
+  exporta uma conversa com progresso e valida espaço; restaura ZIP validado
+  em nova conversa, remapeando ids e preservando envelopes/marcações/lembretes
+  cleanupOrphans() varre cache/restore_tmp
+
+[services/edit_draft_store.dart]  (Sprint 11)
+  rascunhos fora do banco, com leitura/gravação/exclusão por messageId
+
+[services/notification_scheduler.dart]  (Sprint 16)
+  janela móvel de 90 dias; até 400 notificações locais; horário padrão 09:00
+  reconstroi alarmes ao retomar app e após alterações/restore
+
+[repositories/calendar_repository.dart]  (Sprint 15/16)
+  CRUD/watch das marcações; vínculo validado; cascata por mensagem/conversa
+  guarda reminders; conteúdo ligado a conversa protegida é redigido
+
+[calendar/recurrence.dart]  (Sprint 16)
+  occurrencesBetween(mark, from, to); diária/semanal/mensal/anual,
+  término por data/contagem e exceções
+
 [providers/conversation_providers.dart]
   appDatabaseProvider            : Provider<AppDatabase>
   mediaStorageProvider           : Provider<MediaStorage>
   conversationRepositoryProvider : Provider<ConversationRepository>
+  calendarRepositoryProvider     : Provider<CalendarRepository>
+  calendarMarksProvider          : StreamProvider<List<CalendarMark>>
+  calendarMarksForConversationProvider : stream das marcações da conversa
   attachmentServiceProvider      : Provider<AttachmentService>   (dispose automático)
   conversationsStreamProvider    : StreamProvider<List<Conversation>>
   conversationByIdProvider       : FutureProvider.autoDispose.family<Conversation?, String>
@@ -432,6 +493,9 @@ class OpenWithReceiver
 
 [providers/security_providers.dart]  (Sprint 7 — 7.1d)
   appLockShieldProvider          : Provider<AppLockShield>
+
+[providers/notification_providers.dart]
+  notificationSchedulerProvider  : ChangeNotifierProvider<NotificationScheduler>
 
 --------------------------------------------------------------------------------
 4. TELAS
@@ -544,6 +608,20 @@ class OpenWithReceiver
   showForwardOptionsDialog(context, {messageCount, sourceProtected,
                                     destinationProtected}) -> ForwardOptions?
 
+[screens/file_editor_screen.dart]  (Sprint 11 — RF15)
+  FileEditorScreen({message, onOpenExternal})
+  preserva encoding; autosave/restaura rascunhos; PopScope confirma saída
+
+[screens/calendar_screen.dart]  (Sprint 15/16 — RF18)
+  CalendarScreen({initialMarkId?, initialOccurrenceDate?})
+  marcações avulsas/vinculadas; prévia segura; recorrência; navega à mensagem
+
+[screens/calendar_mark_editor.dart]
+  showCalendarMarkEditor(...) -> CalendarMarkEditorResult?
+
+[screens/calendar_settings_screen.dart]
+  horário padrão de lembrete, permissões e reagendamento
+
 --------------------------------------------------------------------------------
 5. WIDGETS
 --------------------------------------------------------------------------------
@@ -560,9 +638,11 @@ class OpenWithReceiver
 
 [widgets/message_bubble.dart]
   MessageBubble({message, tag?, onTap?, SearchHighlight? highlight,
-                 bool selectionMode=false, bool selected=false})
+                 bool selectionMode=false, bool selected=false,
+                 bool calendarMarked=false})
     Stack: TagRibbon + balão; em selectionMode, conteúdo sob IgnorePointer;
     em selected, pinta secondaryContainer + check no canto.
+    calendarMarked mostra alfinete destacado saindo da quina superior esquerda.
   (Sprint 9) toque nos balões -> openFileViewer(context, message);
   _openFile removido; _ImageContent renderiza .svg com SvgPicture.file.
 
@@ -603,7 +683,9 @@ class OpenWithReceiver
       {required MessageFilter filter, required List<Tag> availableTags})
 
 [widgets/unlock_dialog.dart]  (Sprint 5)
-  Future<String?> showUnlockDialog(context, {required String conversationTitle})
+  Future<PasswordUnlockResult?> showPasswordUnlockDialog(
+      context, {required String conversationTitle})
+  runUnlockFlow -> UnlockOutcome (senha/biometria/cancelamento)
 
 [widgets/password_setup_dialog.dart]  (Sprint 5)
   Future<String?> showPasswordSetupDialog(context, {required String conversationTitle})
@@ -640,6 +722,15 @@ class OpenWithReceiver
   - listen(OpenWithReceiver.onView) para ACTION_VIEW em app quente
   - erro => SnackBar
 
+[widgets/calendar_notification_gate.dart]  (Sprint 16)
+  abre pop-up da marcação acionada, desbloqueando antes conteúdo protegido
+
+[widgets/envelope_picker_sheet.dart]  (Sprint 14)
+  árvore pesquisável de envelopes; filtra destinos que causam ciclo
+
+[widgets/biometric_unlock_dialog.dart]  (Sprint 8)
+  UI de opção/resultado biométrico; runUnlockFlow possui a orquestração
+
 --------------------------------------------------------------------------------
 6. BUSCA (RF05) E UTILS
 --------------------------------------------------------------------------------
@@ -663,9 +754,20 @@ class OpenWithReceiver
   String? codeLanguageOf(Message m)
   bool isTsv(Message m)
 
-[diff/line_diff_engine.dart]  LEGADO — sem uso (candidato a remoção).
+[utils/text_encoding.dart]  (Sprint 11)
+  decodeForEdit(List<int>) -> EditDecodeResult
+  encodeForSave(String, DecodedText) -> Uint8List
+  recusa arquivos >1 MiB, binários e UTF-8 inválido; preserva BOM/CRLF/LF
 
-[test/security/password_crypto_test.dart]  (Sprint 5) — 8 testes unitários.
+[calendar/mark_preview.dart]
+  calendarMessageTitle(Message) e truncateCalendarPreview(String)
+
+[test/]
+  backup: validação de manifest, restore protegido
+  calendar: recorrência, persistência, preview e pin
+  envelope: ciclo, persistência, operações de UI
+  utils/text_encoding_test.dart: BOM, line endings, newline final e recusas
+  password_crypto_test.dart; media_storage_test.dart; widget_test.dart
 
 --------------------------------------------------------------------------------
 7. FLUXOS (quem chama quem)
@@ -694,7 +796,7 @@ Faixa (4.6):       ⋮ -> dateRange -> showDateRangePicker -> SearchResultsScree
                    deleteMessagesMany
 Proteger:          Home ⋮ -> Def. senha -> showPasswordSetupDialog ->
                    repo.protectConversation -> invalidate(messages)
-Desbloquear:       Home toque -> showUnlockDialog -> verifyConversationPassword
+Desbloquear:       Home toque -> runUnlockFlow -> UnlockOutcome
                    -> Navigator.push ChatScreen
 Re-bloquear:       app minimizado -> LockOnBackground (se !shield.isProtecting)
                    -> repo.lockAll(); ChatScreen descarta e volta até a Home
@@ -744,6 +846,28 @@ Abrir com:         ACTION_VIEW -> MainActivity (copia p/ cache/open_with) ->
                    OpenWithGate -> ExternalViewerScreen (sem salvar);
                    Salvar -> DestinationPickerScreen -> appendMessages ->
                    ChatScreen; dispose apaga a cópia
+
+--- Sprint 11 (novos) ---
+Editar anexo:      FileViewerScreen -> FileEditorScreen -> decodeForEdit
+                   -> autosave EditDraftStore -> encodeForSave -> overwrite
+                   bloqueio protegido salva draft e fecha; descartar não altera
+
+--- Sprint 12 (novos) ---
+Backup:            Home -> BackupService.exportConversation -> progresso ->
+                   ZIP formato 3 -> SharePlus (shield)
+Restaurar:         Home -> FilePicker -> BackupService.restoreBackup ->
+                   validação/schema/zip-slip -> restore atômico + remapeamento
+
+--- Sprints 13/14 (novos) ---
+Envelope:          ChatScreen -> envelopeId -> navegar breadcrumb
+Mover/copiar:      seleção ou arrasto -> envelope picker/drop -> repo; undo
+Busca:             percorre a conversa inteira e abre o envelope de destino
+
+--- Sprints 15/16 (novos) ---
+Marcar:            seleção/detalhes/balão -> editor -> CalendarRepository
+Calendário:        Home -> CalendarScreen -> prévia segura -> ChatScreen
+Lembrete:          NotificationScheduler -> notificação genérica se protegida
+                   -> CalendarNotificationGate -> unlock -> detalhes da marcação
 
 --------------------------------------------------------------------------------
 8. INVARIANTES (não quebrar)
@@ -831,6 +955,28 @@ Abrir com:         ACTION_VIEW -> MainActivity (copia p/ cache/open_with) ->
     MainActivity (`copyOne`), para não travar a UI.
 46. (Sprint 10) **`ExternalViewerScreen` nunca grava a `Message` sintética**
     no banco; `_save()` é o único caminho de persistência.
+47. (Sprint 11) **Visualizador é somente leitura**; edição ocorre em tela
+    separada.
+48. (Sprint 11) Salvar arquivo não altera `data`, `position`, `tagId` ou
+    `atualizadoEm`; só grava bytes e atualiza o tamanho.
+49. (Sprint 11) Rascunho de edição nunca substitui o original sem salvar.
+50. (Sprint 12) Restauração usa ids novos, transação atômica e não deixa
+    arquivo órfão.
+51. (Sprint 12) Temporários de backup/restauração são apagados ao final e
+    varridos na abertura.
+52. (Sprint 12) Backup/restauração não abre conexão de rede.
+53. (Sprint 13) Envelope nunca é descendente de si mesmo.
+54. (Sprint 13) Excluir envelope/mensagem/conversa exclui subárvore e arquivos.
+55. (Sprint 14) Mover não altera `position`, `data`, `tagId` nem
+    `atualizadoEm`.
+56. (Sprint 15) Conteúdo de conversa protegida não é persistido em
+    `CalendarMarks`.
+57. (Sprint 15) Excluir mensagem/envelope/conversa exclui marcações ligadas na
+    mesma transação.
+58. (Sprint 15) Prévia de marcação protegida só aparece após desbloqueio.
+59. (Sprint 16) Notificação de conversa protegida nunca contém conteúdo.
+60. (Sprint 16) Alterar/excluir marcação reagenda ou cancela lembretes.
+61. (Sprint 16) APK release não declara INTERNET.
 
 --------------------------------------------------------------------------------
 9. PENDÊNCIAS E ALERTAS CONHECIDOS
@@ -842,9 +988,11 @@ Abrir com:         ACTION_VIEW -> MainActivity (copia p/ cache/open_with) ->
 - Sprint 6: busca por texto é O(n) em Dart. FTS5 descartado (viola RF08).
 - Sprint 4: modo "Reordenar" pelo ⋮ é plano B ignorado.
 - RF06: prévia da última mensagem na Home — NÃO implementado.
-- Spec cita theme/app_theme.dart inexistente.
-- Herdadas Sprint 2: progresso real de cópia, varredura de órfãos em media/,
-  remover line_diff_engine.dart.
+- Sem "esqueci a senha" (offline); bytes de mídia e rascunhos do editor ficam
+  em claro no filesystem conforme D7.
+- Encaminhar/compartilhar subárvores de envelope, backup de todas as conversas
+  e restauração de biometria continuam fora do escopo.
+- Recorrências além da janela de 90 dias são estendidas na próxima abertura.
 
 --- Sprint 7 — pendências / alertas (histórico) ---
 - Checagem de espaço livre antes de importar/encaminhar: NÃO implementada.
@@ -854,7 +1002,8 @@ Abrir com:         ACTION_VIEW -> MainActivity (copia p/ cache/open_with) ->
 - iOS (Share Extension): fora do escopo.
 - **Build Android** (ver `BUILD_ANDROID_CHANGES.md`):
   - `launchMode="singleTask"` no AndroidManifest; onNewIntent tratado.
-  - `kotlin.jvm.target.validation.mode=warning` — rede de segurança.
+  - Histórico: o target de `receive_sharing_intent` foi removido na Sprint 17;
+    targets Java/Kotlin usam JVM 17 e validação Gradle padrão.
 
 --- Sprint 9 — pendências / alertas (histórico) ---
 - `message_bubble.dart` e `message_details_sheet.dart` não importam mais
@@ -869,7 +1018,7 @@ Abrir com:         ACTION_VIEW -> MainActivity (copia p/ cache/open_with) ->
   (local_auth). Substituir por `FlutterActivity` quebra a biometria
   (`isAvailable() => false`; `authenticate` falha).
 - `receive_sharing_intent` removido do `pubspec.yaml`; a exceção de JVM 1.8
-  em `android/build.gradle.kts` é **código morto** (candidato a remoção).
+  foi removida na Sprint 17.
 - **"Abrir com"**:
   - sem progresso na cópia (content:// -> cache/open_with);
   - `file://` restrito (Android N+);
@@ -882,7 +1031,8 @@ Abrir com:         ACTION_VIEW -> MainActivity (copia p/ cache/open_with) ->
     descarta se igual a um único nome);
   - se o processo morrer com payload pendente, aceita-se a perda; varredura
     de `cache/share_in` na abertura cobre o caso normal.
-- `android:enableOnBackInvokedCallback` não habilitado (aviso no log).
+- `android:enableOnBackInvokedCallback="true"` habilitado na Sprint 17;
+  os fluxos `PopScope` foram incluídos na validação da aplicação.
 - **Histórico**:
   - "Nada para salvar" intermitente vinha do descarte por `paused` no gate
     (removido na Sprint 10 — invariante 41);

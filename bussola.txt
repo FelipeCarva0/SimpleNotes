@@ -3,7 +3,8 @@ REGRAS DE LEITURA
 2. Antes de editar, leia o arquivo-alvo e seus imports/chamadas diretas. Siga dependências somente se a mudança exigir.
 3. Não leia chat_screen.dart inteiro por padrão: é o arquivo central e extenso. Use busca por método/símbolo e leia apenas o trecho relevante.
 4. Não leia app_database.g.dart: é gerado. Não o edite.
-5. Não leia diff/line_diff_engine.dart: legado sem uso.
+5. Não procure utilitários de diff de texto no código atual; o antigo
+   `line_diff_engine.dart` foi removido na Sprint 11.
 6. Se a alteração envolver contrato público, procure também os chamadores e implementações desse contrato.
 7. Só amplie a leitura quando faltar contexto para entender fluxo, estado, persistência, segurança ou efeitos colaterais.
 8. Preserve os invariantes da seção final. Se alterar schema, confira migrations e gere novamente os arquivos Drift.
@@ -52,6 +53,17 @@ TAGS
 - lib/providers/tag_providers.dart
 - lib/repositories/conversation_repository.dart para associar tag à mensagem.
 
+EDIÇÃO DE ARQUIVOS E BACKUP (Sprints 11/12)
+- `lib/screens/file_editor_screen.dart` e `lib/utils/text_encoding.dart`
+  implementam edição textual, preservação BOM/line endings e limites de
+  segurança; `lib/services/edit_draft_store.dart` gerencia rascunhos.
+- `lib/repositories/conversation_repository.dart` e
+  `lib/storage/media_storage.dart` salvam bytes de anexo atomicamente.
+- `lib/backup/backup_manifest.dart` define formato/validação/remapeamento;
+  `lib/services/backup_service.dart` exporta/restaura ZIP com progresso.
+- O schema atual é v6; migrações v4→v5→v6 estão em
+  `lib/database/app_database.dart`.
+
 ENVELOPES (Sprint 13)
 - `MessageType.envelope` é uma mensagem sem anexo; o nome fica em
   `conteudoTexto` e usa a rotina de cifragem das mensagens de texto.
@@ -88,6 +100,11 @@ ENVELOPES (Sprint 14)
 CALENDÁRIO E LEMBRETES (Sprints 15/16)
 - Schema v6: CalendarMarks e MarkReminders; marcações ligadas seguem a
   conversa/mensagem por FK com exclusão em cascata.
+- `lib/calendar/mark_preview.dart` monta a prévia textual/arquivo em uma linha;
+  pin visual da mensagem está em `lib/widgets/message_bubble.dart`.
+- Telas: `calendar_screen.dart`, `calendar_mark_editor.dart`,
+  `calendar_settings_screen.dart`; gate de notificação em
+  `lib/widgets/calendar_notification_gate.dart`.
 - CalendarRepository valida vínculos e redige título/descrição de marcações
   vinculadas a conversas protegidas; prévias só são lidas após desbloqueio.
 - Backup v3 inclui marcações e lembretes vinculados às conversas, remapeando
@@ -134,7 +151,10 @@ COMPARTILHAR / RECEBER ARQUIVOS DE OUTROS APPS (Sprint 7 / Sprint 10)
 - lib/screens/destination_picker_screen.dart e lib/repositories/conversation_repository.dart para persistência.
 - android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt para canais nativos, onNewIntent e copyOne (Sprint 10).
 - android/app/src/main/AndroidManifest.xml e arquivos Gradle somente se mudar integração Android.
-- ATENÇÃO: receive_sharing_intent foi removido na Sprint 10; a exceção JVM 1.8 em android/build.gradle.kts é código morto.
+- `android:enableOnBackInvokedCallback="true"` habilita o callback preditivo;
+  preservar os fluxos `PopScope` de Home, chat, busca e editor.
+- Java e Kotlin usam target JVM 17; o override de validação permissiva e a
+  exceção antiga de `receive_sharing_intent` foram removidos na Sprint 17.
 
 SENHA, CRIPTOGRAFIA E BLOQUEIO
 - lib/widgets/unlock_dialog.dart, password_setup_dialog.dart ou password_change_dialog.dart conforme a ação
@@ -157,6 +177,7 @@ TEMA, FORMATAÇÃO E UTILITÁRIOS
 - lib/utils/format.dart para datas/tamanhos
 - lib/utils/tag_colors.dart para cores de tags
 - lib/utils/text_normalize.dart para normalização textual
+- lib/utils/text_encoding.dart para BOM, line endings e validação UTF-8
 - lib/utils/file_kind.dart para classificação de anexos
 - lib/app.dart para configuração global. Não presumir que exista theme/app_theme.dart.
 
@@ -165,9 +186,12 @@ INTEGRAÇÃO ANDROID NATIVA (Sprint 10)
   # FlutterFragmentActivity (obrigatório p/ local_auth), canais arquivo/share_in
   # e arquivo/open_with, onNewIntent, copyOne (cópia em thread de fundo).
 - android/app/src/main/AndroidManifest.xml
-  # launchMode="singleTask"; intent-filters SEND/SEND_MULTIPLE e VIEW (Sprint 10).
+  # launchMode="singleTask"; intent-filters SEND/SEND_MULTIPLE e VIEW (Sprint 10);
+  # notificações/boot e callback de back preditivo (Sprints 16/17).
 - android/build.gradle.kts e android/app/build.gradle.kts
-  # Exceção JVM 1.8 do receive_sharing_intent é CÓDIGO MORTO na Sprint 10.
+  # Java/Kotlin JVM 17 alinhados; validação de target padrão.
+- android/gradle.properties
+  # Sem kotlin.jvm.target.validation.mode permissivo.
 
 INVARIANTES CRÍTICOS — CONFERIR QUANDO A ÁREA FOR AFETADA
 - Ordem das mensagens é position, não data; watchMessages é cronológico e a UI usa lista invertida.
