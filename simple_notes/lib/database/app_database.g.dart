@@ -234,7 +234,8 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final DateTime criadoEm;
   final DateTime atualizadoEm;
 
-  /// RF08 — trava apenas o acesso à Conversa inteira (bloqueio/desbloqueio),
+  /// RF08 — trava o acesso à Conversa inteira (bloqueio/desbloqueio)
+  /// Cifra dados de texto,
   /// sem distinção de cifragem por tipo de conteúdo.
   final bool protegidoPorSenha;
   final String? senhaHash;
@@ -867,6 +868,20 @@ class $MessagesTable extends Messages
       'REFERENCES conversations (id)',
     ),
   );
+  static const VerificationMeta _envelopeIdMeta = const VerificationMeta(
+    'envelopeId',
+  );
+  @override
+  late final GeneratedColumn<String> envelopeId = GeneratedColumn<String>(
+    'envelope_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES messages (id) ON DELETE CASCADE',
+    ),
+  );
   static const VerificationMeta _tagIdMeta = const VerificationMeta('tagId');
   @override
   late final GeneratedColumn<String> tagId = GeneratedColumn<String>(
@@ -993,6 +1008,7 @@ class $MessagesTable extends Messages
   List<GeneratedColumn> get $columns => [
     id,
     conversationId,
+    envelopeId,
     tagId,
     position,
     tipo,
@@ -1032,6 +1048,12 @@ class $MessagesTable extends Messages
       );
     } else if (isInserting) {
       context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('envelope_id')) {
+      context.handle(
+        _envelopeIdMeta,
+        envelopeId.isAcceptableOrUnknown(data['envelope_id']!, _envelopeIdMeta),
+      );
     }
     if (data.containsKey('tag_id')) {
       context.handle(
@@ -1135,6 +1157,10 @@ class $MessagesTable extends Messages
         DriftSqlType.string,
         data['${effectivePrefix}conversation_id'],
       )!,
+      envelopeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}envelope_id'],
+      ),
       tagId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}tag_id'],
@@ -1196,6 +1222,7 @@ class $MessagesTable extends Messages
 class MessageRow extends DataClass implements Insertable<MessageRow> {
   final String id;
   final String conversationId;
+  final String? envelopeId;
 
   /// RF04 — no máximo uma Tag por Mensagem (nullable = sem tag).
   final String? tagId;
@@ -1216,6 +1243,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   const MessageRow({
     required this.id,
     required this.conversationId,
+    this.envelopeId,
     this.tagId,
     required this.position,
     required this.tipo,
@@ -1233,6 +1261,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['conversation_id'] = Variable<String>(conversationId);
+    if (!nullToAbsent || envelopeId != null) {
+      map['envelope_id'] = Variable<String>(envelopeId);
+    }
     if (!nullToAbsent || tagId != null) {
       map['tag_id'] = Variable<String>(tagId);
     }
@@ -1267,6 +1298,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     return MessagesCompanion(
       id: Value(id),
       conversationId: Value(conversationId),
+      envelopeId: envelopeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(envelopeId),
       tagId: tagId == null && nullToAbsent
           ? const Value.absent()
           : Value(tagId),
@@ -1303,6 +1337,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     return MessageRow(
       id: serializer.fromJson<String>(json['id']),
       conversationId: serializer.fromJson<String>(json['conversationId']),
+      envelopeId: serializer.fromJson<String?>(json['envelopeId']),
       tagId: serializer.fromJson<String?>(json['tagId']),
       position: serializer.fromJson<int>(json['position']),
       tipo: $MessagesTable.$convertertipo.fromJson(
@@ -1332,6 +1367,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'conversationId': serializer.toJson<String>(conversationId),
+      'envelopeId': serializer.toJson<String?>(envelopeId),
       'tagId': serializer.toJson<String?>(tagId),
       'position': serializer.toJson<int>(position),
       'tipo': serializer.toJson<int>(
@@ -1351,6 +1387,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   MessageRow copyWith({
     String? id,
     String? conversationId,
+    Value<String?> envelopeId = const Value.absent(),
     Value<String?> tagId = const Value.absent(),
     int? position,
     MessageType? tipo,
@@ -1365,6 +1402,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   }) => MessageRow(
     id: id ?? this.id,
     conversationId: conversationId ?? this.conversationId,
+    envelopeId: envelopeId.present ? envelopeId.value : this.envelopeId,
     tagId: tagId.present ? tagId.value : this.tagId,
     position: position ?? this.position,
     tipo: tipo ?? this.tipo,
@@ -1394,6 +1432,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       conversationId: data.conversationId.present
           ? data.conversationId.value
           : this.conversationId,
+      envelopeId: data.envelopeId.present
+          ? data.envelopeId.value
+          : this.envelopeId,
       tagId: data.tagId.present ? data.tagId.value : this.tagId,
       position: data.position.present ? data.position.value : this.position,
       tipo: data.tipo.present ? data.tipo.value : this.tipo,
@@ -1427,6 +1468,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     return (StringBuffer('MessageRow(')
           ..write('id: $id, ')
           ..write('conversationId: $conversationId, ')
+          ..write('envelopeId: $envelopeId, ')
           ..write('tagId: $tagId, ')
           ..write('position: $position, ')
           ..write('tipo: $tipo, ')
@@ -1446,6 +1488,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   int get hashCode => Object.hash(
     id,
     conversationId,
+    envelopeId,
     tagId,
     position,
     tipo,
@@ -1464,6 +1507,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       (other is MessageRow &&
           other.id == this.id &&
           other.conversationId == this.conversationId &&
+          other.envelopeId == this.envelopeId &&
           other.tagId == this.tagId &&
           other.position == this.position &&
           other.tipo == this.tipo &&
@@ -1480,6 +1524,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
 class MessagesCompanion extends UpdateCompanion<MessageRow> {
   final Value<String> id;
   final Value<String> conversationId;
+  final Value<String?> envelopeId;
   final Value<String?> tagId;
   final Value<int> position;
   final Value<MessageType> tipo;
@@ -1495,6 +1540,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   const MessagesCompanion({
     this.id = const Value.absent(),
     this.conversationId = const Value.absent(),
+    this.envelopeId = const Value.absent(),
     this.tagId = const Value.absent(),
     this.position = const Value.absent(),
     this.tipo = const Value.absent(),
@@ -1511,6 +1557,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   MessagesCompanion.insert({
     required String id,
     required String conversationId,
+    this.envelopeId = const Value.absent(),
     this.tagId = const Value.absent(),
     required int position,
     this.tipo = const Value.absent(),
@@ -1530,6 +1577,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   static Insertable<MessageRow> custom({
     Expression<String>? id,
     Expression<String>? conversationId,
+    Expression<String>? envelopeId,
     Expression<String>? tagId,
     Expression<int>? position,
     Expression<int>? tipo,
@@ -1546,6 +1594,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (conversationId != null) 'conversation_id': conversationId,
+      if (envelopeId != null) 'envelope_id': envelopeId,
       if (tagId != null) 'tag_id': tagId,
       if (position != null) 'position': position,
       if (tipo != null) 'tipo': tipo,
@@ -1568,6 +1617,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   MessagesCompanion copyWith({
     Value<String>? id,
     Value<String>? conversationId,
+    Value<String?>? envelopeId,
     Value<String?>? tagId,
     Value<int>? position,
     Value<MessageType>? tipo,
@@ -1584,6 +1634,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     return MessagesCompanion(
       id: id ?? this.id,
       conversationId: conversationId ?? this.conversationId,
+      envelopeId: envelopeId ?? this.envelopeId,
       tagId: tagId ?? this.tagId,
       position: position ?? this.position,
       tipo: tipo ?? this.tipo,
@@ -1608,6 +1659,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     }
     if (conversationId.present) {
       map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (envelopeId.present) {
+      map['envelope_id'] = Variable<String>(envelopeId.value);
     }
     if (tagId.present) {
       map['tag_id'] = Variable<String>(tagId.value);
@@ -1661,6 +1715,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     return (StringBuffer('MessagesCompanion(')
           ..write('id: $id, ')
           ..write('conversationId: $conversationId, ')
+          ..write('envelopeId: $envelopeId, ')
           ..write('tagId: $tagId, ')
           ..write('position: $position, ')
           ..write('tipo: $tipo, ')
@@ -1695,6 +1750,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'messages',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('messages', kind: UpdateKind.delete)],
+    ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
         'tags',
@@ -2552,6 +2614,7 @@ typedef $$MessagesTableCreateCompanionBuilder =
     MessagesCompanion Function({
       required String id,
       required String conversationId,
+      Value<String?> envelopeId,
       Value<String?> tagId,
       required int position,
       Value<MessageType> tipo,
@@ -2569,6 +2632,7 @@ typedef $$MessagesTableUpdateCompanionBuilder =
     MessagesCompanion Function({
       Value<String> id,
       Value<String> conversationId,
+      Value<String?> envelopeId,
       Value<String?> tagId,
       Value<int> position,
       Value<MessageType> tipo,
@@ -2599,6 +2663,23 @@ final class $$MessagesTableReferences
       $_db.conversations,
     ).filter((f) => f.id.sqlEquals($_column));
     final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $MessagesTable _envelopeIdTable(_$AppDatabase db) =>
+      db.messages.createAlias('messages__envelope_id__messages__id');
+
+  $$MessagesTableProcessedTableManager? get envelopeId {
+    final $_column = $_itemColumn<String>('envelope_id');
+    if ($_column == null) return null;
+    final manager = $$MessagesTableTableManager(
+      $_db,
+      $_db.messages,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_envelopeIdTable($_db));
     if (item == null) return manager;
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: [item]),
@@ -2702,6 +2783,29 @@ class $$MessagesTableFilterComposer
           }) => $$ConversationsTableFilterComposer(
             $db: $db,
             $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableFilterComposer get envelopeId {
+    final $$MessagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.envelopeId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableFilterComposer(
+            $db: $db,
+            $table: $db.messages,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -2822,6 +2926,29 @@ class $$MessagesTableOrderingComposer
     return composer;
   }
 
+  $$MessagesTableOrderingComposer get envelopeId {
+    final $$MessagesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.envelopeId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableOrderingComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
   $$TagsTableOrderingComposer get tagId {
     final $$TagsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -2925,6 +3052,29 @@ class $$MessagesTableAnnotationComposer
     return composer;
   }
 
+  $$MessagesTableAnnotationComposer get envelopeId {
+    final $$MessagesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.envelopeId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
   $$TagsTableAnnotationComposer get tagId {
     final $$TagsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -2962,7 +3112,11 @@ class $$MessagesTableTableManager
           $$MessagesTableUpdateCompanionBuilder,
           (MessageRow, $$MessagesTableReferences),
           MessageRow,
-          PrefetchHooks Function({bool conversationId, bool tagId})
+          PrefetchHooks Function({
+            bool conversationId,
+            bool envelopeId,
+            bool tagId,
+          })
         > {
   $$MessagesTableTableManager(_$AppDatabase db, $MessagesTable table)
     : super(
@@ -2979,6 +3133,7 @@ class $$MessagesTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> conversationId = const Value.absent(),
+                Value<String?> envelopeId = const Value.absent(),
                 Value<String?> tagId = const Value.absent(),
                 Value<int> position = const Value.absent(),
                 Value<MessageType> tipo = const Value.absent(),
@@ -2994,6 +3149,7 @@ class $$MessagesTableTableManager
               }) => MessagesCompanion(
                 id: id,
                 conversationId: conversationId,
+                envelopeId: envelopeId,
                 tagId: tagId,
                 position: position,
                 tipo: tipo,
@@ -3011,6 +3167,7 @@ class $$MessagesTableTableManager
               ({
                 required String id,
                 required String conversationId,
+                Value<String?> envelopeId = const Value.absent(),
                 Value<String?> tagId = const Value.absent(),
                 required int position,
                 Value<MessageType> tipo = const Value.absent(),
@@ -3026,6 +3183,7 @@ class $$MessagesTableTableManager
               }) => MessagesCompanion.insert(
                 id: id,
                 conversationId: conversationId,
+                envelopeId: envelopeId,
                 tagId: tagId,
                 position: position,
                 tipo: tipo,
@@ -3047,60 +3205,74 @@ class $$MessagesTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({conversationId = false, tagId = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [],
-              addJoins:
-                  <
-                    T extends TableManagerState<
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic
-                    >
-                  >(state) {
-                    if (conversationId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.conversationId,
-                                referencedTable: $$MessagesTableReferences
-                                    ._conversationIdTable(db),
-                                referencedColumn: $$MessagesTableReferences
-                                    ._conversationIdTable(db)
-                                    .id,
-                              )
-                              as T;
-                    }
-                    if (tagId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.tagId,
-                                referencedTable: $$MessagesTableReferences
-                                    ._tagIdTable(db),
-                                referencedColumn: $$MessagesTableReferences
-                                    ._tagIdTable(db)
-                                    .id,
-                              )
-                              as T;
-                    }
+          prefetchHooksCallback:
+              ({conversationId = false, envelopeId = false, tagId = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (conversationId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.conversationId,
+                                    referencedTable: $$MessagesTableReferences
+                                        ._conversationIdTable(db),
+                                    referencedColumn: $$MessagesTableReferences
+                                        ._conversationIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
+                        if (envelopeId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.envelopeId,
+                                    referencedTable: $$MessagesTableReferences
+                                        ._envelopeIdTable(db),
+                                    referencedColumn: $$MessagesTableReferences
+                                        ._envelopeIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
+                        if (tagId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.tagId,
+                                    referencedTable: $$MessagesTableReferences
+                                        ._tagIdTable(db),
+                                    referencedColumn: $$MessagesTableReferences
+                                        ._tagIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
 
-                    return state;
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [];
                   },
-              getPrefetchedDataCallback: (items) async {
-                return [];
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -3117,7 +3289,7 @@ typedef $$MessagesTableProcessedTableManager =
       $$MessagesTableUpdateCompanionBuilder,
       (MessageRow, $$MessagesTableReferences),
       MessageRow,
-      PrefetchHooks Function({bool conversationId, bool tagId})
+      PrefetchHooks Function({bool conversationId, bool envelopeId, bool tagId})
     >;
 
 class $AppDatabaseManager {

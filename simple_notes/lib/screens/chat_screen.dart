@@ -37,8 +37,15 @@ import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
 /// marcados nos comentários abaixo.
 class ChatScreen extends ConsumerStatefulWidget {
   final String conversationId;
+  final String? envelopeId;
+  final String? initialMessageId;
 
-  const ChatScreen({super.key, required this.conversationId});
+  const ChatScreen({
+    super.key,
+    required this.conversationId,
+    this.envelopeId,
+    this.initialMessageId,
+  });
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -87,6 +94,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   StreamSubscription<int>? _countSub;
   bool _protected = false;
   bool _locked = false;
+  List<Message> _envelopePath = const [];
+  bool _initialNavigationStarted = false;
   final _positionsListener = ItemPositionsListener.create();
 
   void _enterSelection(Message message) {
@@ -134,7 +143,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _repo = ref.read(conversationRepositoryProvider);
     WidgetsBinding.instance.addObserver(this);
     _loadInitialDraft();
+    _loadEnvelopePath();
     _initPagination();
+  }
+
+  Future<void> _loadEnvelopePath() async {
+    try {
+      final path = await _repo.getEnvelopePath(
+        widget.conversationId,
+        widget.envelopeId,
+      );
+      if (!mounted) return;
+      setState(() => _envelopePath = path);
+    } catch (e) {
+      debugPrint('Erro ao carregar caminho do envelope: $e');
+      if (mounted) _showSnack('Não foi possível abrir este envelope.');
+    }
   }
 
   @override
@@ -196,7 +220,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _countSub?.cancel();
     _countSub = ref
         .read(conversationRepositoryProvider)
-        .watchMessageCount(widget.conversationId)
+        .watchMessageCount(widget.conversationId, envelopeId: widget.envelopeId)
         .listen((n) {
           if (_disposed || !mounted) return;
           _totalCount = n; // sem setState: só alimenta as travas da paginação
@@ -212,7 +236,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _pageSub?.cancel();
     _pageSub = ref
         .read(conversationRepositoryProvider)
-        .watchMessagesPaginated(widget.conversationId, limit: _limit, offset: 0)
+        .watchMessagesPaginated(
+          widget.conversationId,
+          limit: _limit,
+          offset: 0,
+          envelopeId: widget.envelopeId,
+        )
         .listen(
           _onPage,
           onError: (Object e) {
@@ -228,7 +257,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void _onPage(List<Message> page) {
     if (_disposed || !mounted || _locked) return;
 
-    final sorted = [...page]..sort((a, b) => a.position.compareTo(b.position));
+    final sorted = [...page]
+      ..sort((a, b) {
+        final byPosition = a.position.compareTo(b.position);
+        return byPosition != 0 ? byPosition : a.id.compareTo(b.id);
+      });
 
     // Mensagem realmente nova no fim (envio/anexo) => rola para o fim.
     final newestId = sorted.isEmpty ? null : sorted.last.id;
@@ -251,6 +284,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _pageSignal = null;
 
     if (hasNewAtEnd) _scrollToBottomOnNextFrame();
+    if (widget.initialMessageId != null && !_initialNavigationStarted) {
+      _initialNavigationStarted = true;
+      unawaited(_openInitialMessage(widget.initialMessageId!));
+    }
   }
 
   /// Amplia a janela em mais uma página.
@@ -297,7 +334,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     try {
       final repo = ref.read(conversationRepositoryProvider);
       await repo.saveDraft(widget.conversationId, _controller.text);
-      await repo.sendDraft(widget.conversationId);
+      await repo.sendDraft(
+        widget.conversationId,
+        envelopeId: widget.envelopeId,
+      );
     } on StateError catch (e) {
       _showSnack(e.message);
       return; // mantém o texto no campo
@@ -318,7 +358,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final isCapture =
         action == AttachmentAction.camera || action == AttachmentAction.video;
 
-    if (isCapture) await service.markPendingCapture(widget.conversationId);
+    if (isCapture) {
+      await service.markPendingCapture(
+        widget.conversationId,
+        envelopeId: widget.envelopeId,
+      );
+    }
 
     try {
       // Sprint 7 (7.3): todos os pickers rodam dentro do escudo (Z1 não
@@ -437,10 +482,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             tipo: picked.tipo,
             file: picked.file,
             nomeOriginal: picked.nomeOriginal,
+            envelopeId: widget.envelopeId,
           );
       _totalCount = await ref
           .read(conversationRepositoryProvider)
-          .countMessages(widget.conversationId);
+          .countMessages(widget.conversationId, envelopeId: widget.envelopeId);
       _scrollToBottomOnNextFrame();
     } finally {
       // Apaga o temporário (gravação) já copiado para o storage do app.
@@ -507,6 +553,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             widget.conversationId,
             items,
             isCancelled: () => _batchCancelled,
+            envelopeId: widget.envelopeId,
           );
           sent += chunk.length;
           if (mounted) {
@@ -585,6 +632,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     });
   }
 
+  Future<void> _openInitialMessage(String messageId) async {
+    final total = await _repo.countMessages(
+      widget.conversationId,
+      envelopeId: widget.envelopeId,
+    );
+    if (!mounted || _disposed) return;
+    _totalCount = total;
+
+    while (!_ids.contains(messageId) && _limit < total) {
+      final signal = Completer<void>();
+      _pageSignal = signal;
+      _preloading = true;
+      _limit = (_limit + _pageSize).clamp(0, total).toInt();
+      _subscribe();
+      await signal.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {},
+      );
+      if (!mounted || _disposed) return;
+    }
+
+    final index = _ordered.indexWhere((m) => m.id == messageId);
+    if (index >= 0) {
+      await WidgetsBinding.instance.endOfFrame;
+      await _goToMessage(index: index, total: total, messageId: messageId);
+    }
+  }
+
   /// Sprint 6: se a mensagem alvo ainda não está carregada (página muito
   /// distante), pagina até incluí-la, então rola.
   Future<void> _goToMessage({
@@ -593,6 +668,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     required String messageId,
   }) async {
     if (_disposed || !mounted) return;
+
+    if (!_ids.contains(messageId)) {
+      final found = await _repo.getMessagesByIds([messageId]);
+      if (!mounted || _disposed) return;
+      if (found.isNotEmpty && found.first.envelopeId != widget.envelopeId) {
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              conversationId: widget.conversationId,
+              envelopeId: found.first.envelopeId,
+              initialMessageId: messageId,
+            ),
+          ),
+        );
+        return;
+      }
+    }
 
     // Alvo fora da janela: amplia a janela até cobrir a conversa e espera
     // a emissão + o frame em que a lista é reconstruída.
@@ -910,6 +1003,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             builder: (_) => TagsScreen(conversationId: widget.conversationId),
           ),
         );
+      case 'new_envelope':
+        _createEnvelope();
+    }
+  }
+
+  Future<void> _createEnvelope() async {
+    var enteredName = '';
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Novo envelope'),
+        content: TextField(
+          autofocus: true,
+          onChanged: (value) => enteredName = value,
+          decoration: const InputDecoration(labelText: 'Nome'),
+          textCapitalization: TextCapitalization.sentences,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, enteredName.trim()),
+            child: const Text('Criar'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.trim().isEmpty || !mounted) return;
+    try {
+      await _repo.appendMessages(widget.conversationId, [
+        NewMessage.envelope(name.trim(), envelopeId: widget.envelopeId),
+      ], envelopeId: widget.envelopeId);
+      _scrollToBottomOnNextFrame();
+    } catch (e) {
+      debugPrint('Erro ao criar envelope: $e');
+      _showSnack('Não foi possível criar o envelope.');
     }
   }
 
@@ -991,7 +1122,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
       ),
       // Ações individuais: só com 1 selecionada.
-      if (onlyOne != null && onlyOne.tipo == MessageType.texto)
+      if (onlyOne?.tipo == MessageType.texto)
         const PopupMenuItem(
           value: 'edit_text',
           child: ListTile(
@@ -1000,7 +1131,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             contentPadding: EdgeInsets.zero,
           ),
         ),
-      if (onlyOne != null && onlyOne.tipo != MessageType.texto) ...[
+      if (onlyOne?.tipo == MessageType.envelope)
+        const PopupMenuItem(
+          value: 'rename_envelope',
+          child: ListTile(
+            leading: Icon(Icons.drive_file_rename_outline),
+            title: Text('Renomear envelope'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+      if (onlyOne != null &&
+          onlyOne.tipo != MessageType.texto &&
+          onlyOne.tipo != MessageType.envelope) ...[
         const PopupMenuItem(
           value: 'rename_file',
           child: ListTile(
@@ -1055,6 +1197,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       case 'edit_text':
         final m = _selectedSingleMessage();
         if (m != null) await _editMessage(m);
+      case 'rename_envelope':
+        final m = _selectedSingleMessage();
+        if (m != null) await _editMessage(m);
       case 'rename_file':
         final m = _selectedSingleMessage();
         if (m != null) await _renameAttachment(m);
@@ -1102,10 +1247,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final texts = <String>[];
     var mediaCount = 0;
+    var envelopeCount = 0;
     for (final m in messages) {
       if (m.tipo == MessageType.texto) {
         final t = m.conteudoTexto;
         if (t != null && t.trim().isNotEmpty) texts.add(t);
+      } else if (m.tipo == MessageType.envelope) {
+        envelopeCount++;
       } else {
         mediaCount++;
       }
@@ -1113,8 +1261,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     if (texts.isEmpty) {
       _showSnack(
-        mediaCount > 0
-            ? 'Nenhum texto para copiar (só mídia selecionada).'
+        mediaCount > 0 || envelopeCount > 0
+            ? 'Nenhum texto para copiar (mídia e envelopes não são copiados).'
             : 'Nada para copiar.',
       );
       return;
@@ -1126,11 +1274,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final n = texts.length;
     final base =
         '$n ${n == 1 ? 'mensagem de texto copiada' : 'mensagens de texto copiadas'}';
-    _showSnack(
-      mediaCount > 0
-          ? '$base. $mediaCount ${mediaCount == 1 ? 'arquivo não copiado' : 'arquivos não copiados'}.'
-          : '$base.',
-    );
+    final skipped = <String>[
+      if (mediaCount > 0)
+        '$mediaCount ${mediaCount == 1 ? 'arquivo não copiado' : 'arquivos não copiados'}',
+      if (envelopeCount > 0)
+        '$envelopeCount ${envelopeCount == 1 ? 'envelope não copiado' : 'envelopes não copiados'}',
+    ];
+    _showSnack(skipped.isEmpty ? '$base.' : '$base. ${skipped.join('. ')}.');
   }
 
   /// Marca, na janela carregada, todas as mensagens entre `_anchorId` e a
@@ -1207,6 +1357,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return;
     }
     if (messages.isEmpty || !mounted) return;
+    final envelopeCount = messages
+        .where((message) => message.tipo == MessageType.envelope)
+        .length;
+    messages = messages
+        .where((message) => message.tipo != MessageType.envelope)
+        .toList();
+    if (envelopeCount > 0) {
+      _showSnack(
+        'Envelopes ainda não podem ser encaminhados nem compartilhados.',
+      );
+    }
+    if (messages.isEmpty) return;
 
     // Aviso S7-8 se a origem é protegida.
     final sourceConv = await repo.getById(widget.conversationId);
@@ -1265,6 +1427,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 4. Snack com resumo + "Abrir conversa".
   Future<void> _forwardSelected() async {
     if (_selectedIds.isEmpty) return;
+    final repo = ref.read(conversationRepositoryProvider);
+    List<Message> selectedMessages;
+    try {
+      selectedMessages = await repo.getMessagesByIds(_selectedIds);
+    } catch (e) {
+      debugPrint('Erro ao buscar mensagens para encaminhar: $e');
+      _showSnack('Não foi possível encaminhar.');
+      return;
+    }
+    if (!mounted) return;
+    final envelopeCount = selectedMessages
+        .where((message) => message.tipo == MessageType.envelope)
+        .length;
+    final messageIds = selectedMessages
+        .where((message) => message.tipo != MessageType.envelope)
+        .map((message) => message.id)
+        .toList();
+    if (envelopeCount > 0) {
+      _showSnack('Envelopes ainda não podem ser encaminhados.');
+    }
+    if (messageIds.isEmpty) return;
 
     // 1) Escolher destino.
     final destinationId = await Navigator.push<String>(
@@ -1273,7 +1456,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         builder: (_) => DestinationPickerScreen(
           disabledConversationId: widget.conversationId,
           subtitle:
-              '${_selectedIds.length} ${_selectedIds.length == 1 ? "mensagem selecionada" : "mensagens selecionadas"}',
+              '${messageIds.length} ${messageIds.length == 1 ? "mensagem selecionada" : "mensagens selecionadas"}',
         ),
       ),
     );
@@ -1294,19 +1477,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final options = await showForwardOptionsDialog(
       context,
-      messageCount: _selectedIds.length,
+      messageCount: messageIds.length,
       sourceProtected: sourceConv.protegidoPorSenha,
       destinationProtected: destConv.protegidoPorSenha,
     );
     if (options == null || !mounted) return;
 
     // 3) Executa.
-    final repo = ref.read(conversationRepositoryProvider);
     ForwardResult result;
     try {
       result = await repo.forwardMessages(
         destinationConversationId: destinationId,
-        messageIds: _selectedIds,
+        messageIds: messageIds,
         keepOriginalDate: options.keepOriginalDate,
         carryTag: options.carryTag,
       );
@@ -1359,7 +1541,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Future<void> _selectAll() async {
     final repo = ref.read(conversationRepositoryProvider);
     try {
-      final ids = await repo.getMessageIds(widget.conversationId);
+      final ids = await repo.getMessageIds(
+        widget.conversationId,
+        envelopeId: widget.envelopeId,
+      );
       if (!mounted) return;
       if (ids.isEmpty) {
         _showSnack('Nenhuma mensagem nesta conversa.');
@@ -1436,12 +1621,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// ids internamente — 7.1c). Confirmação conta mensagens.
   Future<void> _deleteMany() async {
     if (_selectedIds.isEmpty) return;
-    final count = _selectedIds.length;
+    final repo = ref.read(conversationRepositoryProvider);
+    final selectedMessages = await repo.getMessagesByIds(_selectedIds);
+    if (!mounted) return;
+    final count = await repo.countMessagesToDelete(_selectedIds);
+    final containsEnvelope = selectedMessages.any(
+      (message) => message.tipo == MessageType.envelope,
+    );
+    if (!mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Excluir $count ${count == 1 ? 'mensagem' : 'mensagens'}?'),
-        content: const Text('Essa ação não pode ser desfeita.'),
+        content: Text(
+          containsEnvelope
+              ? 'Os itens dentro dos envelopes selecionados também serão '
+                    'excluídos. Essa ação não pode ser desfeita.'
+              : 'Essa ação não pode ser desfeita.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -1457,9 +1654,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (confirm != true || !mounted) return;
 
     try {
-      await ref
-          .read(conversationRepositoryProvider)
-          .deleteMessagesMany(_selectedIds);
+      await repo.deleteMessagesMany(_selectedIds);
       if (!mounted) return;
       _showSnack(
         '$count ${count == 1 ? 'mensagem excluída' : 'mensagens excluídas'}.',
@@ -1773,10 +1968,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// RF02.4 / RF03 — reescreve o conteúdo sem alterar a data original.
   Future<void> _editMessage(Message message) async {
     final controller = TextEditingController(text: message.conteudoTexto ?? '');
+    final isEnvelope = message.tipo == MessageType.envelope;
     final newContent = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Editar mensagem'),
+        title: Text(isEnvelope ? 'Renomear envelope' : 'Editar mensagem'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -1836,17 +2032,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       tag: tag,
       position: position,
       total: total,
+      containerLabel: _envelopePath.isEmpty
+          ? 'Conversa'
+          : _envelopePath.last.conteudoTexto ?? 'Envelope',
     );
   }
 
   PreferredSizeWidget _buildNormalAppBar(
     AsyncValue<Conversation?> conversationAsync,
   ) {
+    final title = conversationAsync.maybeWhen(
+      data: (conversation) => conversation?.titulo ?? '',
+      orElse: () => '',
+    );
+    final crumbs = <(String, String?)>[
+      (title, null),
+      for (final envelope in _envelopePath)
+        (envelope.conteudoTexto ?? 'Envelope', envelope.id),
+    ];
+
     return AppBar(
-      title: conversationAsync.when(
-        data: (c) => Text(c?.titulo ?? ''),
-        loading: () => const Text(''),
-        error: (_, _) => const Text('Erro'),
+      title: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var index = 0; index < crumbs.length; index++) ...[
+              if (index > 0) const Icon(Icons.chevron_right, size: 18),
+              if (index == crumbs.length - 1)
+                Text(crumbs[index].$1, overflow: TextOverflow.ellipsis)
+              else
+                TextButton(
+                  onPressed: () => _openContainer(crumbs[index].$2),
+                  child: Text(
+                    crumbs[index].$1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ],
+        ),
       ),
       actions: [
         // Sprint 7 (7.2a-fix) — `⋮` com sobrecarga: em seleção, mostra
@@ -1858,6 +2083,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           normalItems: const [
             PopupMenuItem(value: 'search', child: Text('Pesquisar')),
             PopupMenuItem(value: 'tags', child: Text('Gerenciar tags')),
+            PopupMenuItem(value: 'new_envelope', child: Text('Novo envelope')),
           ],
           onNormalSelected: _onMenuSelected,
           // Menu de seleção
@@ -1865,6 +2091,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           onSelectionSelected: _onSelectionMenuSelected,
         ),
       ],
+    );
+  }
+
+  void _openContainer(String? envelopeId) {
+    Navigator.pushReplacement<void, void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          conversationId: widget.conversationId,
+          envelopeId: envelopeId,
+        ),
+      ),
     );
   }
 
@@ -2038,6 +2276,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                             ? null
                                             : (message.tipo == MessageType.texto
                                                   ? () => _editMessage(message)
+                                                  : message.tipo ==
+                                                        MessageType.envelope
+                                                  ? () => Navigator.push<void>(
+                                                      context,
+                                                      MaterialPageRoute(
+                                                        builder: (_) => ChatScreen(
+                                                          conversationId: widget
+                                                              .conversationId,
+                                                          envelopeId:
+                                                              message.id,
+                                                        ),
+                                                      ),
+                                                    )
                                                   : null),
                                         selectionMode: _selecting,
                                         selected: isSelected,
@@ -2309,6 +2560,8 @@ class _MovePreview extends StatelessWidget {
         return Icons.audiotrack_outlined;
       case MessageType.documento:
         return Icons.insert_drive_file_outlined;
+      case MessageType.envelope:
+        return Icons.folder_outlined;
     }
   }
 
@@ -2316,6 +2569,9 @@ class _MovePreview extends StatelessWidget {
     if (message.tipo == MessageType.texto) {
       final firstLine = (message.conteudoTexto ?? '').trim().split('\n').first;
       return firstLine.isEmpty ? 'Mensagem' : firstLine;
+    }
+    if (message.tipo == MessageType.envelope) {
+      return message.conteudoTexto ?? 'Envelope';
     }
     return message.arquivoNomeExibicao ?? 'Arquivo';
   }

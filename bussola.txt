@@ -52,6 +52,23 @@ TAGS
 - lib/providers/tag_providers.dart
 - lib/repositories/conversation_repository.dart para associar tag à mensagem.
 
+ENVELOPES (Sprint 13)
+- `MessageType.envelope` é uma mensagem sem anexo; o nome fica em
+  `conteudoTexto` e usa a rotina de cifragem das mensagens de texto.
+- `envelopeId == null` identifica a raiz; consultas paginadas e contagens da
+  ChatScreen filtram pelo contêiner atual.
+- `lib/utils/envelope_tree.dart` contém `wouldCreateCycle` e a coleta pura da
+  subárvore; operações futuras de movimentação devem validar ciclos.
+- `deleteMessage`/`deleteMessagesMany` expandem a subárvore via CTE recursiva
+  e apagam os arquivos físicos e rascunhos de edição.
+- Backup v2 inclui `envelopeId`, restaura pais antes dos filhos e mantém
+  compatibilidade com v1.
+- Busca e lista de resultados cobrem toda a conversa; playlist do visualizador
+  fica restrita ao contêiner do anexo.
+- Arquivos centrais: `lib/screens/chat_screen.dart`,
+  `lib/repositories/conversation_repository.dart`,
+  `lib/widgets/message_bubble.dart`, `lib/screens/search_results_screen.dart`.
+
 BUSCA E FILTROS
 - lib/screens/chat_screen.dart para busca dentro da conversa
 - lib/screens/search_results_screen.dart para tela de resultados/seleção
@@ -130,6 +147,9 @@ INVARIANTES CRÍTICOS — CONFERIR QUANDO A ÁREA FOR AFETADA
 - position é esparsa (gaps de 1000); não substituir por ordenação baseada em data.
 - Operações *Many com IN usam blocos de 500.
 - appendMessages é atômico; encaminhamento cria novo ID e cópia física por mensagem.
+- Envelope não é anexo; `envelopeId` define sua árvore e excluir um nó remove
+  todos os descendentes e os arquivos físicos.
+- Ordem dentro de um contêiner desempata `position` por `id`.
 - AppLockShield.isProtecting deve ser respeitado em operações externas/ciclo de vida.
 - Visualizador é somente leitura; abrir app externo via shield.run; áudio/vídeo não tocam em segundo plano.
 - Ao voltar do background, visualizador deve fechar até Home se a conversa protegida estiver bloqueada.

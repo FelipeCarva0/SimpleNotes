@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 import '../database/app_database.dart';
-import '../database/tables.dart' show MessageType;
+import '../database/tables.dart' show MessageType, Messages;
 import '../models/conversation.dart';
 import '../models/message.dart';
 import 'dart:io';
@@ -82,7 +82,10 @@ class ConversationRepository {
   Future<List<MessageRow>> getMessageRowsRaw(String conversationId) async {
     final query = db.select(db.messages)
       ..where((m) => m.conversationId.equals(conversationId))
-      ..orderBy([(m) => OrderingTerm.asc(m.position)]);
+      ..orderBy([
+        (m) => OrderingTerm.asc(m.position),
+        (m) => OrderingTerm.asc(m.id),
+      ]);
     return query.get();
   }
 
@@ -139,6 +142,24 @@ class ConversationRepository {
         onProgress?.call(++copiedCount, fileCount);
       }
 
+      final byParent = <String?, List<Map<String, dynamic>>>{};
+      for (final raw in messages) {
+        final parentId = raw['envelopeId'] as String?;
+        (byParent[parentId] ??= []).add(raw);
+      }
+      final insertionOrder = <Map<String, dynamic>>[];
+      final pending = <String?>[null];
+      while (pending.isNotEmpty) {
+        final parentId = pending.removeAt(0);
+        for (final raw in byParent[parentId] ?? const []) {
+          insertionOrder.add(raw);
+          pending.add(raw['id'] as String);
+        }
+      }
+      if (insertionOrder.length != messages.length) {
+        throw const FormatException('O backup contém uma hierarquia inválida.');
+      }
+
       await db.transaction(() async {
         await db
             .into(db.conversations)
@@ -173,7 +194,7 @@ class ConversationRepository {
               );
         }
 
-        for (final raw in messages) {
+        for (final raw in insertionOrder) {
           final oldId = raw['id'] as String;
           final oldTagId = raw['tagId'] as String?;
           final stored = messageFiles[oldId];
@@ -185,6 +206,11 @@ class ConversationRepository {
                 MessagesCompanion.insert(
                   id: messageIds[oldId]!,
                   conversationId: newConversationId,
+                  envelopeId: Value(
+                    (raw['envelopeId'] as String?) == null
+                        ? null
+                        : messageIds[raw['envelopeId']],
+                  ),
                   tagId: Value(oldTagId == null ? null : tagIds[oldTagId]),
                   position: raw['position'] as int,
                   tipo: Value(tipo),
@@ -275,7 +301,8 @@ class ConversationRepository {
   /// Exclui a Conversa, suas Mensagens e a pasta de mídia no filesystem.
   Future<void> delete(String id) async {
     _plaintextCache.clear();
-    final messageIds = await getMessageIds(id); // para limpar rascunhos
+    final allMessageIds = await getMessageIds(id, allContainers: true);
+    final messageIds = await _collectSubtreeIds(allMessageIds);
     await db.transaction(() async {
       await (db.delete(
         db.messages,
@@ -307,10 +334,20 @@ class ConversationRepository {
   /// (`position`). Sprint 6: delega a decifragem para `_decryptRows`, que
   /// usa `Future.wait` (decifra em paralelo).
 
-  Stream<List<Message>> watchMessages(String conversationId) {
+  Stream<List<Message>> watchMessages(
+    String conversationId, {
+    String? envelopeId,
+  }) {
     final query = db.select(db.messages)
-      ..where((m) => m.conversationId.equals(conversationId))
-      ..orderBy([(m) => OrderingTerm(expression: m.position)]);
+      ..where(
+        (m) =>
+            m.conversationId.equals(conversationId) &
+            _envelopeCondition(m, envelopeId),
+      )
+      ..orderBy([
+        (m) => OrderingTerm.asc(m.position),
+        (m) => OrderingTerm.asc(m.id),
+      ]);
 
     return query.watch().asyncMap((rows) async {
       final isProtected = await _isProtected(conversationId);
@@ -336,10 +373,18 @@ class ConversationRepository {
     String conversationId, {
     int limit = 100,
     int offset = 0,
+    String? envelopeId,
   }) {
     final query = db.select(db.messages)
-      ..where((m) => m.conversationId.equals(conversationId))
-      ..orderBy([(m) => OrderingTerm.desc(m.position)])
+      ..where(
+        (m) =>
+            m.conversationId.equals(conversationId) &
+            _envelopeCondition(m, envelopeId),
+      )
+      ..orderBy([
+        (m) => OrderingTerm.desc(m.position),
+        (m) => OrderingTerm.desc(m.id),
+      ])
       ..limit(limit, offset: offset);
 
     return query.watch().asyncMap((rows) async {
@@ -357,27 +402,104 @@ class ConversationRepository {
   /// para varrer a conversa inteira (a paginação da `ChatScreen` não pode
   /// afetar a busca).
   Stream<List<Message>> watchAllMessages(String conversationId) =>
-      watchMessages(conversationId);
+      (db.select(db.messages)
+            ..where((m) => m.conversationId.equals(conversationId))
+            ..orderBy([
+              (m) => OrderingTerm.asc(m.position),
+              (m) => OrderingTerm.asc(m.id),
+            ]))
+          .watch()
+          .asyncMap((rows) async {
+            final isProtected = await _isProtected(conversationId);
+            return _decryptRows(
+              rows,
+              isProtected,
+              _unlockedKeys[conversationId],
+            );
+          });
 
   /// Quantas mensagens a conversa tem. Usado pela `ChatScreen` para saber
   /// quando parar de paginar.
-  Future<int> countMessages(String conversationId) async {
+  Future<int> countMessages(String conversationId, {String? envelopeId}) async {
     final count = db.messages.id.count();
     final row =
         await (db.selectOnly(db.messages)
               ..addColumns([count])
-              ..where(db.messages.conversationId.equals(conversationId)))
+              ..where(
+                db.messages.conversationId.equals(conversationId) &
+                    _envelopeCondition(db.messages, envelopeId),
+              ))
             .getSingle();
     return row.read(count) ?? 0;
   }
 
-  /// Contagem de mensagens da conversa, ao vivo. Reage a qualquer
-  /// inserção ou exclusão, venha de onde vier.
-  Stream<int> watchMessageCount(String conversationId) {
+  Future<int> countInEnvelope(String envelopeId) async {
+    final count = db.messages.id.count();
+    final row =
+        await (db.selectOnly(db.messages)
+              ..addColumns([count])
+              ..where(db.messages.envelopeId.equals(envelopeId)))
+            .getSingle();
+    return row.read(count) ?? 0;
+  }
+
+  Stream<int> watchCountInEnvelope(String envelopeId) {
     final count = db.messages.id.count();
     final query = db.selectOnly(db.messages)
       ..addColumns([count])
-      ..where(db.messages.conversationId.equals(conversationId));
+      ..where(db.messages.envelopeId.equals(envelopeId));
+    return query.watchSingle().map((row) => row.read(count) ?? 0);
+  }
+
+  Future<List<Message>> getEnvelopePath(
+    String conversationId,
+    String? envelopeId,
+  ) async {
+    if (envelopeId == null) return const [];
+    final rows = await (db.select(db.messages)
+          ..where(
+            (m) =>
+                m.conversationId.equals(conversationId) &
+                m.tipo.equalsValue(MessageType.envelope),
+          ))
+        .get();
+    final isProtected = await _isProtected(conversationId);
+    final envelopes = await _decryptRows(
+      rows,
+      isProtected,
+      _unlockedKeys[conversationId],
+    );
+    final byId = {for (final message in envelopes) message.id: message};
+    final reversed = <Message>[];
+    String? id = envelopeId;
+    final seen = <String>{};
+    while (id != null) {
+      if (!seen.add(id)) {
+        throw StateError('Foi encontrada uma hierarquia cíclica de envelopes.');
+      }
+      final envelope = byId[id];
+      if (envelope == null) {
+        throw StateError('O envelope não existe mais.');
+      }
+      reversed.add(envelope);
+      id = envelope.envelopeId;
+    }
+    return reversed.reversed.toList();
+  }
+
+  /// Contagem de mensagens da conversa, ao vivo. Reage a qualquer
+  /// inserção ou exclusão, venha de onde vier.
+  Stream<int> watchMessageCount(
+    String conversationId, {
+    String? envelopeId,
+  }) {
+    final count = db.messages.id.count();
+    final query = db.selectOnly(db.messages)
+      ..addColumns([count])
+      ..where(
+        db.messages.conversationId.equals(conversationId) &
+            _envelopeCondition(db.messages, envelopeId),
+      );
     return query.watchSingle().map((row) => row.read(count) ?? 0);
   }
 
@@ -388,6 +510,23 @@ class ConversationRepository {
       db.conversations,
     )..where((c) => c.id.equals(conversationId))).getSingleOrNull();
     return row?.protegidoPorSenha ?? false;
+  }
+
+  Expression<bool> _envelopeCondition(Messages table, String? envelopeId) =>
+      envelopeId == null
+      ? table.envelopeId.isNull()
+      : table.envelopeId.equals(envelopeId);
+
+  Future<void> _validateEnvelope(String conversationId, String? envelopeId) async {
+    if (envelopeId == null) return;
+    final parent = await (db.select(
+      db.messages,
+    )..where((m) => m.id.equals(envelopeId))).getSingleOrNull();
+    if (parent == null ||
+        parent.conversationId != conversationId ||
+        parent.tipo != MessageType.envelope) {
+      throw StateError('O envelope de destino não existe nesta conversa.');
+    }
   }
 
   Future<List<Message>> _decryptRows(
@@ -418,7 +557,8 @@ class ConversationRepository {
         }
 
         _DecryptedFields fields;
-        if (row.tipo == MessageType.texto) {
+        if (row.tipo == MessageType.texto ||
+            row.tipo == MessageType.envelope) {
           final raw = row.conteudoTexto;
           fields = _DecryptedFields(
             conteudoTexto: raw == null
@@ -485,7 +625,7 @@ class ConversationRepository {
   /// atribuída neste exato momento, nunca durante a digitação.
   ///
   /// Não faz nada se o rascunho estiver vazio (só espaços em branco).
-  Future<void> sendDraft(String conversationId) async {
+  Future<void> sendDraft(String conversationId, {String? envelopeId}) async {
     _plaintextCache
         .clear(); // a nova Mensagem vai invalidar o cache de todas as anteriores
     final conversation = await (db.select(
@@ -503,7 +643,8 @@ class ConversationRepository {
     final storedContent = await _encodeForStorage(conversationId, content);
 
     await db.transaction(() async {
-      final position = await _nextPosition(conversationId);
+      await _validateEnvelope(conversationId, envelopeId);
+      final position = await _nextPosition(conversationId, envelopeId);
 
       await db
           .into(db.messages)
@@ -511,6 +652,7 @@ class ConversationRepository {
             MessagesCompanion.insert(
               id: _uuid.v4(),
               conversationId: conversationId,
+              envelopeId: Value(envelopeId),
               position: position,
               tipo: Value(MessageType.texto),
               conteudoTexto: Value(storedContent),
@@ -550,17 +692,7 @@ class ConversationRepository {
 
   /// RF02.5 — exclusão explícita e distinta de qualquer edição de conteúdo.
   Future<void> deleteMessage(String messageId) async {
-    _plaintextCache.remove(messageId);
-    final row = await (db.select(
-      db.messages,
-    )..where((m) => m.id.equals(messageId))).getSingleOrNull();
-    if (row == null) return;
-
-    await (db.delete(db.messages)..where((m) => m.id.equals(messageId))).go();
-
-    final path = row.arquivoPath;
-    if (path != null) await storage.delete(path);
-    await EditDraftStore.delete(messageId);
+    await deleteMessagesMany([messageId]);
   }
 
   /// RF02.6 / RF03 — sobrescrita manual da data de qualquer Mensagem, a
@@ -582,11 +714,14 @@ class ConversationRepository {
   static const int _positionGap = 1000;
   static const int _sqlChunkSize = 500;
 
-  Future<int> _nextPosition(String conversationId) async {
+  Future<int> _nextPosition(String conversationId, [String? envelopeId]) async {
     final maxRow =
         await (db.selectOnly(db.messages)
               ..addColumns([db.messages.position.max()])
-              ..where(db.messages.conversationId.equals(conversationId)))
+              ..where(
+                db.messages.conversationId.equals(conversationId) &
+                    _envelopeCondition(db.messages, envelopeId),
+              ))
             .getSingleOrNull();
     final last = maxRow?.read(db.messages.position.max());
     return last == null ? _positionGap : last + _positionGap;
@@ -604,6 +739,7 @@ class ConversationRepository {
   }) => Message(
     id: row.id,
     conversationId: row.conversationId,
+    envelopeId: row.envelopeId,
     tagId: row.tagId,
     position: row.position,
     tipo: row.tipo,
@@ -627,57 +763,24 @@ class ConversationRepository {
     required MessageType tipo,
     required File file,
     required String nomeOriginal,
+    String? envelopeId,
   }) async {
-    _plaintextCache.clear();
-    assert(tipo != MessageType.texto, 'Use sendDraft para texto');
-
-    final stored = await storage.saveFile(file, conversationId);
-
-    // Cifra os metadados ANTES de abrir a transação (encryptField é async
-    // e não precisa estar dentro da tx; a tx só precisa ser atômica sobre
-    // as escritas no BD).
-    final storedNomeOriginal = await _encodeForStorage(
-      conversationId,
-      nomeOriginal,
+    assert(
+      tipo != MessageType.texto && tipo != MessageType.envelope,
+      'Use sendDraft/NewMessage.envelope for non-attachment messages',
     );
-    final storedNomeExibicao = await _encodeForStorage(
+    await appendMessages(
       conversationId,
-      nomeOriginal,
+      [
+        NewMessage.arquivo(
+          tipo: tipo,
+          arquivo: file,
+          nomeOriginal: nomeOriginal,
+          envelopeId: envelopeId,
+        ),
+      ],
+      envelopeId: envelopeId,
     );
-    final storedMime = await _encodeForStorage(conversationId, stored.mimeType);
-
-    try {
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-
-      await db.transaction(() async {
-        final position = await _nextPosition(conversationId);
-
-        await db
-            .into(db.messages)
-            .insert(
-              MessagesCompanion.insert(
-                id: _uuid.v4(),
-                conversationId: conversationId,
-                position: position,
-                tipo: Value(tipo),
-                arquivoPath: Value(stored.relativePath),
-                arquivoNomeOriginal: Value(storedNomeOriginal),
-                arquivoNomeExibicao: Value(storedNomeExibicao),
-                arquivoMimeType: Value(storedMime),
-                arquivoTamanhoBytes: Value(stored.sizeBytes),
-                data: today,
-              ),
-            );
-
-        await (db.update(db.conversations)
-              ..where((c) => c.id.equals(conversationId)))
-            .write(ConversationsCompanion(atualizadoEm: Value(now)));
-      });
-    } catch (_) {
-      await storage.delete(stored.relativePath);
-      rethrow;
-    }
   }
 
   /// Sprint 7 (7.1a) — insere N mensagens de uma vez, em **duas fases**:
@@ -709,6 +812,7 @@ class ConversationRepository {
     String conversationId,
     List<NewMessage> items, {
     bool Function()? isCancelled,
+    String? envelopeId,
   }) async {
     if (items.isEmpty) return const [];
 
@@ -728,6 +832,16 @@ class ConversationRepository {
     if (conversation == null) {
       throw StateError('A conversa não existe mais.');
     }
+    final targetEnvelope = envelopeId ?? items.first.envelopeId;
+    for (final item in items) {
+      final itemEnvelope = item.envelopeId ?? targetEnvelope;
+      if (itemEnvelope != targetEnvelope) {
+        throw ArgumentError(
+          'Uma operação appendMessages não pode misturar contêineres.',
+        );
+      }
+    }
+    await _validateEnvelope(conversationId, targetEnvelope);
     final isProtected = conversation.protegidoPorSenha;
     final key = _unlockedKeys[conversationId];
     if (isProtected && key == null) {
@@ -758,7 +872,8 @@ class ConversationRepository {
 
         final item = items[i];
 
-        if (item.tipo == MessageType.texto) {
+        if (item.tipo == MessageType.texto ||
+            item.tipo == MessageType.envelope) {
           final storedContent = isProtected
               ? await PasswordCrypto.encryptField(item.texto!, key!)
               : item.texto!;
@@ -774,6 +889,7 @@ class ConversationRepository {
               data: _dateOnly(item.data ?? DateTime.now()),
               dataEditadaManualmente: item.dataEditadaManualmente,
               tagId: item.tagId,
+              envelopeId: targetEnvelope,
             ),
           );
           continue;
@@ -808,6 +924,7 @@ class ConversationRepository {
             data: _dateOnly(item.data ?? DateTime.now()),
             dataEditadaManualmente: item.dataEditadaManualmente,
             tagId: item.tagId,
+            envelopeId: targetEnvelope,
           ),
         );
       }
@@ -827,7 +944,7 @@ class ConversationRepository {
     try {
       await db.transaction(() async {
         // Uma única consulta de `_nextPosition` para todos os itens.
-        final base = await _nextPosition(conversationId);
+        final base = await _nextPosition(conversationId, targetEnvelope);
         final now = DateTime.now();
 
         for (var i = 0; i < prepared.length; i++) {
@@ -840,6 +957,7 @@ class ConversationRepository {
                 MessagesCompanion.insert(
                   id: id,
                   conversationId: conversationId,
+                  envelopeId: Value(p.envelopeId),
                   position: base + i * _positionGap,
                   tipo: Value(p.tipo),
                   conteudoTexto: p.conteudoTexto == null
@@ -1108,7 +1226,10 @@ class ConversationRepository {
       result.addAll(decrypted);
     }
 
-    result.sort((a, b) => a.position.compareTo(b.position));
+    result.sort((a, b) {
+      final byPosition = a.position.compareTo(b.position);
+      return byPosition != 0 ? byPosition : a.id.compareTo(b.id);
+    });
     return result;
   }
 
@@ -1117,27 +1238,47 @@ class ConversationRepository {
   /// em conversa protegida e em conversa grande.
   ///
   /// Usado por "Selecionar tudo" no modo seleção (7.2), sem carregar conteúdo.
-  Future<List<String>> getMessageIds(String conversationId) async {
+  Future<List<String>> getMessageIds(
+    String conversationId, {
+    String? envelopeId,
+    bool allContainers = false,
+  }) async {
     final query = db.selectOnly(db.messages)
       ..addColumns([db.messages.id])
-      ..where(db.messages.conversationId.equals(conversationId))
-      ..orderBy([OrderingTerm(expression: db.messages.position)]);
+      ..where(
+        allContainers
+            ? db.messages.conversationId.equals(conversationId)
+            : db.messages.conversationId.equals(conversationId) &
+                  _envelopeCondition(db.messages, envelopeId),
+      )
+      ..orderBy([
+        OrderingTerm.asc(db.messages.position),
+        OrderingTerm.asc(db.messages.id),
+      ]);
     final rows = await query.get();
     return rows.map((r) => r.read(db.messages.id)!).toList();
   }
 
-  /// Mensagens de anexo (tipo != texto) da conversa, decifradas e em ordem
+  /// Mensagens de anexo da conversa, decifradas e em ordem
   /// de `position`. Não lê nem decifra mensagens de texto. Usado pelo
   /// visualizador para o swipe entre mídias.
-  Future<List<Message>> getAttachmentMessages(String conversationId) async {
+  Future<List<Message>> getAttachmentMessages(
+    String conversationId, {
+    String? envelopeId,
+  }) async {
     final rows =
         await (db.select(db.messages)
               ..where(
                 (m) =>
                     m.conversationId.equals(conversationId) &
-                    m.tipo.equalsValue(MessageType.texto).not(),
+                    _envelopeCondition(m, envelopeId) &
+                    m.tipo.equalsValue(MessageType.texto).not() &
+                    m.tipo.equalsValue(MessageType.envelope).not(),
               )
-              ..orderBy([(m) => OrderingTerm(expression: m.position)]))
+              ..orderBy([
+                (m) => OrderingTerm.asc(m.position),
+                (m) => OrderingTerm.asc(m.id),
+              ]))
             .get();
     if (rows.isEmpty) return const [];
     final isProtected = await _isProtected(conversationId);
@@ -1291,8 +1432,15 @@ class ConversationRepository {
 
       final rows =
           await (db.select(db.messages)
-                ..where((m) => m.conversationId.equals(row.conversationId))
-                ..orderBy([(m) => OrderingTerm(expression: m.position)]))
+                ..where(
+                  (m) =>
+                      m.conversationId.equals(row.conversationId) &
+                      _envelopeCondition(m, row.envelopeId),
+                )
+                ..orderBy([
+                  (m) => OrderingTerm.asc(m.position),
+                  (m) => OrderingTerm.asc(m.id),
+                ]))
               .get();
       final oldIndex = rows.indexWhere((m) => m.id == messageId);
       if (oldIndex < 0) return null;
@@ -1434,7 +1582,9 @@ class ConversationRepository {
   /// operação de conteúdo; o padrão vigente é o mesmo de `deleteMessage`).
   Future<void> deleteMessagesMany(Iterable<String> messageIds) async {
     _plaintextCache.clear();
-    final ids = messageIds.toSet().toList();
+    final selectedIds = messageIds.toSet().toList();
+    if (selectedIds.isEmpty) return;
+    final ids = await _collectSubtreeIds(selectedIds);
     if (ids.isEmpty) return;
 
     // Coleta os caminhos de arquivo ANTES do delete (depois não existem
@@ -1469,6 +1619,32 @@ class ConversationRepository {
     }
     await EditDraftStore.deleteMany(ids);
   }
+
+  Future<List<String>> _collectSubtreeIds(Iterable<String> roots) async {
+    final rootIds = roots.toSet().toList();
+    final result = <String>{};
+    for (var start = 0; start < rootIds.length; start += _sqlChunkSize) {
+      final end = (start + _sqlChunkSize) > rootIds.length
+          ? rootIds.length
+          : start + _sqlChunkSize;
+      final chunk = rootIds.sublist(start, end);
+      final placeholders = List.filled(chunk.length, '?').join(', ');
+      final rows = await db.customSelect(
+        'WITH RECURSIVE subtree(id) AS ('
+        'SELECT id FROM messages WHERE id IN ($placeholders) '
+        'UNION '
+        'SELECT m.id FROM messages m '
+        'JOIN subtree parent ON m.envelope_id = parent.id'
+        ') SELECT id FROM subtree',
+        variables: chunk.map((id) => Variable.withString(id)).toList(),
+      ).get();
+      result.addAll(rows.map((row) => row.read<String>('id')));
+    }
+    return result.toList();
+  }
+
+  Future<int> countMessagesToDelete(Iterable<String> messageIds) async =>
+      (await _collectSubtreeIds(messageIds)).length;
 
   /// Ativa a proteção por senha: gera salt, deriva a chave, **cifra** os
   /// campos sensíveis de todas as mensagens da conversa e grava
@@ -1873,6 +2049,7 @@ class _PreparedAppend {
   final DateTime data;
   final bool dataEditadaManualmente;
   final String? tagId;
+  final String? envelopeId;
 
   const _PreparedAppend({
     required this.tipo,
@@ -1885,6 +2062,7 @@ class _PreparedAppend {
     required this.data,
     required this.dataEditadaManualmente,
     required this.tagId,
+    required this.envelopeId,
   });
 }
 

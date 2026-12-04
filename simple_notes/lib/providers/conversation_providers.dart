@@ -56,7 +56,18 @@ final messagesStreamProvider = StreamProvider.family<List<Message>, String>((
 ) {
   return ref
       .watch(conversationRepositoryProvider)
-      .watchMessages(conversationId);
+      .watchAllMessages(conversationId);
+});
+
+final containerMessagesStreamProvider =
+    StreamProvider.family<List<Message>, (String, String?)>((ref, container) {
+      return ref
+          .watch(conversationRepositoryProvider)
+          .watchMessages(container.$1, envelopeId: container.$2);
+    });
+
+final envelopeItemCountProvider = StreamProvider.family<int, String>((ref, id) {
+  return ref.watch(conversationRepositoryProvider).watchCountInEnvelope(id);
 });
 
 /// Notifica a UI quando o conjunto de conversas desbloqueadas muda, para que

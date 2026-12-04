@@ -14,7 +14,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -68,6 +68,16 @@ class AppDatabase extends _$AppDatabase {
         // Sobraram só as tags antigas (sem conversa): nenhuma mensagem aponta mais para elas.
         await m.database.customStatement(
           'DELETE FROM tags WHERE conversation_id IS NULL',
+        );
+      }
+
+      // v4 -> v5: messages may belong to a nested envelope.
+      // Databases upgraded from before v3 have just recreated the table
+      // using the latest schema above.
+      if (from >= 3 && from < 5) {
+        await m.database.customStatement(
+          'ALTER TABLE messages ADD COLUMN envelope_id TEXT '
+          'REFERENCES messages (id) ON DELETE CASCADE',
         );
       }
     },

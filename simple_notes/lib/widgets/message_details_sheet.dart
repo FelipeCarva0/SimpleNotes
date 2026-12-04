@@ -4,6 +4,7 @@ import '../screens/file_viewer_screen.dart';
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../models/tag.dart';
+import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
 import 'tag_chip.dart';
 
@@ -15,6 +16,7 @@ Future<void> showMessageDetailsSheet(
   required Tag? tag,
   required int position,
   required int total,
+  String? containerLabel,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -25,6 +27,7 @@ Future<void> showMessageDetailsSheet(
       tag: tag,
       position: position,
       total: total,
+      containerLabel: containerLabel,
     ),
   );
 }
@@ -34,12 +37,14 @@ class _MessageDetailsSheet extends ConsumerWidget {
   final Tag? tag;
   final int position;
   final int total;
+  final String? containerLabel;
 
   const _MessageDetailsSheet({
     required this.message,
     required this.tag,
     required this.position,
     required this.total,
+    required this.containerLabel,
   });
 
   static String _typeLabel(MessageType t) {
@@ -54,6 +59,8 @@ class _MessageDetailsSheet extends ConsumerWidget {
         return 'Áudio';
       case MessageType.documento:
         return 'Documento';
+      case MessageType.envelope:
+        return 'Envelope';
     }
   }
 
@@ -69,6 +76,10 @@ class _MessageDetailsSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isText = message.tipo == MessageType.texto;
+    final isEnvelope = message.tipo == MessageType.envelope;
+    final envelopeCount = isEnvelope
+        ? ref.watch(envelopeItemCountProvider(message.id))
+        : null;
     final text = message.conteudoTexto ?? '';
     final words = text
         .trim()
@@ -96,9 +107,21 @@ class _MessageDetailsSheet extends ConsumerWidget {
               ),
       ),
       _InfoRow('Posição', Text('Mensagem $position de $total')),
+      _InfoRow('Contêiner', Text(containerLabel ?? 'Conversa')),
       if (isText) ...[
         _InfoRow('Caracteres', Text('${text.length}')),
         _InfoRow('Palavras', Text('$words')),
+      ] else if (isEnvelope) ...[
+        _InfoRow(
+          'Itens',
+          Text(
+            envelopeCount!.when(
+              data: (count) => '$count',
+              loading: () => 'Carregando...',
+              error: (_, _) => 'Erro ao carregar',
+            ),
+          ),
+        ),
       ] else ...[
         _InfoRow('Nome', Text(message.arquivoNomeExibicao ?? '—')),
         _InfoRow('Nome original', Text(message.arquivoNomeOriginal ?? '—')),
@@ -131,7 +154,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               ...rows,
-              if (!isText && message.arquivoPath != null) ...[
+              if (!isText && !isEnvelope && message.arquivoPath != null) ...[
                 const SizedBox(height: 8),
                 FilledButton.tonalIcon(
                   onPressed: () => _openFile(context),

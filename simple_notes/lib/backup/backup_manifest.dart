@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 const backupFormat = 'arquivo-backup';
-const backupFormatVersion = 1;
+const backupFormatVersion = 2;
 
 bool isSafeEntryName(String name) {
   if (name.isEmpty || name.startsWith('/') || name.startsWith(r'\')) {
@@ -30,7 +30,7 @@ Map<String, dynamic> validateBackupManifest(
     throw const FormatException('O arquivo não é um backup do SimpleNotes.');
   }
   final version = map['formatVersion'];
-  if (version is! int || version != backupFormatVersion) {
+  if (version is! int || (version != 1 && version != backupFormatVersion)) {
     throw FormatException('Versão do backup não suportada: $version.');
   }
   final backupSchema = map['appSchema'];

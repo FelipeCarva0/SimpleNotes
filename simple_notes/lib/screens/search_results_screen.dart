@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../database/tables.dart' show MessageType;
+import '../models/message.dart';
 import '../models/tag.dart';
 import '../providers/conversation_providers.dart';
 import '../providers/tag_providers.dart';
@@ -177,12 +178,24 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
 
   Future<void> _deleteMany() async {
     if (_selectedIds.isEmpty) return;
-    final count = _selectedIds.length;
+    final repo = ref.read(conversationRepositoryProvider);
+    final selectedMessages = await repo.getMessagesByIds(_selectedIds);
+    if (!mounted) return;
+    final count = await repo.countMessagesToDelete(_selectedIds);
+    final containsEnvelope = selectedMessages.any(
+      (message) => message.tipo == MessageType.envelope,
+    );
+    if (!mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Excluir $count ${count == 1 ? 'mensagem' : 'mensagens'}?'),
-        content: const Text('Essa ação não pode ser desfeita.'),
+        content: Text(
+          containsEnvelope
+              ? 'Os itens dentro dos envelopes selecionados também serão '
+                    'excluídos. Essa ação não pode ser desfeita.'
+              : 'Essa ação não pode ser desfeita.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -198,9 +211,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     if (confirm != true || !mounted) return;
 
     try {
-      await ref
-          .read(conversationRepositoryProvider)
-          .deleteMessagesMany(_selectedIds);
+      await repo.deleteMessagesMany(_selectedIds);
       if (!mounted) return;
       _showSnack(
         '$count ${count == 1 ? 'mensagem excluída' : 'mensagens excluídas'}.',
@@ -288,15 +299,23 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
               );
             }
 
+            final messagesById = {
+              for (final message in messages) message.id: message,
+            };
             return ListView.separated(
               itemCount: hits.length,
               separatorBuilder: (context, index) => const Divider(height: 1),
               itemBuilder: (context, index) {
                 final hit = hits[index];
                 final checked = _selectedIds.contains(hit.message.id);
+                final containerPath = _containerPathFor(
+                  hit.message,
+                  messagesById,
+                );
                 return _ResultTile(
                   hit: hit,
                   tag: tagsById[hit.message.tagId],
+                  containerPath: containerPath,
                   selecting: _selecting,
                   checked: checked,
                   onTap: () {
@@ -321,6 +340,23 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
         ),
       ),
     );
+  }
+
+  String? _containerPathFor(
+    Message message,
+    Map<String, Message> byId,
+  ) {
+    final names = <String>[];
+    var parentId = message.envelopeId;
+    final seen = <String>{};
+    while (parentId != null && seen.add(parentId)) {
+      final parent = byId[parentId];
+      if (parent == null) break;
+      names.add(parent.conteudoTexto ?? 'Envelope');
+      parentId = parent.envelopeId;
+    }
+    if (names.isEmpty) return null;
+    return 'Em: ${names.reversed.join(' › ')}';
   }
 
   PreferredSizeWidget _buildNormalAppBar() {
@@ -381,6 +417,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
 class _ResultTile extends StatelessWidget {
   final SearchHit hit;
   final Tag? tag;
+  final String? containerPath;
   final bool selecting;
   final bool checked;
   final VoidCallback onTap;
@@ -389,6 +426,7 @@ class _ResultTile extends StatelessWidget {
   const _ResultTile({
     required this.hit,
     required this.tag,
+    required this.containerPath,
     required this.selecting,
     required this.checked,
     required this.onTap,
@@ -407,6 +445,8 @@ class _ResultTile extends StatelessWidget {
         return Icons.audiotrack_outlined;
       case MessageType.documento:
         return Icons.insert_drive_file_outlined;
+      case MessageType.envelope:
+        return Icons.folder_outlined;
     }
   }
 
@@ -446,6 +486,11 @@ class _ResultTile extends StatelessWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           if (tag != null) TagChip(tag: tag!, compact: true, maxWidth: 120),
+          if (containerPath != null)
+            Text(
+              containerPath!,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           if (hit.steps > 1)
             Text(
               '${hit.steps} ocorrências',

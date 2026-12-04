@@ -201,6 +201,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
     MessageType.video: 'Vídeo',
     MessageType.audio: 'Áudio',
     MessageType.documento: 'Documento',
+    MessageType.envelope: 'Envelope',
   };
 
   Future<void> _pickDate({required bool isFrom}) async {

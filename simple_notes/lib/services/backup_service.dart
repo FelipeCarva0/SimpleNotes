@@ -236,6 +236,7 @@ class BackupService {
       return {
         'id': row.id,
         'conversationId': row.conversationId,
+        'envelopeId': row.envelopeId,
         'tagId': row.tagId,
         'position': row.position,
         'tipo': row.tipo.index,

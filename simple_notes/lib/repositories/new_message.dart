@@ -9,8 +9,8 @@ import '../database/tables.dart' show MessageType;
 /// operação de inserção em lote.
 ///
 /// Regras:
-/// - `tipo == texto`  => `texto` obrigatório; `arquivo`/`nomeOriginal` devem ser null.
-/// - `tipo != texto`  => `arquivo` obrigatório; `nomeOriginal` obrigatório;
+/// - `tipo == texto` ou `envelope` => `texto` obrigatório e sem arquivo.
+/// - Tipos de anexo => `arquivo` e `nomeOriginal` obrigatórios;
 ///   `nomeExibicao` é opcional (default = `nomeOriginal`).
 /// - `data == null`   => usa "hoje" (dia, sem hora).
 /// - `dataEditadaManualmente == true` só faz sentido com `data` explícita.
@@ -20,6 +20,7 @@ class NewMessage {
   final File? arquivo;
   final String? nomeOriginal;
   final String? nomeExibicao;
+  final String? envelopeId;
 
   /// `null` = hoje (dia, sem hora).
   final DateTime? data;
@@ -35,6 +36,7 @@ class NewMessage {
     this.arquivo,
     this.nomeOriginal,
     this.nomeExibicao,
+    this.envelopeId,
     this.data,
     this.dataEditadaManualmente = false,
     this.tagId,
@@ -47,6 +49,7 @@ class NewMessage {
     this.data,
     this.dataEditadaManualmente = false,
     this.tagId,
+    this.envelopeId,
   })  : tipo = MessageType.texto,
         arquivo = null,
         nomeOriginal = null,
@@ -60,19 +63,38 @@ class NewMessage {
     this.data,
     this.dataEditadaManualmente = false,
     this.tagId,
+    this.envelopeId,
   })  : texto = null,
-        assert(tipo != MessageType.texto, 'Use NewMessage.texto para texto');
+        assert(
+          tipo != MessageType.texto && tipo != MessageType.envelope,
+          'Use a constructor that matches the message type',
+        );
+
+  const NewMessage.envelope(
+    this.texto, {
+    this.data,
+    this.dataEditadaManualmente = false,
+    this.tagId,
+    this.envelopeId,
+  })  : tipo = MessageType.envelope,
+        arquivo = null,
+        nomeOriginal = null,
+        nomeExibicao = null;
 
   /// Validação de consistência — chamada por
   /// [ConversationRepository.appendMessages].
   /// Devolve `null` se ok, ou a mensagem de erro (para `ArgumentError`).
   String? validate() {
-    if (tipo == MessageType.texto) {
+    if (tipo == MessageType.texto || tipo == MessageType.envelope) {
       if (texto == null || texto!.trim().isEmpty) {
-        return 'Mensagem de texto sem conteúdo.';
+        return tipo == MessageType.envelope
+            ? 'Envelope sem nome.'
+            : 'Mensagem de texto sem conteúdo.';
       }
       if (arquivo != null) {
-        return 'Mensagem de texto não pode ter arquivo.';
+        return tipo == MessageType.envelope
+            ? 'Envelope não pode ter arquivo.'
+            : 'Mensagem de texto não pode ter arquivo.';
       }
       return null;
     }

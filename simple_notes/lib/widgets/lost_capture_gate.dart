@@ -47,8 +47,10 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
     final repo = ref.read(conversationRepositoryProvider);
 
     try {
-      final conversationId = await service.readPendingCapture();
-      if (conversationId == null) return;
+      final pending = await service.readPendingCapture();
+      if (pending == null) return;
+      final conversationId = pending.$1;
+      final envelopeId = pending.$2;
 
       final picked = await service.retrieveLostCapture();
       await service.clearPendingCapture();
@@ -62,13 +64,17 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
         tipo: picked.tipo,
         file: picked.file,
         nomeOriginal: picked.nomeOriginal,
+        envelopeId: envelopeId,
       );
 
       if (!mounted) return;
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => ChatScreen(conversationId: conversationId),
+          builder: (_) => ChatScreen(
+            conversationId: conversationId,
+            envelopeId: envelopeId,
+          ),
         ),
       );
     } catch (e) {

@@ -3,6 +3,7 @@ import '../database/tables.dart' show MessageType;
 class Message {
   final String id;
   final String conversationId;
+  final String? envelopeId;
   final String? tagId;
   final int position;
   final MessageType tipo;
@@ -18,6 +19,7 @@ class Message {
   const Message({
     required this.id,
     required this.conversationId,
+    this.envelopeId,
     this.tagId,
     required this.position,
     required this.tipo,

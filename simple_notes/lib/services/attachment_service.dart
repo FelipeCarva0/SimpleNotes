@@ -240,6 +240,7 @@ class AttachmentService {
           forceType: MessageType.documento,
         );
       case MessageType.texto:
+      case MessageType.envelope:
         return null;
     }
   }
@@ -253,15 +254,28 @@ class AttachmentService {
   /// Grava em qual Conversa a captura foi pedida, ANTES de abrir a câmera.
   /// O Android pode encerrar e recriar o processo durante a captura; esse ID
   /// é o vínculo necessário para salvar o resultado na conversa original.
-  Future<void> markPendingCapture(String conversationId) async {
-    await (await _pendingFile()).writeAsString(conversationId, flush: true);
+  Future<void> markPendingCapture(
+    String conversationId, {
+    String? envelopeId,
+  }) async {
+    await (await _pendingFile()).writeAsString(
+      '$conversationId\n${envelopeId ?? ''}',
+      flush: true,
+    );
   }
 
-  Future<String?> readPendingCapture() async {
+  Future<(String, String?)?> readPendingCapture() async {
     final f = await _pendingFile();
     if (!await f.exists()) return null;
     final value = (await f.readAsString()).trim();
-    return value.isEmpty ? null : value;
+    if (value.isEmpty) return null;
+    final parts = value.split('\n');
+    final conversationId = parts.first.trim();
+    if (conversationId.isEmpty) return null;
+    final envelopeId = parts.length > 1 && parts[1].trim().isNotEmpty
+        ? parts[1].trim()
+        : null;
+    return (conversationId, envelopeId);
   }
 
   Future<void> clearPendingCapture() async {

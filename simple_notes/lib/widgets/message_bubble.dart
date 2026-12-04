@@ -174,6 +174,8 @@ class MessageBubble extends ConsumerWidget {
           icon: _documentIcon(message.arquivoNomeOriginal),
           highlight: highlight,
         );
+      case MessageType.envelope:
+        return _EnvelopeContent(message: message, highlight: highlight);
     }
   }
 
@@ -196,6 +198,56 @@ class MessageBubble extends ConsumerWidget {
       default:
         return Icons.insert_drive_file_outlined;
     }
+  }
+}
+
+class _EnvelopeContent extends ConsumerWidget {
+  final Message message;
+  final SearchHighlight? highlight;
+
+  const _EnvelopeContent({required this.message, this.highlight});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final color = Theme.of(context).colorScheme.onPrimaryContainer;
+    final count = ref.watch(envelopeItemCountProvider(message.id));
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 180),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.folder_outlined, color: color, size: 28),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                highlightedText(
+                  message.conteudoTexto ?? 'Envelope',
+                  TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  highlight,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  count.when(
+                    data: (value) => '$value itens',
+                    loading: () => 'Carregando itens...',
+                    error: (_, _) => 'Falha ao carregar os itens',
+                  ),
+                  style: TextStyle(color: color.withValues(alpha: 0.75)),
+                ),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right, color: color),
+        ],
+      ),
+    );
   }
 }
 

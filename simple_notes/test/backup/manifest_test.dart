@@ -26,6 +26,13 @@ void main() {
     };
     expect(validateBackupManifest(manifest, appSchema: 4), equals(manifest));
     expect(
+      validateBackupManifest({
+        ...manifest,
+        'formatVersion': 2,
+      }, appSchema: 5)['formatVersion'],
+      2,
+    );
+    expect(
       () => validateBackupManifest({
         ...manifest,
         'format': 'outro',
@@ -34,6 +41,10 @@ void main() {
     );
     expect(
       () => validateBackupManifest({...manifest, 'appSchema': 5}, appSchema: 4),
+      throwsFormatException,
+    );
+    expect(
+      () => validateBackupManifest({...manifest, 'formatVersion': 3}, appSchema: 5),
       throwsFormatException,
     );
   });

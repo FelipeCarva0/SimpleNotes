@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart';
 
 
-enum MessageType { texto, imagem, video, audio, documento }
+enum MessageType { texto, imagem, video, audio, documento, envelope }
 
 
 @DataClassName('TagRow')
@@ -39,11 +39,14 @@ class Conversations extends Table {
 }
 
 /// RF02/RF03 — Mensagem
-/// Os campos `arquivo*` só são preenchidos quando `tipo != texto`.
+/// Os campos `arquivo*` só são preenchidos para tipos de anexo.
 @DataClassName('MessageRow')
 class Messages extends Table {
   TextColumn get id => text()();
   TextColumn get conversationId => text().references(Conversations, #id)();
+  TextColumn get envelopeId => text()
+      .nullable()
+      .references(Messages, #id, onDelete: KeyAction.cascade)();
 
   /// RF04 — no máximo uma Tag por Mensagem (nullable = sem tag).
   TextColumn get tagId =>

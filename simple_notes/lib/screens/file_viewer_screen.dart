@@ -78,7 +78,10 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
       try {
         final all = await ref
             .read(conversationRepositoryProvider)
-            .getAttachmentMessages(widget.message.conversationId);
+            .getAttachmentMessages(
+              widget.message.conversationId,
+              envelopeId: widget.message.envelopeId,
+            );
         final media = all.where(_isSwipeable).toList();
         final i = media.indexWhere((m) => m.id == widget.message.id);
         if (i >= 0) {

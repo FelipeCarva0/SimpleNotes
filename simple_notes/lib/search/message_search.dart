@@ -29,6 +29,8 @@ DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 /// Texto que o balão realmente mostra para a mensagem.
 String shownText(Message m) => m.tipo == MessageType.texto
     ? (m.conteudoTexto ?? '')
+    : m.tipo == MessageType.envelope
+    ? (m.conteudoTexto ?? '')
     : (m.arquivoNomeExibicao ?? '');
 
 /// RF05 — aplica [filter] sobre a lista completa de mensagens da conversa,
@@ -65,7 +67,9 @@ List<SearchHit> searchMessages(List<Message> messages, MessageFilter filter) {
       matches = findMatches(shownText(m), filter.text);
       if (matches.isEmpty) {
         // RF05: o nome ORIGINAL do arquivo também conta.
-        if (m.tipo == MessageType.texto) continue;
+        if (m.tipo == MessageType.texto || m.tipo == MessageType.envelope) {
+          continue;
+        }
         if (findMatches(m.arquivoNomeOriginal ?? '', filter.text).isEmpty) {
           continue;
         }
