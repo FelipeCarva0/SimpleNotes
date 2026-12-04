@@ -13,6 +13,7 @@ import '../services/attachment_service.dart';
 import '../services/open_with_receiver.dart';
 import 'chat_screen.dart';
 import 'destination_picker_screen.dart';
+import 'file_editor_screen.dart';
 
 /// Ponto único de entrada para abrir o anexo de uma mensagem.
 Future<void> openFileViewer(BuildContext context, Message message) {
@@ -50,6 +51,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
   PageController? _pageController;
   bool _ready = false;
   bool _zoomed = false;
+  int _version = 0; // sobe após editar, para recarregar a página
 
   @override
   void initState() {
@@ -136,6 +138,18 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
     }
   }
 
+  Future<void> _edit(Message m) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => FileEditorScreen(
+          message: m,
+          onOpenExternal: () => _openExternal(m),
+        ),
+      ),
+    );
+    if (saved == true && mounted) setState(() => _version++);
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = _ready ? _items[_index] : widget.message;
@@ -156,6 +170,12 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
           ],
         ),
         actions: [
+          if (_ready && isEditable(current))
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'Editar',
+              onPressed: () => _edit(current),
+            ),
           PopupMenuButton<String>(
             onSelected: (_) => _openExternal(current),
             itemBuilder: (_) => const [
@@ -181,7 +201,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
               itemBuilder: (context, i) {
                 final m = _items[i];
                 return _ViewerPage(
-                  key: ValueKey(m.id),
+                  key: ValueKey('${m.id}-$_version'),
                   message: m,
                   onOpenExternal: () => _openExternal(m),
                   onZoomChanged: (z) {
@@ -298,7 +318,11 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
 class ExternalViewerScreen extends ConsumerStatefulWidget {
   final File file;
   final String name;
-  const ExternalViewerScreen({super.key, required this.file, required this.name});
+  const ExternalViewerScreen({
+    super.key,
+    required this.file,
+    required this.name,
+  });
 
   @override
   ConsumerState<ExternalViewerScreen> createState() =>
@@ -334,9 +358,11 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
     if (result.type != ResultType.done) {
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Nenhum app disponível para abrir este arquivo.'),
-        ));
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Nenhum app disponível para abrir este arquivo.'),
+          ),
+        );
     }
   }
 
@@ -345,9 +371,11 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
 
-    final destId = await nav.push<String>(MaterialPageRoute(
-      builder: (_) => const DestinationPickerScreen(title: 'Salvar em'),
-    ));
+    final destId = await nav.push<String>(
+      MaterialPageRoute(
+        builder: (_) => const DestinationPickerScreen(title: 'Salvar em'),
+      ),
+    );
     if (destId == null || !mounted) return;
 
     setState(() => _saving = true);
@@ -364,16 +392,18 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
       if (mounted) setState(() => _saving = false);
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Não foi possível salvar.')));
+        ..showSnackBar(
+          const SnackBar(content: Text('Não foi possível salvar.')),
+        );
       return;
     }
     if (!mounted) return;
 
     // Vai para a conversa de destino (a cópia temporária é apagada no dispose).
     nav.popUntil((r) => r.isFirst);
-    nav.push(MaterialPageRoute(
-      builder: (_) => ChatScreen(conversationId: destId),
-    ));
+    nav.push(
+      MaterialPageRoute(builder: (_) => ChatScreen(conversationId: destId)),
+    );
   }
 
   @override
@@ -390,7 +420,10 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
           PopupMenuButton<String>(
             onSelected: (_) => _openExternal(),
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'external', child: Text('Abrir em outro app')),
+              PopupMenuItem(
+                value: 'external',
+                child: Text('Abrir em outro app'),
+              ),
             ],
           ),
         ],

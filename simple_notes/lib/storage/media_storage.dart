@@ -31,7 +31,7 @@ class MediaStorage {
 
   /// Uso em testes: base injetada (ex.: diretório temporário).
   MediaStorage.withBaseDir(Future<Directory> Function() baseDirProvider)
-      : _baseDirProvider = baseDirProvider;
+    : _baseDirProvider = baseDirProvider;
 
   /// Copia [source] para `media/<conversationId>/<uuid>.<ext>`.
   /// O arquivo original NÃO é alterado nem movido.
@@ -62,6 +62,30 @@ class MediaStorage {
     }
   }
 
+  /// Sobrescreve o conteúdo de um arquivo já armazenado, de forma atômica:
+  /// escreve num temporário na MESMA pasta e faz `rename` sobre o original.
+  /// Caminho e extensão não mudam. Devolve o novo tamanho em bytes.
+  Future<int> overwrite(String relativePath, List<int> bytes) async {
+    final target = File(await _absolute(relativePath));
+    if (!await target.exists()) {
+      throw FileSystemException('Arquivo de destino não existe', target.path);
+    }
+
+    final tmp = File('${target.path}.${_uuid.v4()}.tmp');
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      rethrow;
+    }
+
+    await deleteThumbnail(relativePath);
+    return bytes.length;
+  }
+
   /// Converte caminho relativo (do banco) em [File] utilizável.
   Future<File> resolve(String relativePath) async {
     return File(await _absolute(relativePath));
@@ -81,13 +105,13 @@ class MediaStorage {
 
   /// Apaga a pasta inteira de mídia de uma Conversa (usado ao excluí-la).
   Future<void> deleteConversationFolder(String conversationId) async {
-    final dir = Directory(
-      await _absolute(p.join(_rootFolder, conversationId)),
-    );
+    final dir = Directory(await _absolute(p.join(_rootFolder, conversationId)));
     if (await dir.exists()) {
       await for (final entity in dir.list()) {
         if (entity is File) {
-          await deleteThumbnail(p.join(_rootFolder, conversationId, p.basename(entity.path)));
+          await deleteThumbnail(
+            p.join(_rootFolder, conversationId, p.basename(entity.path)),
+          );
         }
       }
       await dir.delete(recursive: true);
@@ -113,5 +137,4 @@ class MediaStorage {
     final f = await thumbnailFileFor(relativePath);
     if (await f.exists()) await f.delete();
   }
-
 }

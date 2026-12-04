@@ -8,7 +8,9 @@ import 'dart:io';
 import '../storage/media_storage.dart';
 import '../security/password_crypto.dart';
 import 'new_message.dart';
-import 'tag_repository.dart'; // ← ADICIONAR
+import 'tag_repository.dart';
+import 'dart:typed_data';
+import '../services/edit_draft_store.dart';
 
 class _DecryptedFields {
   final String? conteudoTexto;
@@ -119,6 +121,7 @@ class ConversationRepository {
   /// Exclui a Conversa, suas Mensagens e a pasta de mídia no filesystem.
   Future<void> delete(String id) async {
     _plaintextCache.clear();
+    final messageIds = await getMessageIds(id); // para limpar rascunhos
     await db.transaction(() async {
       await (db.delete(
         db.messages,
@@ -129,6 +132,7 @@ class ConversationRepository {
       await (db.delete(db.conversations)..where((c) => c.id.equals(id))).go();
     });
     await storage.deleteConversationFolder(id);
+    await EditDraftStore.deleteMany(messageIds);
   }
 
   Conversation _toModel(ConversationRow row) => Conversation(
@@ -402,6 +406,7 @@ class ConversationRepository {
 
     final path = row.arquivoPath;
     if (path != null) await storage.delete(path);
+    await EditDraftStore.delete(messageId);
   }
 
   /// RF02.6 / RF03 — sobrescrita manual da data de qualquer Mensagem, a
@@ -1004,6 +1009,46 @@ class ConversationRepository {
     );
   }
 
+  /// Sprint 11 (RF15) — grava o conteúdo editado de um anexo de texto/código.
+  /// Atualiza APENAS `arquivoTamanhoBytes`; `data`, `position`, `tagId` e
+  /// `atualizadoEm` ficam intactos (invariante 48). Bytes em claro (D7):
+  /// não mexe no `_plaintextCache`.
+  Future<void> updateAttachmentContent(
+    String messageId,
+    Uint8List bytes,
+  ) async {
+    final row = await (db.select(
+      db.messages,
+    )..where((m) => m.id.equals(messageId))).getSingleOrNull();
+    if (row == null) throw StateError('A mensagem não existe mais.');
+    final path = row.arquivoPath;
+    if (path == null) throw StateError('A mensagem não tem arquivo.');
+
+    final size = await storage.overwrite(path, bytes);
+
+    await (db.update(db.messages)..where((m) => m.id.equals(messageId))).write(
+      MessagesCompanion(arquivoTamanhoBytes: Value(size)),
+    );
+  }
+
+  /// Dos [ids] informados, quais ainda existem (blocos de 500). Usado pela
+  /// varredura de rascunhos de edição.
+  Future<Set<String>> existingMessageIds(List<String> ids) async {
+    final found = <String>{};
+    for (var start = 0; start < ids.length; start += _sqlChunkSize) {
+      final end = (start + _sqlChunkSize) > ids.length
+          ? ids.length
+          : start + _sqlChunkSize;
+      final chunk = ids.sublist(start, end);
+      final q = db.selectOnly(db.messages)
+        ..addColumns([db.messages.id])
+        ..where(db.messages.id.isIn(chunk));
+      final rows = await q.get();
+      found.addAll(rows.map((r) => r.read(db.messages.id)!));
+    }
+    return found;
+  }
+
   /// RF02.4 — troca o arquivo físico mantendo id, posição, tag, tipo, nome de
   /// exibição e `data`. O arquivo antigo só é apagado depois que o banco
   /// aceitou a atualização.
@@ -1268,6 +1313,7 @@ class ConversationRepository {
     for (final p in pathsToDelete) {
       await storage.delete(p);
     }
+    await EditDraftStore.deleteMany(ids);
   }
 
   /// Ativa a proteção por senha: gera salt, deriva a chave, **cifra** os

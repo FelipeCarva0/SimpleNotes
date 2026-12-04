@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/conversation_providers.dart';
 import '../screens/chat_screen.dart';
 import '../services/share_service.dart';
+import '../services/edit_draft_store.dart';
 
 /// Ao abrir o app, recupera uma foto/vídeo cuja captura foi interrompida
 /// porque o Android encerrou o app enquanto a câmera estava aberta.
@@ -26,6 +27,14 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
       await ref.read(shareServiceProvider).cleanupOrphans();
     } catch (e) {
       debugPrint('Falha na limpeza de share_tmp: $e');
+    }
+
+    try {
+      await EditDraftStore.sweep(
+        ref.read(conversationRepositoryProvider).existingMessageIds,
+      );
+    } catch (e) {
+      debugPrint('Falha na varredura de rascunhos de edição: $e');
     }
 
     final service = ref.read(attachmentServiceProvider);

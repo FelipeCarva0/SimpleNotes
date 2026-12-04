@@ -71,3 +71,11 @@ FileKind fileKindOf(Message m) {
 String? codeLanguageOf(Message m) => _codeLanguages[_extOf(m)];
 /// True se o arquivo é `.tsv` (delimitador fixo: tab).
 bool isTsv(Message m) => _extOf(m) == 'tsv';
+
+/// Sprint 11 (RF15): editável = texto (exceto .rtf), Markdown e código.
+/// Ficam fora: rtf, csv/tsv, pdf e mídia.
+bool isEditable(Message m) {
+  if (_extOf(m) == 'rtf') return false;
+  final k = fileKindOf(m);
+  return k == FileKind.text || k == FileKind.markdown || k == FileKind.code;
+}
