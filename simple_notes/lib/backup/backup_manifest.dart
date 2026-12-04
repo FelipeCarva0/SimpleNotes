@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 const backupFormat = 'arquivo-backup';
-const backupFormatVersion = 2;
+const backupFormatVersion = 3;
 
 bool isSafeEntryName(String name) {
   if (name.isEmpty || name.startsWith('/') || name.startsWith(r'\')) {
@@ -30,7 +30,7 @@ Map<String, dynamic> validateBackupManifest(
     throw const FormatException('O arquivo não é um backup do SimpleNotes.');
   }
   final version = map['formatVersion'];
-  if (version is! int || (version != 1 && version != backupFormatVersion)) {
+  if (version is! int || version < 1 || version > backupFormatVersion) {
     throw FormatException('Versão do backup não suportada: $version.');
   }
   final backupSchema = map['appSchema'];
@@ -49,6 +49,10 @@ Map<String, dynamic> validateBackupManifest(
       map['missingFiles'] is! List) {
     throw const FormatException('Estrutura do manifest inválida.');
   }
+  if (version >= 3 &&
+      (map['calendarMarks'] is! List || map['markReminders'] is! List)) {
+    throw const FormatException('Marcações inválidas no manifest.');
+  }
   return map;
 }
 
@@ -56,6 +60,8 @@ Map<String, dynamic> validateBackupManifest(
   Map<String, String> conversations,
   Map<String, String> tags,
   Map<String, String> messages,
+  Map<String, String> calendarMarks,
+  Map<String, String> markReminders,
 })
 remapBackupIds(Map<String, dynamic> manifest, String Function() uuid) {
   final conversation = Map<String, dynamic>.from(
@@ -78,7 +84,24 @@ remapBackupIds(Map<String, dynamic> manifest, String Function() uuid) {
     messageMap[oldId] = uuid();
   }
 
-  return (conversations: conversationMap, tags: tagMap, messages: messageMap);
+  final markMap = <String, String>{};
+  for (final raw in (manifest['calendarMarks'] as List? ?? const [])) {
+    final mark = Map<String, dynamic>.from(raw as Map);
+    markMap[mark['id'] as String] = uuid();
+  }
+  final reminderMap = <String, String>{};
+  for (final raw in (manifest['markReminders'] as List? ?? const [])) {
+    final reminder = Map<String, dynamic>.from(raw as Map);
+    reminderMap[reminder['id'] as String] = uuid();
+  }
+
+  return (
+    conversations: conversationMap,
+    tags: tagMap,
+    messages: messageMap,
+    calendarMarks: markMap,
+    markReminders: reminderMap,
+  );
 }
 
 Map<String, dynamic> decodeManifestBytes(List<int> bytes) =>

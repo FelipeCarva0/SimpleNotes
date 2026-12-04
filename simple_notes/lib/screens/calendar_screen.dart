@@ -1,0 +1,718 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:table_calendar/table_calendar.dart';
+
+import '../calendar/calendar_mark.dart';
+import '../calendar/mark_preview.dart';
+import '../calendar/recurrence.dart';
+import '../models/conversation.dart';
+import '../models/message.dart';
+import '../providers/conversation_providers.dart';
+import '../providers/security_providers.dart';
+import '../security/unlock_flow.dart';
+import 'calendar_mark_editor.dart';
+import 'chat_screen.dart';
+import 'calendar_settings_screen.dart';
+
+Future<void> createCalendarMarksForMessages(
+  BuildContext context,
+  WidgetRef ref,
+  List<Message> messages,
+) async {
+  if (messages.isEmpty) return;
+  final dateChoice = await showModalBottomSheet<_MessageMarkDateChoice>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: Wrap(
+        children: [
+          const ListTile(title: Text('Quando marcar?')),
+          ListTile(
+            leading: const Icon(Icons.event_available_outlined),
+            title: const Text('Na data da mensagem'),
+            onTap: () => Navigator.pop(
+              context,
+              const _MessageMarkDateChoice(useMessageDate: true),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.calendar_month),
+            title: const Text('Escolher data'),
+            onTap: () => Navigator.pop(context, const _MessageMarkDateChoice()),
+          ),
+          ListTile(
+            leading: const Icon(Icons.alarm_add_outlined),
+            title: const Text('Marcação futura'),
+            onTap: () => Navigator.pop(
+              context,
+              const _MessageMarkDateChoice(futureOnly: true),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (dateChoice == null || !context.mounted) return;
+
+  DateTime? commonDate;
+  if (!dateChoice.useMessageDate) {
+    final now = DateTime.now();
+    final tomorrow = CalendarMark.dateOnly(now).add(const Duration(days: 1));
+    commonDate = await showDatePicker(
+      context: context,
+      initialDate: dateChoice.futureOnly ? tomorrow : messages.first.data,
+      firstDate: dateChoice.futureOnly ? tomorrow : DateTime(1900),
+      lastDate: DateTime(2200),
+    );
+    if (commonDate == null || !context.mounted) return;
+  }
+
+  final editorResult = await showCalendarMarkEditor(
+    context,
+    initialDate: commonDate ?? messages.first.data,
+    conversationId: messages.first.conversationId,
+    messageId: messages.first.id,
+  );
+  if (editorResult == null || !context.mounted) return;
+
+  final drafts = messages
+      .map(
+        (message) => CalendarMarkDraft(
+          date: CalendarMark.dateOnly(commonDate ?? message.data),
+          timeMinutes: editorResult.draft.timeMinutes,
+          conversationId: message.conversationId,
+          messageId: message.id,
+          recurrenceType: editorResult.draft.recurrenceType,
+          recurrenceInterval: editorResult.draft.recurrenceInterval,
+          recurrenceDays: editorResult.draft.recurrenceDays,
+          recurrenceUntil: editorResult.draft.recurrenceUntil,
+          recurrenceCount: editorResult.draft.recurrenceCount,
+        ),
+      )
+      .toList();
+  try {
+    final created = await ref
+        .read(calendarRepositoryProvider)
+        .createMany(drafts, reminderOffsets: editorResult.reminderOffsets);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            created.length == 1
+                ? 'Marcação criada.'
+                : '${created.length} marcações criadas.',
+          ),
+        ),
+      );
+    }
+  } catch (error) {
+    debugPrint('Erro ao criar marcação de mensagem: $error');
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não foi possível criar a marcação.')),
+      );
+    }
+  }
+}
+
+class _MessageMarkDateChoice {
+  final bool useMessageDate;
+  final bool futureOnly;
+
+  const _MessageMarkDateChoice({
+    this.useMessageDate = false,
+    this.futureOnly = false,
+  });
+}
+
+class CalendarScreen extends ConsumerStatefulWidget {
+  final String? initialMarkId;
+  final DateTime? initialOccurrenceDate;
+
+  const CalendarScreen({
+    super.key,
+    this.initialMarkId,
+    this.initialOccurrenceDate,
+  });
+
+  @override
+  ConsumerState<CalendarScreen> createState() => _CalendarScreenState();
+}
+
+class _CalendarScreenState extends ConsumerState<CalendarScreen>
+    with WidgetsBindingObserver {
+  String? _protectedDetailsConversationId;
+  DateTime _focusedDay = CalendarMark.dateOnly(DateTime.now());
+  DateTime _selectedDay = CalendarMark.dateOnly(DateTime.now());
+  bool _initialMarkOpened = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  List<CalendarMarkOccurrence> _occurrencesFor(
+    List<CalendarMark> marks,
+    DateTime day,
+  ) {
+    final date = CalendarMark.dateOnly(day);
+    final occurrences = <CalendarMarkOccurrence>[];
+    for (final mark in marks) {
+      occurrences.addAll(occurrencesBetween(mark, date, date));
+    }
+    occurrences.sort((left, right) {
+      final byTime = (left.mark.timeMinutes ?? 24 * 60).compareTo(
+        right.mark.timeMinutes ?? 24 * 60,
+      );
+      return byTime != 0 ? byTime : left.mark.id.compareTo(right.mark.id);
+    });
+    return occurrences;
+  }
+
+  Future<void> _createStandalone() async {
+    final result = await showCalendarMarkEditor(
+      context,
+      initialDate: _selectedDay,
+    );
+    if (result == null || !mounted) return;
+    try {
+      await ref
+          .read(calendarRepositoryProvider)
+          .create(result.draft, reminderOffsets: result.reminderOffsets);
+      if (mounted) _showSnack('Marcação criada.');
+    } catch (error) {
+      debugPrint('Erro ao criar marcação avulsa: $error');
+      if (mounted) _showSnack('Não foi possível criar a marcação.');
+    }
+  }
+
+  Future<void> _showDetails(CalendarMarkOccurrence occurrence) async {
+    final calendar = ref.read(calendarRepositoryProvider);
+    final conversationRepo = ref.read(conversationRepositoryProvider);
+    try {
+      final mark = await calendar.byId(occurrence.mark.id);
+      if (!mounted || mark == null) {
+        if (mounted) _showSnack('Esta marcação não existe mais.');
+        return;
+      }
+
+      Conversation? conversation;
+      Message? message;
+      if (mark.conversationId != null && mark.messageId != null) {
+        conversation = await conversationRepo.getById(mark.conversationId!);
+        if (conversation == null) {
+          if (mounted) _showSnack('A conversa desta marcação não existe mais.');
+          return;
+        }
+        if (!mounted) return;
+        if (conversation.protegidoPorSenha &&
+            !conversationRepo.isUnlocked(conversation.id)) {
+          final outcome = await runUnlockFlow(
+            context: context,
+            conversationId: conversation.id,
+            conversationTitle: conversation.titulo,
+            repo: conversationRepo,
+            bio: ref.read(biometricUnlockProvider),
+          );
+          if (!mounted ||
+              (outcome != UnlockOutcome.unlockedByBiometric &&
+                  outcome != UnlockOutcome.unlockedByPassword)) {
+            return;
+          }
+        }
+        message = (await conversationRepo.getMessagesByIds([
+          mark.messageId!,
+        ])).firstOrNull;
+        if (message == null) {
+          if (mounted) _showSnack('A mensagem desta marcação não existe mais.');
+          return;
+        }
+      }
+
+      if (!mounted) return;
+      _protectedDetailsConversationId = conversation?.protegidoPorSenha == true
+          ? conversation!.id
+          : null;
+      try {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => _CalendarMarkDetailsDialog(
+            occurrence: CalendarMarkOccurrence(
+              mark: mark,
+              date: occurrence.date,
+            ),
+            conversation: conversation,
+            message: message,
+            onOpenMessage: message == null
+                ? null
+                : () {
+                    Navigator.pop(dialogContext);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ChatScreen(
+                          conversationId: conversation!.id,
+                          initialMessageId: message!.id,
+                        ),
+                      ),
+                    );
+                  },
+            onEdit: () {
+              Navigator.pop(dialogContext);
+              unawaited(_editOccurrence(occurrence));
+            },
+            onDelete: () {
+              Navigator.pop(dialogContext);
+              unawaited(_deleteOccurrence(occurrence));
+            },
+          ),
+        );
+      } finally {
+        _protectedDetailsConversationId = null;
+      }
+    } catch (error) {
+      debugPrint('Erro ao abrir marcação: $error');
+      if (mounted) _showSnack('Não foi possível abrir a marcação.');
+    }
+  }
+
+  Future<OccurrenceChangeScope?> _chooseScope({required bool deleting}) =>
+      showDialog<OccurrenceChangeScope>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text(deleting ? 'Excluir recorrência' : 'Editar recorrência'),
+          children: [
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, OccurrenceChangeScope.thisOccurrence),
+              child: Text(
+                deleting ? 'Só esta ocorrência' : 'Só esta ocorrência',
+              ),
+            ),
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, OccurrenceChangeScope.thisAndFuture),
+              child: const Text('Esta e as próximas'),
+            ),
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, OccurrenceChangeScope.all),
+              child: const Text('Todas'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar'),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _editOccurrence(CalendarMarkOccurrence occurrence) async {
+    final repository = ref.read(calendarRepositoryProvider);
+    final mark = await repository.byId(occurrence.mark.id);
+    if (!mounted || mark == null) return;
+    final scope = mark.isRecurring
+        ? await _chooseScope(deleting: false)
+        : OccurrenceChangeScope.all;
+    if (scope == null || !mounted) return;
+    final reminders = await repository.remindersFor(mark.id);
+    if (!mounted) return;
+    final useOccurrenceDate = scope != OccurrenceChangeScope.all;
+    final result = await showCalendarMarkEditor(
+      context,
+      initialDate: useOccurrenceDate ? occurrence.date : mark.date,
+      mark: mark,
+      reminderOffsets: reminders
+          .map((reminder) => reminder.offsetMinutes)
+          .toList(),
+      overrideMarkDate: useOccurrenceDate,
+    );
+    if (result == null || !mounted) return;
+    try {
+      await repository.editOccurrence(
+        markId: mark.id,
+        occurrence: occurrence.date,
+        scope: scope,
+        draft: result.draft,
+        reminderOffsets: result.reminderOffsets,
+      );
+      if (mounted) _showSnack('Marcação atualizada.');
+    } catch (error) {
+      debugPrint('Erro ao editar marcação: $error');
+      if (mounted) _showSnack('Não foi possível editar a marcação.');
+    }
+  }
+
+  Future<void> _deleteOccurrence(CalendarMarkOccurrence occurrence) async {
+    final mark = await ref
+        .read(calendarRepositoryProvider)
+        .byId(occurrence.mark.id);
+    if (!mounted || mark == null) return;
+    final scope = mark.isRecurring
+        ? await _chooseScope(deleting: true)
+        : OccurrenceChangeScope.all;
+    if (scope == null || !mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Excluir marcação?'),
+        content: const Text('Esta ação não pode ser desfeita.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ref
+          .read(calendarRepositoryProvider)
+          .deleteOccurrence(
+            markId: mark.id,
+            occurrence: occurrence.date,
+            scope: scope,
+          );
+      if (mounted) _showSnack('Marcação excluída.');
+    } catch (error) {
+      debugPrint('Erro ao excluir marcação: $error');
+      if (mounted) _showSnack('Não foi possível excluir a marcação.');
+    }
+  }
+
+  void _showSnack(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final conversationId = _protectedDetailsConversationId;
+    if (conversationId == null) return;
+
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      if (ref.read(appLockShieldProvider).isProtecting) return;
+      _returnHomeFromProtectedDetails();
+    } else if (state == AppLifecycleState.resumed &&
+        !ref.read(conversationRepositoryProvider).isUnlocked(conversationId)) {
+      _returnHomeFromProtectedDetails();
+    }
+  }
+
+  void _returnHomeFromProtectedDetails() {
+    _protectedDetailsConversationId = null;
+    if (mounted) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final marksAsync = ref.watch(calendarMarksProvider);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Calendário'),
+        actions: [
+          IconButton(
+            tooltip: 'Configurações de lembretes',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const CalendarSettingsScreen()),
+            ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _createStandalone,
+        icon: const Icon(Icons.add),
+        label: const Text('Nova marcação'),
+      ),
+      body: marksAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, _) =>
+            Center(child: Text('Erro ao carregar marcações: $error')),
+        data: (marks) {
+          _openInitialMarkIfRequested(marks);
+          return Column(
+            children: [
+              TableCalendar<CalendarMarkOccurrence>(
+                locale: 'pt_BR',
+                firstDay: DateTime(1900),
+                lastDay: DateTime(2200),
+                focusedDay: _focusedDay,
+                calendarFormat: CalendarFormat.month,
+                availableCalendarFormats: const {CalendarFormat.month: 'Mês'},
+                selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                eventLoader: (day) => _occurrencesFor(marks, day),
+                onDaySelected: (selected, focused) => setState(() {
+                  _selectedDay = CalendarMark.dateOnly(selected);
+                  _focusedDay = focused;
+                }),
+                onPageChanged: (focused) =>
+                    setState(() => _focusedDay = focused),
+                headerStyle: const HeaderStyle(
+                  titleCentered: true,
+                  formatButtonVisible: false,
+                ),
+                calendarStyle: const CalendarStyle(
+                  markerDecoration: BoxDecoration(
+                    color: Colors.deepPurple,
+                    shape: BoxShape.circle,
+                  ),
+                  todayDecoration: BoxDecoration(
+                    color: Colors.deepPurpleAccent,
+                    shape: BoxShape.circle,
+                  ),
+                  selectedDecoration: BoxDecoration(
+                    color: Colors.deepPurple,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: _DayMarkList(
+                  occurrences: _occurrencesFor(marks, _selectedDay),
+                  onTap: _showDetails,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _openInitialMarkIfRequested(List<CalendarMark> marks) {
+    final id = widget.initialMarkId;
+    final date = widget.initialOccurrenceDate;
+    if (_initialMarkOpened || id == null || date == null) return;
+    _initialMarkOpened = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      CalendarMark? mark;
+      for (final candidate in marks) {
+        if (candidate.id == id) {
+          mark = candidate;
+          break;
+        }
+      }
+      if (mark == null) {
+        _showSnack('Esta marcação não existe mais.');
+        return;
+      }
+      final occurrence = occurrencesBetween(mark, date, date).firstOrNull;
+      if (occurrence == null) {
+        _showSnack('Esta ocorrência não está mais disponível.');
+        return;
+      }
+      setState(() {
+        _selectedDay = CalendarMark.dateOnly(date);
+        _focusedDay = CalendarMark.dateOnly(date);
+      });
+      unawaited(_showDetails(occurrence));
+    });
+  }
+}
+
+class _DayMarkList extends ConsumerWidget {
+  final List<CalendarMarkOccurrence> occurrences;
+  final ValueChanged<CalendarMarkOccurrence> onTap;
+
+  const _DayMarkList({required this.occurrences, required this.onTap});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (occurrences.isEmpty) {
+      return const Center(child: Text('Nenhuma marcação neste dia.'));
+    }
+    return ListView.builder(
+      itemCount: occurrences.length,
+      itemBuilder: (context, index) {
+        final occurrence = occurrences[index];
+        final mark = occurrence.mark;
+        final time = mark.timeMinutes;
+        final subtitle = mark.conversationId == null ? mark.description : null;
+        return ListTile(
+          leading: Icon(
+            mark.isRecurring ? Icons.repeat : Icons.event_note_outlined,
+          ),
+          title: _CalendarMarkTitle(mark: mark),
+          subtitle: mark.conversationId == null
+              ? subtitle == null || subtitle.isEmpty
+                    ? null
+                    : Text(
+                        subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      )
+              : _ConversationLabel(conversationId: mark.conversationId!),
+          trailing: time == null
+              ? null
+              : Text(
+                  MaterialLocalizations.of(context).formatTimeOfDay(
+                    TimeOfDay(hour: time ~/ 60, minute: time % 60),
+                  ),
+                ),
+          onTap: () => onTap(occurrence),
+        );
+      },
+    );
+  }
+}
+
+class _CalendarMarkTitle extends ConsumerWidget {
+  final CalendarMark mark;
+
+  const _CalendarMarkTitle({required this.mark});
+
+  Future<String> _loadTitle(WidgetRef ref) async {
+    final conversationId = mark.conversationId;
+    final messageId = mark.messageId;
+    if (conversationId == null || messageId == null) {
+      return mark.title ?? 'Marcação';
+    }
+
+    final repository = ref.read(conversationRepositoryProvider);
+    final conversation = await repository.getById(conversationId);
+    if (conversation == null) return 'Mensagem indisponível';
+    if (conversation.protegidoPorSenha &&
+        !repository.isUnlocked(conversation.id)) {
+      return 'Conteúdo protegido';
+    }
+
+    final messages = await repository.getMessagesByIds([messageId]);
+    if (messages.isEmpty) return 'Mensagem indisponível';
+    return calendarMessageTitle(messages.first);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => FutureBuilder<String>(
+    future: _loadTitle(ref),
+    builder: (context, snapshot) {
+      final title = snapshot.hasError
+          ? 'Mensagem indisponível'
+          : snapshot.data ?? 'Carregando mensagem...';
+      return Text(
+        truncateCalendarPreview(title),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    },
+  );
+}
+
+class _ConversationLabel extends ConsumerWidget {
+  final String conversationId;
+
+  const _ConversationLabel({required this.conversationId});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => FutureBuilder(
+    future: ref.read(conversationRepositoryProvider).getById(conversationId),
+    builder: (context, snapshot) {
+      final conversation = snapshot.data;
+      if (snapshot.hasError) return const Text('Conversa indisponível');
+      if (conversation == null) {
+        return const Text('Carregando conversa...');
+      }
+      return Text(
+        conversation.protegidoPorSenha
+            ? '${conversation.titulo} · Conteúdo protegido'
+            : conversation.titulo,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    },
+  );
+}
+
+class _CalendarMarkDetailsDialog extends StatelessWidget {
+  final CalendarMarkOccurrence occurrence;
+  final Conversation? conversation;
+  final Message? message;
+  final VoidCallback? onOpenMessage;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  const _CalendarMarkDetailsDialog({
+    required this.occurrence,
+    required this.conversation,
+    required this.message,
+    required this.onOpenMessage,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = occurrence.mark;
+    final date = MaterialLocalizations.of(
+      context,
+    ).formatMediumDate(occurrence.date);
+    final time = mark.timeMinutes == null
+        ? null
+        : MaterialLocalizations.of(context).formatTimeOfDay(
+            TimeOfDay(
+              hour: mark.timeMinutes! ~/ 60,
+              minute: mark.timeMinutes! % 60,
+            ),
+          );
+    return AlertDialog(
+      title: Text(
+        mark.title ?? (message == null ? 'Marcação' : 'Marcação de mensagem'),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(time == null ? date : '$date · $time'),
+            if (conversation != null) ...[
+              const SizedBox(height: 8),
+              Text('Conversa: ${conversation!.titulo}'),
+            ],
+            if (message != null) ...[
+              const SizedBox(height: 8),
+              Text(calendarMessageTitle(message!)),
+            ],
+            if (mark.description?.isNotEmpty == true) ...[
+              const SizedBox(height: 8),
+              Text(mark.description!),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: onDelete, child: const Text('Excluir')),
+        TextButton(onPressed: onEdit, child: const Text('Editar')),
+        if (onOpenMessage != null)
+          FilledButton(
+            onPressed: onOpenMessage,
+            child: const Text('Ir para a mensagem'),
+          ),
+        if (onOpenMessage == null)
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Fechar'),
+          ),
+      ],
+    );
+  }
+}

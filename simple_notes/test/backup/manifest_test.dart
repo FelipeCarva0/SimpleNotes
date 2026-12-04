@@ -33,6 +33,15 @@ void main() {
       2,
     );
     expect(
+      validateBackupManifest({
+        ...manifest,
+        'formatVersion': 3,
+        'calendarMarks': <dynamic>[],
+        'markReminders': <dynamic>[],
+      }, appSchema: 6)['formatVersion'],
+      3,
+    );
+    expect(
       () => validateBackupManifest({
         ...manifest,
         'format': 'outro',
@@ -44,7 +53,15 @@ void main() {
       throwsFormatException,
     );
     expect(
-      () => validateBackupManifest({...manifest, 'formatVersion': 3}, appSchema: 5),
+      () => validateBackupManifest({...manifest, 'formatVersion': 4}, appSchema: 6),
+      throwsFormatException,
+    );
+    expect(
+      () => validateBackupManifest({
+        ...manifest,
+        'formatVersion': 3,
+        'calendarMarks': <dynamic>[],
+      }, appSchema: 6),
       throwsFormatException,
     );
   });
@@ -58,12 +75,20 @@ void main() {
       'messages': [
         {'id': 'old-msg'},
       ],
+      'calendarMarks': [
+        {'id': 'old-mark'},
+      ],
+      'markReminders': [
+        {'id': 'old-reminder'},
+      ],
     };
     var i = 0;
     final mapped = remapBackupIds(manifest, () => 'new-${++i}');
     expect(mapped.conversations['old-conv'], 'new-1');
     expect(mapped.tags['old-tag'], 'new-2');
     expect(mapped.messages['old-msg'], 'new-3');
+    expect(mapped.calendarMarks['old-mark'], 'new-4');
+    expect(mapped.markReminders['old-reminder'], 'new-5');
   });
 
   test('decodifica manifest JSON', () {

@@ -32,6 +32,7 @@ import 'destination_picker_screen.dart';
 import '../repositories/conversation_repository.dart';
 import '../services/share_service.dart';
 import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
+import 'calendar_screen.dart';
 
 /// Tela de chat de uma Conversa (RF01, RF02, RF03) — Sprint 1: só mensagens
 /// de texto. Anexos de arquivo (RF02.3) entram na Sprint 2 e o gesto de
@@ -1486,6 +1487,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           contentPadding: EdgeInsets.zero,
         ),
       ),
+      PopupMenuItem(
+        value: 'calendar_mark',
+        enabled: n > 0,
+        child: const ListTile(
+          leading: Icon(Icons.event_available_outlined),
+          title: Text('Marcar no calendário'),
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
       // Ações individuais: só com 1 selecionada.
       if (onlyOne?.tipo == MessageType.texto)
         const PopupMenuItem(
@@ -1607,6 +1617,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         await _editDateMany();
       case 'tag':
         await _tagMany();
+      case 'calendar_mark':
+        await _markSelectedForCalendar();
       case 'delete':
         await _deleteMany();
       case 'copy':
@@ -2433,7 +2445,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       containerLabel: _envelopePath.isEmpty
           ? 'Conversa'
           : _envelopePath.last.conteudoTexto ?? 'Envelope',
+      onMarkInCalendar: () =>
+          createCalendarMarksForMessages(context, ref, [message]),
     );
+  }
+
+  Future<void> _markSelectedForCalendar() async {
+    try {
+      final messages = await _repo.getMessagesByIds(_selectedIds);
+      if (!mounted || messages.isEmpty) return;
+      await createCalendarMarksForMessages(context, ref, messages);
+    } catch (error) {
+      debugPrint('Erro ao carregar mensagens para o calendário: $error');
+      if (mounted) _showSnack('Não foi possível marcar as mensagens.');
+    }
   }
 
   PreferredSizeWidget _buildNormalAppBar(
@@ -2543,6 +2568,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final conversationAsync = ref.watch(
       conversationByIdProvider(widget.conversationId),
     );
+    final calendarMarkedMessageIds = ref
+        .watch(calendarMarksForConversationProvider(widget.conversationId))
+        .maybeWhen(
+          data: (marks) => marks
+              .map((mark) => mark.messageId)
+              .whereType<String>()
+              .toSet(),
+          orElse: () => const <String>{},
+        );
 
     final tagsById = <String, Tag>{
       for (final tag
@@ -2700,6 +2734,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                             _move.value?.envelopeTargetId ==
                                             message.id,
                                         hitTargetKey: envelopeTargetKey,
+                                        calendarMarked:
+                                            calendarMarkedMessageIds.contains(
+                                              message.id,
+                                            ),
                                       ),
                                     ),
                                   ),

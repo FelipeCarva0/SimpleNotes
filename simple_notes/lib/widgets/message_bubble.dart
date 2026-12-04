@@ -37,6 +37,7 @@ class MessageBubble extends ConsumerWidget {
   final bool selected;
   final bool moveTarget;
   final GlobalKey? hitTargetKey;
+  final bool calendarMarked;
 
   const MessageBubble({
     super.key,
@@ -48,6 +49,7 @@ class MessageBubble extends ConsumerWidget {
     this.selected = false,
     this.moveTarget = false,
     this.hitTargetKey,
+    this.calendarMarked = false,
   });
 
   @override
@@ -55,12 +57,18 @@ class MessageBubble extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final isMedia =
         message.tipo == MessageType.imagem || message.tipo == MessageType.video;
+    final bubblePadding = isMedia
+        ? const EdgeInsets.all(4)
+        : calendarMarked
+        ? const EdgeInsets.fromLTRB(24, 8, 12, 8)
+        : const EdgeInsets.symmetric(horizontal: 12, vertical: 8);
 
     final maxFactor = 0.70;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         return Stack(
+          clipBehavior: Clip.none,
           children: [
             Positioned.fill(
               child: Center(
@@ -80,9 +88,7 @@ class MessageBubble extends ConsumerWidget {
                     maxWidth: constraints.maxWidth * maxFactor,
                   ),
                   margin: const EdgeInsets.symmetric(vertical: 3),
-                  padding: isMedia
-                      ? const EdgeInsets.all(4)
-                      : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: bubblePadding,
                   decoration: BoxDecoration(
                     color: selected
                         ? scheme.secondaryContainer
@@ -98,6 +104,7 @@ class MessageBubble extends ConsumerWidget {
                         : null,
                   ),
                   child: Stack(
+                    clipBehavior: Clip.none,
                     children: [
                       // Sprint 7 (7.2a): em modo seleção, ignora os toques
                       // internos (abrir arquivo, editar texto).
@@ -128,6 +135,22 @@ class MessageBubble extends ConsumerWidget {
                           ],
                         ),
                       ),
+                      if (calendarMarked)
+                        Positioned(
+                          top: -(bubblePadding.top + 10),
+                          left: -(bubblePadding.left + 2),
+                          child: Semantics(
+                            label: 'Marcada no calendário',
+                            child: Transform.rotate(
+                              angle: -0.45,
+                              child: Icon(
+                                Icons.push_pin_outlined,
+                                size: 14,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ),
                       // Sprint 7 (7.2a): ícone de "selecionado" no canto.
                       if (selected)
                         Positioned(

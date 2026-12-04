@@ -12,6 +12,7 @@ import '../widgets/password_change_dialog.dart';
 import '../widgets/password_setup_dialog.dart';
 import '../widgets/unlock_dialog.dart';
 import '../services/backup_service.dart';
+import 'calendar_screen.dart';
 
 /// RF06 — tela inicial: lista de todas as Conversas, com busca por título
 /// (RF06.1) e o CRUD de Conversa (RF01).
@@ -542,6 +543,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return AppBar(
         title: const Text('Arquivo'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.calendar_month_outlined),
+            tooltip: 'Calendário',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const CalendarScreen()),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.restore),
             tooltip: 'Restaurar backup',

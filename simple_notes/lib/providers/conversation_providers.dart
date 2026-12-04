@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../database/app_database.dart';
 import '../repositories/conversation_repository.dart';
+import '../repositories/calendar_repository.dart';
 import '../models/conversation.dart';
+import '../calendar/calendar_mark.dart';
 import '../models/message.dart';
 import '../storage/media_storage.dart';
 import '../services/attachment_service.dart';
@@ -18,6 +20,21 @@ final conversationRepositoryProvider = Provider<ConversationRepository>(
     ref.watch(mediaStorageProvider),
   ),
 );
+
+final calendarRepositoryProvider = Provider<CalendarRepository>(
+  (ref) => CalendarRepository(ref.watch(appDatabaseProvider)),
+);
+
+final calendarMarksProvider = StreamProvider<List<CalendarMark>>(
+  (ref) => ref.watch(calendarRepositoryProvider).watchAll(),
+);
+
+final calendarMarksForConversationProvider =
+    StreamProvider.family<List<CalendarMark>, String>(
+      (ref, conversationId) => ref
+          .watch(calendarRepositoryProvider)
+          .watchByConversation(conversationId),
+    );
 
 final attachmentServiceProvider = Provider<AttachmentService>((ref) {
   final service = AttachmentService();

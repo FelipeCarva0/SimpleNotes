@@ -98,10 +98,14 @@ class ConversationRepository {
     required Map<String, dynamic> conversation,
     required List<Map<String, dynamic>> tags,
     required List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>> calendarMarks = const [],
+    List<Map<String, dynamic>> markReminders = const [],
     required List<String> missingFiles,
     required Map<String, String> conversationIds,
     required Map<String, String> tagIds,
     required Map<String, String> messageIds,
+    Map<String, String> calendarMarkIds = const {},
+    Map<String, String> markReminderIds = const {},
     required Map<String, File> extractedMedia,
     required void Function(int current, int total)? onProgress,
   }) async {
@@ -237,6 +241,58 @@ class ConversationRepository {
                 ),
               );
         }
+
+        final newMarkIds = <String, String>{};
+        for (final raw in calendarMarks) {
+          final oldId = raw['id'] as String;
+          final oldMessageId = raw['messageId'] as String?;
+          final newId = calendarMarkIds[oldId] ?? _uuid.v4();
+          newMarkIds[oldId] = newId;
+          await db
+              .into(db.calendarMarks)
+              .insert(
+                CalendarMarksCompanion.insert(
+                  id: newId,
+                  titulo: Value(raw['titulo'] as String?),
+                  descricao: Value(raw['descricao'] as String?),
+                  data: DateTime.parse(raw['data'] as String),
+                  horaMinutos: Value(raw['horaMinutos'] as int?),
+                  conversationId: Value(newConversationId),
+                  messageId: Value(
+                    oldMessageId == null ? null : messageIds[oldMessageId],
+                  ),
+                  recurrenciaTipo: Value(
+                    raw['recurrenciaTipo'] as int? ?? 0,
+                  ),
+                  recurrenciaIntervalo: Value(
+                    raw['recurrenciaIntervalo'] as int? ?? 1,
+                  ),
+                  recurrenciaDias: Value(raw['recurrenciaDias'] as int? ?? 0),
+                  recurrenciaAte: Value(
+                    (raw['recurrenciaAte'] as String?) == null
+                        ? null
+                        : DateTime.parse(raw['recurrenciaAte'] as String),
+                  ),
+                  recurrenciaCount: Value(raw['recurrenciaCount'] as int?),
+                  excecoes: Value(raw['excecoes'] as String? ?? '[]'),
+                  criadoEm: DateTime.parse(raw['criadoEm'] as String),
+                ),
+              );
+        }
+        for (final raw in markReminders) {
+          final oldMarkId = raw['markId'] as String;
+          final newMarkId = newMarkIds[oldMarkId];
+          if (newMarkId == null) continue;
+          await db
+              .into(db.markReminders)
+              .insert(
+                MarkRemindersCompanion.insert(
+                  id: markReminderIds[raw['id'] as String] ?? _uuid.v4(),
+                  markId: newMarkId,
+                  offsetMinutos: raw['offsetMinutos'] as int,
+                ),
+              );
+        }
       });
 
       return newConversationId;
@@ -305,6 +361,9 @@ class ConversationRepository {
     final allMessageIds = await getMessageIds(id, allContainers: true);
     final messageIds = await _collectSubtreeIds(allMessageIds);
     await db.transaction(() async {
+      await (db.delete(
+        db.calendarMarks,
+      )..where((mark) => mark.conversationId.equals(id))).go();
       await (db.delete(
         db.messages,
       )..where((m) => m.conversationId.equals(id))).go();
@@ -1904,6 +1963,9 @@ class ConversationRepository {
             ? ids.length
             : start + _sqlChunkSize;
         final chunk = ids.sublist(start, end);
+        await (db.delete(
+          db.calendarMarks,
+        )..where((mark) => mark.messageId.isIn(chunk))).go();
         await (db.delete(db.messages)..where((m) => m.id.isIn(chunk))).go();
       }
     });

@@ -1,0 +1,476 @@
+import 'package:flutter/material.dart';
+
+import '../calendar/calendar_mark.dart';
+
+class CalendarMarkEditorResult {
+  final CalendarMarkDraft draft;
+  final List<int> reminderOffsets;
+
+  const CalendarMarkEditorResult({
+    required this.draft,
+    required this.reminderOffsets,
+  });
+}
+
+Future<CalendarMarkEditorResult?> showCalendarMarkEditor(
+  BuildContext context, {
+  required DateTime initialDate,
+  CalendarMark? mark,
+  String? conversationId,
+  String? messageId,
+  List<int> reminderOffsets = const [],
+  bool overrideMarkDate = false,
+}) => showDialog<CalendarMarkEditorResult>(
+  context: context,
+  builder: (_) => _CalendarMarkEditor(
+    initialDate: initialDate,
+    mark: mark,
+    conversationId: conversationId ?? mark?.conversationId,
+    messageId: messageId ?? mark?.messageId,
+    reminderOffsets: reminderOffsets,
+    overrideMarkDate: overrideMarkDate,
+  ),
+);
+
+class _CalendarMarkEditor extends StatefulWidget {
+  final DateTime initialDate;
+  final CalendarMark? mark;
+  final String? conversationId;
+  final String? messageId;
+  final List<int> reminderOffsets;
+  final bool overrideMarkDate;
+
+  const _CalendarMarkEditor({
+    required this.initialDate,
+    required this.mark,
+    required this.conversationId,
+    required this.messageId,
+    required this.reminderOffsets,
+    required this.overrideMarkDate,
+  });
+
+  @override
+  State<_CalendarMarkEditor> createState() => _CalendarMarkEditorState();
+}
+
+class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
+  late final TextEditingController _titleController;
+  late final TextEditingController _descriptionController;
+  late final TextEditingController _intervalController;
+  late final TextEditingController _countController;
+  late DateTime _date;
+  late int? _timeMinutes;
+  late RecurrenceType _recurrenceType;
+  late int _recurrenceDays;
+  late int _recurrenceEndMode;
+  late DateTime? _recurrenceUntil;
+  late Set<int> _reminderOffsets;
+  String? _error;
+
+  bool get _isLinked =>
+      widget.conversationId != null && widget.messageId != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final mark = widget.mark;
+    _titleController = TextEditingController(text: mark?.title ?? '');
+    _descriptionController = TextEditingController(
+      text: mark?.description ?? '',
+    );
+    _intervalController = TextEditingController(
+      text: '${mark?.recurrenceInterval ?? 1}',
+    );
+    _countController = TextEditingController(
+      text: mark?.recurrenceCount?.toString() ?? '',
+    );
+    _date = CalendarMark.dateOnly(
+      mark != null && !widget.overrideMarkDate ? mark.date : widget.initialDate,
+    );
+    _timeMinutes = mark?.timeMinutes;
+    _recurrenceType = mark?.recurrenceType ?? RecurrenceType.none;
+    _recurrenceDays =
+        mark?.recurrenceDays ?? (1 << (_date.weekday - 1));
+    _recurrenceUntil = mark?.recurrenceUntil;
+    _recurrenceEndMode = mark?.recurrenceCount != null
+        ? 2
+        : mark?.recurrenceUntil != null
+        ? 1
+        : 0;
+    _reminderOffsets = widget.reminderOffsets.toSet();
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    _intervalController.dispose();
+    _countController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _chooseDate() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2200),
+    );
+    if (date != null) setState(() => _date = CalendarMark.dateOnly(date));
+  }
+
+  Future<void> _chooseTime() async {
+    final initial = _timeMinutes == null
+        ? TimeOfDay.now()
+        : TimeOfDay(
+            hour: _timeMinutes! ~/ 60,
+            minute: _timeMinutes! % 60,
+          );
+    final time = await showTimePicker(context: context, initialTime: initial);
+    if (time != null) {
+      setState(() => _timeMinutes = time.hour * 60 + time.minute);
+    }
+  }
+
+  Future<void> _chooseUntil() async {
+    final until = await showDatePicker(
+      context: context,
+      initialDate: _recurrenceUntil ?? _date,
+      firstDate: _date,
+      lastDate: DateTime(2200),
+    );
+    if (until != null) {
+      setState(() => _recurrenceUntil = CalendarMark.dateOnly(until));
+    }
+  }
+
+  Future<void> _addCustomReminder() async {
+    var enteredMinutes = '';
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Antecedência personalizada'),
+        content: TextField(
+          keyboardType: TextInputType.number,
+          onChanged: (value) => enteredMinutes = value,
+          decoration: const InputDecoration(
+            labelText: 'Minutos antes',
+            hintText: 'Ex.: 30',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(context, int.tryParse(enteredMinutes.trim())),
+            child: const Text('Adicionar'),
+          ),
+        ],
+      ),
+    );
+    if (minutes == null) return;
+    if (minutes < 0) {
+      setState(() => _error = 'A antecedência precisa ser zero ou maior.');
+      return;
+    }
+    setState(() {
+      _reminderOffsets.add(minutes);
+      _error = null;
+    });
+  }
+
+  String _reminderLabel(int minutes) {
+    if (minutes == 0) return 'Na hora';
+    if (minutes == 10) return '10 min';
+    if (minutes == 60) return '1 h';
+    if (minutes == 1440) return '1 dia';
+    if (minutes == 10080) return '1 semana';
+    return '$minutes min';
+  }
+
+  void _save() {
+    final title = _titleController.text.trim();
+    if (!_isLinked && title.isEmpty) {
+      setState(() => _error = 'Informe um título para a marcação.');
+      return;
+    }
+    final interval = int.tryParse(_intervalController.text.trim()) ?? 0;
+    if (interval < 1) {
+      setState(() => _error = 'O intervalo deve ser maior que zero.');
+      return;
+    }
+    final count = _recurrenceType != RecurrenceType.none &&
+            _recurrenceEndMode == 2
+        ? int.tryParse(_countController.text.trim())
+        : null;
+    if (_recurrenceType != RecurrenceType.none &&
+        _recurrenceEndMode == 2 &&
+        (count == null || count < 1)) {
+      setState(() => _error = 'Informe uma quantidade válida de ocorrências.');
+      return;
+    }
+    if (_recurrenceType == RecurrenceType.weekly && _recurrenceDays == 0) {
+      setState(() => _error = 'Selecione ao menos um dia da semana.');
+      return;
+    }
+
+    final draft = CalendarMarkDraft(
+      title: _isLinked ? null : title,
+      description: _isLinked ? null : _descriptionController.text.trim(),
+      date: _date,
+      timeMinutes: _timeMinutes,
+      conversationId: widget.conversationId,
+      messageId: widget.messageId,
+      recurrenceType: _recurrenceType,
+      recurrenceInterval:
+          _recurrenceType == RecurrenceType.none ? 1 : interval,
+      recurrenceDays: _recurrenceType == RecurrenceType.weekly
+          ? _recurrenceDays
+          : 0,
+      recurrenceUntil:
+          _recurrenceType != RecurrenceType.none && _recurrenceEndMode == 1
+          ? _recurrenceUntil
+          : null,
+      recurrenceCount:
+          _recurrenceType != RecurrenceType.none && _recurrenceEndMode == 2
+          ? count
+          : null,
+      exceptions: widget.mark?.exceptions ?? const [],
+    );
+    Navigator.pop(
+      context,
+      CalendarMarkEditorResult(
+        draft: draft,
+        reminderOffsets: _reminderOffsets.toList()..sort(),
+      ),
+    );
+  }
+
+  String _dateLabel(BuildContext context, DateTime date) =>
+      MaterialLocalizations.of(context).formatMediumDate(date);
+
+  @override
+  Widget build(BuildContext context) {
+    final linked = _isLinked;
+    return AlertDialog(
+      title: Text(widget.mark == null ? 'Nova marcação' : 'Editar marcação'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!linked) ...[
+                TextField(
+                  controller: _titleController,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Título'),
+                  textCapitalization: TextCapitalization.sentences,
+                ),
+                TextField(
+                  controller: _descriptionController,
+                  decoration: const InputDecoration(labelText: 'Descrição'),
+                  minLines: 2,
+                  maxLines: 4,
+                ),
+              ] else
+                const Text(
+                  'Esta marcação mostrará o conteúdo atual da mensagem.',
+                ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Data'),
+                subtitle: Text(_dateLabel(context, _date)),
+                trailing: const Icon(Icons.calendar_month),
+                onTap: _chooseDate,
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Horário'),
+                subtitle: Text(
+                  _timeMinutes == null
+                      ? 'Usar horário padrão'
+                      : MaterialLocalizations.of(context).formatTimeOfDay(
+                          TimeOfDay(
+                            hour: _timeMinutes! ~/ 60,
+                            minute: _timeMinutes! % 60,
+                          ),
+                        ),
+                ),
+                trailing: Wrap(
+                  children: [
+                    if (_timeMinutes != null)
+                      IconButton(
+                        tooltip: 'Remover horário',
+                        onPressed: () => setState(() => _timeMinutes = null),
+                        icon: const Icon(Icons.clear),
+                      ),
+                    IconButton(
+                      tooltip: 'Escolher horário',
+                      onPressed: _chooseTime,
+                      icon: const Icon(Icons.schedule),
+                    ),
+                  ],
+                ),
+              ),
+              DropdownButtonFormField<RecurrenceType>(
+                initialValue: _recurrenceType,
+                decoration: const InputDecoration(labelText: 'Repetir'),
+                items: const [
+                  DropdownMenuItem(
+                    value: RecurrenceType.none,
+                    child: Text('Nunca'),
+                  ),
+                  DropdownMenuItem(
+                    value: RecurrenceType.daily,
+                    child: Text('Todo dia'),
+                  ),
+                  DropdownMenuItem(
+                    value: RecurrenceType.weekly,
+                    child: Text('Toda semana'),
+                  ),
+                  DropdownMenuItem(
+                    value: RecurrenceType.monthly,
+                    child: Text('Todo mês'),
+                  ),
+                  DropdownMenuItem(
+                    value: RecurrenceType.yearly,
+                    child: Text('Todo ano'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _recurrenceType = value);
+                },
+              ),
+              if (_recurrenceType != RecurrenceType.none) ...[
+                TextField(
+                  controller: _intervalController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Repetir a cada',
+                    suffixText: 'intervalo(s)',
+                  ),
+                ),
+                if (_recurrenceType == RecurrenceType.weekly)
+                  Wrap(
+                    spacing: 4,
+                    children: [
+                      for (var weekday = 1; weekday <= 7; weekday++)
+                        FilterChip(
+                          label: Text(
+                            const ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'][
+                              weekday - 1
+                            ],
+                          ),
+                          selected:
+                              (_recurrenceDays & (1 << (weekday - 1))) != 0,
+                          onSelected: (selected) => setState(() {
+                            final bit = 1 << (weekday - 1);
+                            _recurrenceDays = selected
+                                ? _recurrenceDays | bit
+                                : _recurrenceDays & ~bit;
+                          }),
+                        ),
+                    ],
+                  ),
+                DropdownButtonFormField<int>(
+                  initialValue: _recurrenceEndMode,
+                  decoration: const InputDecoration(labelText: 'Termina'),
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('Nunca')),
+                    DropdownMenuItem(value: 1, child: Text('Em uma data')),
+                    DropdownMenuItem(value: 2, child: Text('Após N vezes')),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() {
+                      _recurrenceEndMode = value;
+                      _recurrenceUntil = value == 1
+                          ? (_recurrenceUntil ?? _date)
+                          : null;
+                      if (value == 2 && _countController.text.isEmpty) {
+                        _countController.text = '1';
+                      }
+                      if (value != 2) _countController.clear();
+                    });
+                  },
+                ),
+                if (_recurrenceUntil != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Data final'),
+                    subtitle: Text(
+                      _dateLabel(context, _recurrenceUntil!),
+                    ),
+                    onTap: _chooseUntil,
+                  ),
+                if (_recurrenceEndMode == 2)
+                  TextField(
+                    controller: _countController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Número de ocorrências',
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 12),
+              Text('Lembretes', style: Theme.of(context).textTheme.titleSmall),
+              Wrap(
+                spacing: 4,
+                children: [
+                  for (final offset in const [0, 10, 60, 1440, 10080])
+                    FilterChip(
+                      label: Text(_reminderLabel(offset)),
+                      selected: _reminderOffsets.contains(offset),
+                      onSelected: (selected) => setState(() {
+                        if (selected) {
+                          _reminderOffsets.add(offset);
+                        } else {
+                          _reminderOffsets.remove(offset);
+                        }
+                      }),
+                    ),
+                  ActionChip(
+                    label: const Text('Personalizado'),
+                    onPressed: _addCustomReminder,
+                  ),
+                  for (final offset in _reminderOffsets.difference({
+                    0,
+                    10,
+                    60,
+                    1440,
+                    10080,
+                  }))
+                    InputChip(
+                      label: Text(_reminderLabel(offset)),
+                      selected: true,
+                      onDeleted: () =>
+                          setState(() => _reminderOffsets.remove(offset)),
+                    ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Salvar')),
+      ],
+    );
+  }
+}

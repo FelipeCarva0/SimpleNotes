@@ -74,3 +74,37 @@ class Messages extends Table {
   @override
   Set<Column> get primaryKey => {id};
 }
+
+@DataClassName('CalendarMarkRow')
+class CalendarMarks extends Table {
+  TextColumn get id => text()();
+  TextColumn get titulo => text().nullable()();
+  TextColumn get descricao => text().nullable()();
+  DateTimeColumn get data => dateTime()();
+  IntColumn get horaMinutos => integer().nullable()();
+  TextColumn get conversationId =>
+      text().nullable().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get messageId =>
+      text().nullable().references(Messages, #id, onDelete: KeyAction.cascade)();
+  IntColumn get recurrenciaTipo => integer().withDefault(const Constant(0))();
+  IntColumn get recurrenciaIntervalo => integer().withDefault(const Constant(1))();
+  IntColumn get recurrenciaDias => integer().withDefault(const Constant(0))();
+  DateTimeColumn get recurrenciaAte => dateTime().nullable()();
+  IntColumn get recurrenciaCount => integer().nullable()();
+  TextColumn get excecoes => text().withDefault(const Constant('[]'))();
+  DateTimeColumn get criadoEm => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DataClassName('MarkReminderRow')
+class MarkReminders extends Table {
+  TextColumn get id => text()();
+  TextColumn get markId =>
+      text().references(CalendarMarks, #id, onDelete: KeyAction.cascade)();
+  IntColumn get offsetMinutos => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}

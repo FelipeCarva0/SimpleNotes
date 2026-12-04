@@ -17,6 +17,7 @@ Future<void> showMessageDetailsSheet(
   required int position,
   required int total,
   String? containerLabel,
+  VoidCallback? onMarkInCalendar,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -28,6 +29,7 @@ Future<void> showMessageDetailsSheet(
       position: position,
       total: total,
       containerLabel: containerLabel,
+      onMarkInCalendar: onMarkInCalendar,
     ),
   );
 }
@@ -38,6 +40,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
   final int position;
   final int total;
   final String? containerLabel;
+  final VoidCallback? onMarkInCalendar;
 
   const _MessageDetailsSheet({
     required this.message,
@@ -45,6 +48,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
     required this.position,
     required this.total,
     required this.containerLabel,
+    required this.onMarkInCalendar,
   });
 
   static String _typeLabel(MessageType t) {
@@ -154,6 +158,17 @@ class _MessageDetailsSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               ...rows,
+              if (onMarkInCalendar != null) ...[
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    onMarkInCalendar?.call();
+                  },
+                  icon: const Icon(Icons.event_available_outlined),
+                  label: const Text('Marcar no calendário'),
+                ),
+              ],
               if (!isText && !isEnvelope && message.arquivoPath != null) ...[
                 const SizedBox(height: 8),
                 FilledButton.tonalIcon(

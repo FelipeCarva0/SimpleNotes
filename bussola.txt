@@ -85,6 +85,24 @@ ENVELOPES (Sprint 14)
 - Encaminhar/compartilhar envelopes continua bloqueado; encaminhar subárvores
   está pendente para evolução futura.
 
+CALENDÁRIO E LEMBRETES (Sprints 15/16)
+- Schema v6: CalendarMarks e MarkReminders; marcações ligadas seguem a
+  conversa/mensagem por FK com exclusão em cascata.
+- CalendarRepository valida vínculos e redige título/descrição de marcações
+  vinculadas a conversas protegidas; prévias só são lidas após desbloqueio.
+- Backup v3 inclui marcações e lembretes vinculados às conversas, remapeando
+  IDs na restauração; marcações avulsas ficam fora do backup de conversa.
+- Recorrência diária/semanal/mensal/anual usa ocorrências por data, com clamp
+  de fim do mês/ano, término por data ou contagem e exceções.
+- O agendador usa horário local, janela móvel de 90 dias e prioriza até 400
+  alarmes próximos; lembretes sem hora usam 09:00 configurável.
+- Notificações de conversas protegidas são genéricas e privadas; o toque abre
+  a marcação e solicita desbloqueio antes de exibir conteúdo.
+- O agendador observa alterações/restaurações e reagenda ao retomar o app;
+  após mais de 90 dias sem abrir o app, a janela só se estende na próxima
+  abertura. Android usa permissão de notificações, boot receiver e fallback
+  para alarme inexato; o app não declara INTERNET.
+
 BUSCA E FILTROS
 - lib/screens/chat_screen.dart para busca dentro da conversa
 - lib/screens/search_results_screen.dart para tela de resultados/seleção

@@ -195,6 +195,15 @@ class BackupService {
 
     final tags = await repo.getTagRowsRaw(conversationId);
     final messages = await repo.getMessageRowsRaw(conversationId);
+    final calendarMarks = await (db.select(db.calendarMarks)
+          ..where((mark) => mark.conversationId.equals(conversationId)))
+        .get();
+    final markIds = calendarMarks.map((mark) => mark.id).toList();
+    final markReminders = markIds.isEmpty
+        ? const <MarkReminderRow>[]
+        : await (db.select(
+            db.markReminders,
+          )..where((reminder) => reminder.markId.isIn(markIds))).get();
 
     var mediaBytes = 0;
     final mediaEntries = <(MessageRow, String, File)>[];
@@ -278,6 +287,35 @@ class BackupService {
           )
           .toList(),
       'messages': manifestMessages,
+      'calendarMarks': calendarMarks
+          .map(
+            (mark) => {
+              'id': mark.id,
+              'titulo': mark.titulo,
+              'descricao': mark.descricao,
+              'data': mark.data.toIso8601String(),
+              'horaMinutos': mark.horaMinutos,
+              'conversationId': mark.conversationId,
+              'messageId': mark.messageId,
+              'recurrenciaTipo': mark.recurrenciaTipo,
+              'recurrenciaIntervalo': mark.recurrenciaIntervalo,
+              'recurrenciaDias': mark.recurrenciaDias,
+              'recurrenciaAte': mark.recurrenciaAte?.toIso8601String(),
+              'recurrenciaCount': mark.recurrenciaCount,
+              'excecoes': mark.excecoes,
+              'criadoEm': mark.criadoEm.toIso8601String(),
+            },
+          )
+          .toList(),
+      'markReminders': markReminders
+          .map(
+            (reminder) => {
+              'id': reminder.id,
+              'markId': reminder.markId,
+              'offsetMinutos': reminder.offsetMinutos,
+            },
+          )
+          .toList(),
       'missingFiles': missingFiles,
     };
 
@@ -443,6 +481,12 @@ class BackupService {
           .cast<String>()
           .toSet()
           .toList();
+      final calendarMarks = (manifest['calendarMarks'] as List? ?? const [])
+          .map((raw) => Map<String, dynamic>.from(raw as Map))
+          .toList();
+      final markReminders = (manifest['markReminders'] as List? ?? const [])
+          .map((raw) => Map<String, dynamic>.from(raw as Map))
+          .toList();
 
       onProgress(
         BackupRestoreProgress(
@@ -456,10 +500,14 @@ class BackupService {
         ),
         tags: tags,
         messages: messages,
+        calendarMarks: calendarMarks,
+        markReminders: markReminders,
         missingFiles: missingFiles,
         conversationIds: mapped.conversations,
         tagIds: mapped.tags,
         messageIds: mapped.messages,
+        calendarMarkIds: mapped.calendarMarks,
+        markReminderIds: mapped.markReminders,
         extractedMedia: extractedMedia,
         onProgress: (current, total) {
           onProgress(

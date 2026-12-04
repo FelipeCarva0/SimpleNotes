@@ -8,13 +8,15 @@ import 'package:uuid/uuid.dart';
 
 part 'app_database.g.dart';
 
-@DriftDatabase(tables: [Conversations, Messages, Tags])
+@DriftDatabase(
+  tables: [Conversations, Messages, Tags, CalendarMarks, MarkReminders],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -79,6 +81,11 @@ class AppDatabase extends _$AppDatabase {
           'ALTER TABLE messages ADD COLUMN envelope_id TEXT '
           'REFERENCES messages (id) ON DELETE CASCADE',
         );
+      }
+
+      if (from < 6) {
+        await m.createTable(calendarMarks);
+        await m.createTable(markReminders);
       }
     },
     beforeOpen: (details) async {

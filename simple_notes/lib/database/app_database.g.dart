@@ -1733,12 +1733,1126 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   }
 }
 
+class $CalendarMarksTable extends CalendarMarks
+    with TableInfo<$CalendarMarksTable, CalendarMarkRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CalendarMarksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _tituloMeta = const VerificationMeta('titulo');
+  @override
+  late final GeneratedColumn<String> titulo = GeneratedColumn<String>(
+    'titulo',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _descricaoMeta = const VerificationMeta(
+    'descricao',
+  );
+  @override
+  late final GeneratedColumn<String> descricao = GeneratedColumn<String>(
+    'descricao',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _dataMeta = const VerificationMeta('data');
+  @override
+  late final GeneratedColumn<DateTime> data = GeneratedColumn<DateTime>(
+    'data',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _horaMinutosMeta = const VerificationMeta(
+    'horaMinutos',
+  );
+  @override
+  late final GeneratedColumn<int> horaMinutos = GeneratedColumn<int>(
+    'hora_minutos',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES conversations (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES messages (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _recurrenciaTipoMeta = const VerificationMeta(
+    'recurrenciaTipo',
+  );
+  @override
+  late final GeneratedColumn<int> recurrenciaTipo = GeneratedColumn<int>(
+    'recurrencia_tipo',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _recurrenciaIntervaloMeta =
+      const VerificationMeta('recurrenciaIntervalo');
+  @override
+  late final GeneratedColumn<int> recurrenciaIntervalo = GeneratedColumn<int>(
+    'recurrencia_intervalo',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _recurrenciaDiasMeta = const VerificationMeta(
+    'recurrenciaDias',
+  );
+  @override
+  late final GeneratedColumn<int> recurrenciaDias = GeneratedColumn<int>(
+    'recurrencia_dias',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _recurrenciaAteMeta = const VerificationMeta(
+    'recurrenciaAte',
+  );
+  @override
+  late final GeneratedColumn<DateTime> recurrenciaAte =
+      GeneratedColumn<DateTime>(
+        'recurrencia_ate',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _recurrenciaCountMeta = const VerificationMeta(
+    'recurrenciaCount',
+  );
+  @override
+  late final GeneratedColumn<int> recurrenciaCount = GeneratedColumn<int>(
+    'recurrencia_count',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _excecoesMeta = const VerificationMeta(
+    'excecoes',
+  );
+  @override
+  late final GeneratedColumn<String> excecoes = GeneratedColumn<String>(
+    'excecoes',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _criadoEmMeta = const VerificationMeta(
+    'criadoEm',
+  );
+  @override
+  late final GeneratedColumn<DateTime> criadoEm = GeneratedColumn<DateTime>(
+    'criado_em',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    titulo,
+    descricao,
+    data,
+    horaMinutos,
+    conversationId,
+    messageId,
+    recurrenciaTipo,
+    recurrenciaIntervalo,
+    recurrenciaDias,
+    recurrenciaAte,
+    recurrenciaCount,
+    excecoes,
+    criadoEm,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'calendar_marks';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CalendarMarkRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('titulo')) {
+      context.handle(
+        _tituloMeta,
+        titulo.isAcceptableOrUnknown(data['titulo']!, _tituloMeta),
+      );
+    }
+    if (data.containsKey('descricao')) {
+      context.handle(
+        _descricaoMeta,
+        descricao.isAcceptableOrUnknown(data['descricao']!, _descricaoMeta),
+      );
+    }
+    if (data.containsKey('data')) {
+      context.handle(
+        _dataMeta,
+        this.data.isAcceptableOrUnknown(data['data']!, _dataMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dataMeta);
+    }
+    if (data.containsKey('hora_minutos')) {
+      context.handle(
+        _horaMinutosMeta,
+        horaMinutos.isAcceptableOrUnknown(
+          data['hora_minutos']!,
+          _horaMinutosMeta,
+        ),
+      );
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    }
+    if (data.containsKey('recurrencia_tipo')) {
+      context.handle(
+        _recurrenciaTipoMeta,
+        recurrenciaTipo.isAcceptableOrUnknown(
+          data['recurrencia_tipo']!,
+          _recurrenciaTipoMeta,
+        ),
+      );
+    }
+    if (data.containsKey('recurrencia_intervalo')) {
+      context.handle(
+        _recurrenciaIntervaloMeta,
+        recurrenciaIntervalo.isAcceptableOrUnknown(
+          data['recurrencia_intervalo']!,
+          _recurrenciaIntervaloMeta,
+        ),
+      );
+    }
+    if (data.containsKey('recurrencia_dias')) {
+      context.handle(
+        _recurrenciaDiasMeta,
+        recurrenciaDias.isAcceptableOrUnknown(
+          data['recurrencia_dias']!,
+          _recurrenciaDiasMeta,
+        ),
+      );
+    }
+    if (data.containsKey('recurrencia_ate')) {
+      context.handle(
+        _recurrenciaAteMeta,
+        recurrenciaAte.isAcceptableOrUnknown(
+          data['recurrencia_ate']!,
+          _recurrenciaAteMeta,
+        ),
+      );
+    }
+    if (data.containsKey('recurrencia_count')) {
+      context.handle(
+        _recurrenciaCountMeta,
+        recurrenciaCount.isAcceptableOrUnknown(
+          data['recurrencia_count']!,
+          _recurrenciaCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('excecoes')) {
+      context.handle(
+        _excecoesMeta,
+        excecoes.isAcceptableOrUnknown(data['excecoes']!, _excecoesMeta),
+      );
+    }
+    if (data.containsKey('criado_em')) {
+      context.handle(
+        _criadoEmMeta,
+        criadoEm.isAcceptableOrUnknown(data['criado_em']!, _criadoEmMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_criadoEmMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  CalendarMarkRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CalendarMarkRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      titulo: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}titulo'],
+      ),
+      descricao: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}descricao'],
+      ),
+      data: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}data'],
+      )!,
+      horaMinutos: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}hora_minutos'],
+      ),
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      ),
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      ),
+      recurrenciaTipo: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}recurrencia_tipo'],
+      )!,
+      recurrenciaIntervalo: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}recurrencia_intervalo'],
+      )!,
+      recurrenciaDias: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}recurrencia_dias'],
+      )!,
+      recurrenciaAte: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}recurrencia_ate'],
+      ),
+      recurrenciaCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}recurrencia_count'],
+      ),
+      excecoes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}excecoes'],
+      )!,
+      criadoEm: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}criado_em'],
+      )!,
+    );
+  }
+
+  @override
+  $CalendarMarksTable createAlias(String alias) {
+    return $CalendarMarksTable(attachedDatabase, alias);
+  }
+}
+
+class CalendarMarkRow extends DataClass implements Insertable<CalendarMarkRow> {
+  final String id;
+  final String? titulo;
+  final String? descricao;
+  final DateTime data;
+  final int? horaMinutos;
+  final String? conversationId;
+  final String? messageId;
+  final int recurrenciaTipo;
+  final int recurrenciaIntervalo;
+  final int recurrenciaDias;
+  final DateTime? recurrenciaAte;
+  final int? recurrenciaCount;
+  final String excecoes;
+  final DateTime criadoEm;
+  const CalendarMarkRow({
+    required this.id,
+    this.titulo,
+    this.descricao,
+    required this.data,
+    this.horaMinutos,
+    this.conversationId,
+    this.messageId,
+    required this.recurrenciaTipo,
+    required this.recurrenciaIntervalo,
+    required this.recurrenciaDias,
+    this.recurrenciaAte,
+    this.recurrenciaCount,
+    required this.excecoes,
+    required this.criadoEm,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || titulo != null) {
+      map['titulo'] = Variable<String>(titulo);
+    }
+    if (!nullToAbsent || descricao != null) {
+      map['descricao'] = Variable<String>(descricao);
+    }
+    map['data'] = Variable<DateTime>(data);
+    if (!nullToAbsent || horaMinutos != null) {
+      map['hora_minutos'] = Variable<int>(horaMinutos);
+    }
+    if (!nullToAbsent || conversationId != null) {
+      map['conversation_id'] = Variable<String>(conversationId);
+    }
+    if (!nullToAbsent || messageId != null) {
+      map['message_id'] = Variable<String>(messageId);
+    }
+    map['recurrencia_tipo'] = Variable<int>(recurrenciaTipo);
+    map['recurrencia_intervalo'] = Variable<int>(recurrenciaIntervalo);
+    map['recurrencia_dias'] = Variable<int>(recurrenciaDias);
+    if (!nullToAbsent || recurrenciaAte != null) {
+      map['recurrencia_ate'] = Variable<DateTime>(recurrenciaAte);
+    }
+    if (!nullToAbsent || recurrenciaCount != null) {
+      map['recurrencia_count'] = Variable<int>(recurrenciaCount);
+    }
+    map['excecoes'] = Variable<String>(excecoes);
+    map['criado_em'] = Variable<DateTime>(criadoEm);
+    return map;
+  }
+
+  CalendarMarksCompanion toCompanion(bool nullToAbsent) {
+    return CalendarMarksCompanion(
+      id: Value(id),
+      titulo: titulo == null && nullToAbsent
+          ? const Value.absent()
+          : Value(titulo),
+      descricao: descricao == null && nullToAbsent
+          ? const Value.absent()
+          : Value(descricao),
+      data: Value(data),
+      horaMinutos: horaMinutos == null && nullToAbsent
+          ? const Value.absent()
+          : Value(horaMinutos),
+      conversationId: conversationId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(conversationId),
+      messageId: messageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(messageId),
+      recurrenciaTipo: Value(recurrenciaTipo),
+      recurrenciaIntervalo: Value(recurrenciaIntervalo),
+      recurrenciaDias: Value(recurrenciaDias),
+      recurrenciaAte: recurrenciaAte == null && nullToAbsent
+          ? const Value.absent()
+          : Value(recurrenciaAte),
+      recurrenciaCount: recurrenciaCount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(recurrenciaCount),
+      excecoes: Value(excecoes),
+      criadoEm: Value(criadoEm),
+    );
+  }
+
+  factory CalendarMarkRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CalendarMarkRow(
+      id: serializer.fromJson<String>(json['id']),
+      titulo: serializer.fromJson<String?>(json['titulo']),
+      descricao: serializer.fromJson<String?>(json['descricao']),
+      data: serializer.fromJson<DateTime>(json['data']),
+      horaMinutos: serializer.fromJson<int?>(json['horaMinutos']),
+      conversationId: serializer.fromJson<String?>(json['conversationId']),
+      messageId: serializer.fromJson<String?>(json['messageId']),
+      recurrenciaTipo: serializer.fromJson<int>(json['recurrenciaTipo']),
+      recurrenciaIntervalo: serializer.fromJson<int>(
+        json['recurrenciaIntervalo'],
+      ),
+      recurrenciaDias: serializer.fromJson<int>(json['recurrenciaDias']),
+      recurrenciaAte: serializer.fromJson<DateTime?>(json['recurrenciaAte']),
+      recurrenciaCount: serializer.fromJson<int?>(json['recurrenciaCount']),
+      excecoes: serializer.fromJson<String>(json['excecoes']),
+      criadoEm: serializer.fromJson<DateTime>(json['criadoEm']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'titulo': serializer.toJson<String?>(titulo),
+      'descricao': serializer.toJson<String?>(descricao),
+      'data': serializer.toJson<DateTime>(data),
+      'horaMinutos': serializer.toJson<int?>(horaMinutos),
+      'conversationId': serializer.toJson<String?>(conversationId),
+      'messageId': serializer.toJson<String?>(messageId),
+      'recurrenciaTipo': serializer.toJson<int>(recurrenciaTipo),
+      'recurrenciaIntervalo': serializer.toJson<int>(recurrenciaIntervalo),
+      'recurrenciaDias': serializer.toJson<int>(recurrenciaDias),
+      'recurrenciaAte': serializer.toJson<DateTime?>(recurrenciaAte),
+      'recurrenciaCount': serializer.toJson<int?>(recurrenciaCount),
+      'excecoes': serializer.toJson<String>(excecoes),
+      'criadoEm': serializer.toJson<DateTime>(criadoEm),
+    };
+  }
+
+  CalendarMarkRow copyWith({
+    String? id,
+    Value<String?> titulo = const Value.absent(),
+    Value<String?> descricao = const Value.absent(),
+    DateTime? data,
+    Value<int?> horaMinutos = const Value.absent(),
+    Value<String?> conversationId = const Value.absent(),
+    Value<String?> messageId = const Value.absent(),
+    int? recurrenciaTipo,
+    int? recurrenciaIntervalo,
+    int? recurrenciaDias,
+    Value<DateTime?> recurrenciaAte = const Value.absent(),
+    Value<int?> recurrenciaCount = const Value.absent(),
+    String? excecoes,
+    DateTime? criadoEm,
+  }) => CalendarMarkRow(
+    id: id ?? this.id,
+    titulo: titulo.present ? titulo.value : this.titulo,
+    descricao: descricao.present ? descricao.value : this.descricao,
+    data: data ?? this.data,
+    horaMinutos: horaMinutos.present ? horaMinutos.value : this.horaMinutos,
+    conversationId: conversationId.present
+        ? conversationId.value
+        : this.conversationId,
+    messageId: messageId.present ? messageId.value : this.messageId,
+    recurrenciaTipo: recurrenciaTipo ?? this.recurrenciaTipo,
+    recurrenciaIntervalo: recurrenciaIntervalo ?? this.recurrenciaIntervalo,
+    recurrenciaDias: recurrenciaDias ?? this.recurrenciaDias,
+    recurrenciaAte: recurrenciaAte.present
+        ? recurrenciaAte.value
+        : this.recurrenciaAte,
+    recurrenciaCount: recurrenciaCount.present
+        ? recurrenciaCount.value
+        : this.recurrenciaCount,
+    excecoes: excecoes ?? this.excecoes,
+    criadoEm: criadoEm ?? this.criadoEm,
+  );
+  CalendarMarkRow copyWithCompanion(CalendarMarksCompanion data) {
+    return CalendarMarkRow(
+      id: data.id.present ? data.id.value : this.id,
+      titulo: data.titulo.present ? data.titulo.value : this.titulo,
+      descricao: data.descricao.present ? data.descricao.value : this.descricao,
+      data: data.data.present ? data.data.value : this.data,
+      horaMinutos: data.horaMinutos.present
+          ? data.horaMinutos.value
+          : this.horaMinutos,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      recurrenciaTipo: data.recurrenciaTipo.present
+          ? data.recurrenciaTipo.value
+          : this.recurrenciaTipo,
+      recurrenciaIntervalo: data.recurrenciaIntervalo.present
+          ? data.recurrenciaIntervalo.value
+          : this.recurrenciaIntervalo,
+      recurrenciaDias: data.recurrenciaDias.present
+          ? data.recurrenciaDias.value
+          : this.recurrenciaDias,
+      recurrenciaAte: data.recurrenciaAte.present
+          ? data.recurrenciaAte.value
+          : this.recurrenciaAte,
+      recurrenciaCount: data.recurrenciaCount.present
+          ? data.recurrenciaCount.value
+          : this.recurrenciaCount,
+      excecoes: data.excecoes.present ? data.excecoes.value : this.excecoes,
+      criadoEm: data.criadoEm.present ? data.criadoEm.value : this.criadoEm,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CalendarMarkRow(')
+          ..write('id: $id, ')
+          ..write('titulo: $titulo, ')
+          ..write('descricao: $descricao, ')
+          ..write('data: $data, ')
+          ..write('horaMinutos: $horaMinutos, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('recurrenciaTipo: $recurrenciaTipo, ')
+          ..write('recurrenciaIntervalo: $recurrenciaIntervalo, ')
+          ..write('recurrenciaDias: $recurrenciaDias, ')
+          ..write('recurrenciaAte: $recurrenciaAte, ')
+          ..write('recurrenciaCount: $recurrenciaCount, ')
+          ..write('excecoes: $excecoes, ')
+          ..write('criadoEm: $criadoEm')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    titulo,
+    descricao,
+    data,
+    horaMinutos,
+    conversationId,
+    messageId,
+    recurrenciaTipo,
+    recurrenciaIntervalo,
+    recurrenciaDias,
+    recurrenciaAte,
+    recurrenciaCount,
+    excecoes,
+    criadoEm,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CalendarMarkRow &&
+          other.id == this.id &&
+          other.titulo == this.titulo &&
+          other.descricao == this.descricao &&
+          other.data == this.data &&
+          other.horaMinutos == this.horaMinutos &&
+          other.conversationId == this.conversationId &&
+          other.messageId == this.messageId &&
+          other.recurrenciaTipo == this.recurrenciaTipo &&
+          other.recurrenciaIntervalo == this.recurrenciaIntervalo &&
+          other.recurrenciaDias == this.recurrenciaDias &&
+          other.recurrenciaAte == this.recurrenciaAte &&
+          other.recurrenciaCount == this.recurrenciaCount &&
+          other.excecoes == this.excecoes &&
+          other.criadoEm == this.criadoEm);
+}
+
+class CalendarMarksCompanion extends UpdateCompanion<CalendarMarkRow> {
+  final Value<String> id;
+  final Value<String?> titulo;
+  final Value<String?> descricao;
+  final Value<DateTime> data;
+  final Value<int?> horaMinutos;
+  final Value<String?> conversationId;
+  final Value<String?> messageId;
+  final Value<int> recurrenciaTipo;
+  final Value<int> recurrenciaIntervalo;
+  final Value<int> recurrenciaDias;
+  final Value<DateTime?> recurrenciaAte;
+  final Value<int?> recurrenciaCount;
+  final Value<String> excecoes;
+  final Value<DateTime> criadoEm;
+  final Value<int> rowid;
+  const CalendarMarksCompanion({
+    this.id = const Value.absent(),
+    this.titulo = const Value.absent(),
+    this.descricao = const Value.absent(),
+    this.data = const Value.absent(),
+    this.horaMinutos = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.recurrenciaTipo = const Value.absent(),
+    this.recurrenciaIntervalo = const Value.absent(),
+    this.recurrenciaDias = const Value.absent(),
+    this.recurrenciaAte = const Value.absent(),
+    this.recurrenciaCount = const Value.absent(),
+    this.excecoes = const Value.absent(),
+    this.criadoEm = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CalendarMarksCompanion.insert({
+    required String id,
+    this.titulo = const Value.absent(),
+    this.descricao = const Value.absent(),
+    required DateTime data,
+    this.horaMinutos = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.recurrenciaTipo = const Value.absent(),
+    this.recurrenciaIntervalo = const Value.absent(),
+    this.recurrenciaDias = const Value.absent(),
+    this.recurrenciaAte = const Value.absent(),
+    this.recurrenciaCount = const Value.absent(),
+    this.excecoes = const Value.absent(),
+    required DateTime criadoEm,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       data = Value(data),
+       criadoEm = Value(criadoEm);
+  static Insertable<CalendarMarkRow> custom({
+    Expression<String>? id,
+    Expression<String>? titulo,
+    Expression<String>? descricao,
+    Expression<DateTime>? data,
+    Expression<int>? horaMinutos,
+    Expression<String>? conversationId,
+    Expression<String>? messageId,
+    Expression<int>? recurrenciaTipo,
+    Expression<int>? recurrenciaIntervalo,
+    Expression<int>? recurrenciaDias,
+    Expression<DateTime>? recurrenciaAte,
+    Expression<int>? recurrenciaCount,
+    Expression<String>? excecoes,
+    Expression<DateTime>? criadoEm,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (titulo != null) 'titulo': titulo,
+      if (descricao != null) 'descricao': descricao,
+      if (data != null) 'data': data,
+      if (horaMinutos != null) 'hora_minutos': horaMinutos,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (messageId != null) 'message_id': messageId,
+      if (recurrenciaTipo != null) 'recurrencia_tipo': recurrenciaTipo,
+      if (recurrenciaIntervalo != null)
+        'recurrencia_intervalo': recurrenciaIntervalo,
+      if (recurrenciaDias != null) 'recurrencia_dias': recurrenciaDias,
+      if (recurrenciaAte != null) 'recurrencia_ate': recurrenciaAte,
+      if (recurrenciaCount != null) 'recurrencia_count': recurrenciaCount,
+      if (excecoes != null) 'excecoes': excecoes,
+      if (criadoEm != null) 'criado_em': criadoEm,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CalendarMarksCompanion copyWith({
+    Value<String>? id,
+    Value<String?>? titulo,
+    Value<String?>? descricao,
+    Value<DateTime>? data,
+    Value<int?>? horaMinutos,
+    Value<String?>? conversationId,
+    Value<String?>? messageId,
+    Value<int>? recurrenciaTipo,
+    Value<int>? recurrenciaIntervalo,
+    Value<int>? recurrenciaDias,
+    Value<DateTime?>? recurrenciaAte,
+    Value<int?>? recurrenciaCount,
+    Value<String>? excecoes,
+    Value<DateTime>? criadoEm,
+    Value<int>? rowid,
+  }) {
+    return CalendarMarksCompanion(
+      id: id ?? this.id,
+      titulo: titulo ?? this.titulo,
+      descricao: descricao ?? this.descricao,
+      data: data ?? this.data,
+      horaMinutos: horaMinutos ?? this.horaMinutos,
+      conversationId: conversationId ?? this.conversationId,
+      messageId: messageId ?? this.messageId,
+      recurrenciaTipo: recurrenciaTipo ?? this.recurrenciaTipo,
+      recurrenciaIntervalo: recurrenciaIntervalo ?? this.recurrenciaIntervalo,
+      recurrenciaDias: recurrenciaDias ?? this.recurrenciaDias,
+      recurrenciaAte: recurrenciaAte ?? this.recurrenciaAte,
+      recurrenciaCount: recurrenciaCount ?? this.recurrenciaCount,
+      excecoes: excecoes ?? this.excecoes,
+      criadoEm: criadoEm ?? this.criadoEm,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (titulo.present) {
+      map['titulo'] = Variable<String>(titulo.value);
+    }
+    if (descricao.present) {
+      map['descricao'] = Variable<String>(descricao.value);
+    }
+    if (data.present) {
+      map['data'] = Variable<DateTime>(data.value);
+    }
+    if (horaMinutos.present) {
+      map['hora_minutos'] = Variable<int>(horaMinutos.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (recurrenciaTipo.present) {
+      map['recurrencia_tipo'] = Variable<int>(recurrenciaTipo.value);
+    }
+    if (recurrenciaIntervalo.present) {
+      map['recurrencia_intervalo'] = Variable<int>(recurrenciaIntervalo.value);
+    }
+    if (recurrenciaDias.present) {
+      map['recurrencia_dias'] = Variable<int>(recurrenciaDias.value);
+    }
+    if (recurrenciaAte.present) {
+      map['recurrencia_ate'] = Variable<DateTime>(recurrenciaAte.value);
+    }
+    if (recurrenciaCount.present) {
+      map['recurrencia_count'] = Variable<int>(recurrenciaCount.value);
+    }
+    if (excecoes.present) {
+      map['excecoes'] = Variable<String>(excecoes.value);
+    }
+    if (criadoEm.present) {
+      map['criado_em'] = Variable<DateTime>(criadoEm.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CalendarMarksCompanion(')
+          ..write('id: $id, ')
+          ..write('titulo: $titulo, ')
+          ..write('descricao: $descricao, ')
+          ..write('data: $data, ')
+          ..write('horaMinutos: $horaMinutos, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('recurrenciaTipo: $recurrenciaTipo, ')
+          ..write('recurrenciaIntervalo: $recurrenciaIntervalo, ')
+          ..write('recurrenciaDias: $recurrenciaDias, ')
+          ..write('recurrenciaAte: $recurrenciaAte, ')
+          ..write('recurrenciaCount: $recurrenciaCount, ')
+          ..write('excecoes: $excecoes, ')
+          ..write('criadoEm: $criadoEm, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MarkRemindersTable extends MarkReminders
+    with TableInfo<$MarkRemindersTable, MarkReminderRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MarkRemindersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _markIdMeta = const VerificationMeta('markId');
+  @override
+  late final GeneratedColumn<String> markId = GeneratedColumn<String>(
+    'mark_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES calendar_marks (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _offsetMinutosMeta = const VerificationMeta(
+    'offsetMinutos',
+  );
+  @override
+  late final GeneratedColumn<int> offsetMinutos = GeneratedColumn<int>(
+    'offset_minutos',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, markId, offsetMinutos];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'mark_reminders';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MarkReminderRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('mark_id')) {
+      context.handle(
+        _markIdMeta,
+        markId.isAcceptableOrUnknown(data['mark_id']!, _markIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_markIdMeta);
+    }
+    if (data.containsKey('offset_minutos')) {
+      context.handle(
+        _offsetMinutosMeta,
+        offsetMinutos.isAcceptableOrUnknown(
+          data['offset_minutos']!,
+          _offsetMinutosMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_offsetMinutosMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  MarkReminderRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MarkReminderRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      markId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mark_id'],
+      )!,
+      offsetMinutos: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}offset_minutos'],
+      )!,
+    );
+  }
+
+  @override
+  $MarkRemindersTable createAlias(String alias) {
+    return $MarkRemindersTable(attachedDatabase, alias);
+  }
+}
+
+class MarkReminderRow extends DataClass implements Insertable<MarkReminderRow> {
+  final String id;
+  final String markId;
+  final int offsetMinutos;
+  const MarkReminderRow({
+    required this.id,
+    required this.markId,
+    required this.offsetMinutos,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['mark_id'] = Variable<String>(markId);
+    map['offset_minutos'] = Variable<int>(offsetMinutos);
+    return map;
+  }
+
+  MarkRemindersCompanion toCompanion(bool nullToAbsent) {
+    return MarkRemindersCompanion(
+      id: Value(id),
+      markId: Value(markId),
+      offsetMinutos: Value(offsetMinutos),
+    );
+  }
+
+  factory MarkReminderRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MarkReminderRow(
+      id: serializer.fromJson<String>(json['id']),
+      markId: serializer.fromJson<String>(json['markId']),
+      offsetMinutos: serializer.fromJson<int>(json['offsetMinutos']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'markId': serializer.toJson<String>(markId),
+      'offsetMinutos': serializer.toJson<int>(offsetMinutos),
+    };
+  }
+
+  MarkReminderRow copyWith({String? id, String? markId, int? offsetMinutos}) =>
+      MarkReminderRow(
+        id: id ?? this.id,
+        markId: markId ?? this.markId,
+        offsetMinutos: offsetMinutos ?? this.offsetMinutos,
+      );
+  MarkReminderRow copyWithCompanion(MarkRemindersCompanion data) {
+    return MarkReminderRow(
+      id: data.id.present ? data.id.value : this.id,
+      markId: data.markId.present ? data.markId.value : this.markId,
+      offsetMinutos: data.offsetMinutos.present
+          ? data.offsetMinutos.value
+          : this.offsetMinutos,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MarkReminderRow(')
+          ..write('id: $id, ')
+          ..write('markId: $markId, ')
+          ..write('offsetMinutos: $offsetMinutos')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, markId, offsetMinutos);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MarkReminderRow &&
+          other.id == this.id &&
+          other.markId == this.markId &&
+          other.offsetMinutos == this.offsetMinutos);
+}
+
+class MarkRemindersCompanion extends UpdateCompanion<MarkReminderRow> {
+  final Value<String> id;
+  final Value<String> markId;
+  final Value<int> offsetMinutos;
+  final Value<int> rowid;
+  const MarkRemindersCompanion({
+    this.id = const Value.absent(),
+    this.markId = const Value.absent(),
+    this.offsetMinutos = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MarkRemindersCompanion.insert({
+    required String id,
+    required String markId,
+    required int offsetMinutos,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       markId = Value(markId),
+       offsetMinutos = Value(offsetMinutos);
+  static Insertable<MarkReminderRow> custom({
+    Expression<String>? id,
+    Expression<String>? markId,
+    Expression<int>? offsetMinutos,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (markId != null) 'mark_id': markId,
+      if (offsetMinutos != null) 'offset_minutos': offsetMinutos,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MarkRemindersCompanion copyWith({
+    Value<String>? id,
+    Value<String>? markId,
+    Value<int>? offsetMinutos,
+    Value<int>? rowid,
+  }) {
+    return MarkRemindersCompanion(
+      id: id ?? this.id,
+      markId: markId ?? this.markId,
+      offsetMinutos: offsetMinutos ?? this.offsetMinutos,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (markId.present) {
+      map['mark_id'] = Variable<String>(markId.value);
+    }
+    if (offsetMinutos.present) {
+      map['offset_minutos'] = Variable<int>(offsetMinutos.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MarkRemindersCompanion(')
+          ..write('id: $id, ')
+          ..write('markId: $markId, ')
+          ..write('offsetMinutos: $offsetMinutos, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $ConversationsTable conversations = $ConversationsTable(this);
   late final $TagsTable tags = $TagsTable(this);
   late final $MessagesTable messages = $MessagesTable(this);
+  late final $CalendarMarksTable calendarMarks = $CalendarMarksTable(this);
+  late final $MarkRemindersTable markReminders = $MarkRemindersTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1747,6 +2861,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     conversations,
     tags,
     messages,
+    calendarMarks,
+    markReminders,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -1763,6 +2879,27 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('messages', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'conversations',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('calendar_marks', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'messages',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('calendar_marks', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'calendar_marks',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('mark_reminders', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -1833,6 +2970,24 @@ final class $$ConversationsTableReferences
     ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
 
     final cache = $_typedResult.readTableOrNull(_messagesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$CalendarMarksTable, List<CalendarMarkRow>>
+  _calendarMarksRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.calendarMarks,
+    aliasName: 'conversations__id__calendar_marks__conversation_id',
+  );
+
+  $$CalendarMarksTableProcessedTableManager get calendarMarksRefs {
+    final manager = $$CalendarMarksTableTableManager(
+      $_db,
+      $_db.calendarMarks,
+    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_calendarMarksRefsTable($_db));
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -1929,6 +3084,31 @@ class $$ConversationsTableFilterComposer
           }) => $$MessagesTableFilterComposer(
             $db: $db,
             $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> calendarMarksRefs(
+    Expression<bool> Function($$CalendarMarksTableFilterComposer f) f,
+  ) {
+    final $$CalendarMarksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.calendarMarks,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CalendarMarksTableFilterComposer(
+            $db: $db,
+            $table: $db.calendarMarks,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -2075,6 +3255,31 @@ class $$ConversationsTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> calendarMarksRefs<T extends Object>(
+    Expression<T> Function($$CalendarMarksTableAnnotationComposer a) f,
+  ) {
+    final $$CalendarMarksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.calendarMarks,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CalendarMarksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.calendarMarks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$ConversationsTableTableManager
@@ -2090,7 +3295,11 @@ class $$ConversationsTableTableManager
           $$ConversationsTableUpdateCompanionBuilder,
           (ConversationRow, $$ConversationsTableReferences),
           ConversationRow,
-          PrefetchHooks Function({bool tagsRefs, bool messagesRefs})
+          PrefetchHooks Function({
+            bool tagsRefs,
+            bool messagesRefs,
+            bool calendarMarksRefs,
+          })
         > {
   $$ConversationsTableTableManager(_$AppDatabase db, $ConversationsTable table)
     : super(
@@ -2155,62 +3364,89 @@ class $$ConversationsTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({tagsRefs = false, messagesRefs = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [
-                if (tagsRefs) db.tags,
-                if (messagesRefs) db.messages,
-              ],
-              addJoins: null,
-              getPrefetchedDataCallback: (items) async {
-                return [
-                  if (tagsRefs)
-                    await $_getPrefetchedData<
-                      ConversationRow,
-                      $ConversationsTable,
-                      TagRow
-                    >(
-                      currentTable: table,
-                      referencedTable: $$ConversationsTableReferences
-                          ._tagsRefsTable(db),
-                      managerFromTypedResult: (p0) =>
-                          $$ConversationsTableReferences(
-                            db,
-                            table,
-                            p0,
-                          ).tagsRefs,
-                      referencedItemsForCurrentItem: (item, referencedItems) =>
-                          referencedItems.where(
-                            (e) => e.conversationId == item.id,
-                          ),
-                      typedResults: items,
-                    ),
-                  if (messagesRefs)
-                    await $_getPrefetchedData<
-                      ConversationRow,
-                      $ConversationsTable,
-                      MessageRow
-                    >(
-                      currentTable: table,
-                      referencedTable: $$ConversationsTableReferences
-                          ._messagesRefsTable(db),
-                      managerFromTypedResult: (p0) =>
-                          $$ConversationsTableReferences(
-                            db,
-                            table,
-                            p0,
-                          ).messagesRefs,
-                      referencedItemsForCurrentItem: (item, referencedItems) =>
-                          referencedItems.where(
-                            (e) => e.conversationId == item.id,
-                          ),
-                      typedResults: items,
-                    ),
-                ];
+          prefetchHooksCallback:
+              ({
+                tagsRefs = false,
+                messagesRefs = false,
+                calendarMarksRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (tagsRefs) db.tags,
+                    if (messagesRefs) db.messages,
+                    if (calendarMarksRefs) db.calendarMarks,
+                  ],
+                  addJoins: null,
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (tagsRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          TagRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._tagsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).tagsRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                      if (messagesRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          MessageRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._messagesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).messagesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                      if (calendarMarksRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          CalendarMarkRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._calendarMarksRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).calendarMarksRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -2227,7 +3463,11 @@ typedef $$ConversationsTableProcessedTableManager =
       $$ConversationsTableUpdateCompanionBuilder,
       (ConversationRow, $$ConversationsTableReferences),
       ConversationRow,
-      PrefetchHooks Function({bool tagsRefs, bool messagesRefs})
+      PrefetchHooks Function({
+        bool tagsRefs,
+        bool messagesRefs,
+        bool calendarMarksRefs,
+      })
     >;
 typedef $$TagsTableCreateCompanionBuilder =
     TagsCompanion Function({
@@ -2702,6 +3942,24 @@ final class $$MessagesTableReferences
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<$CalendarMarksTable, List<CalendarMarkRow>>
+  _calendarMarksRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.calendarMarks,
+    aliasName: 'messages__id__calendar_marks__message_id',
+  );
+
+  $$CalendarMarksTableProcessedTableManager get calendarMarksRefs {
+    final manager = $$CalendarMarksTableTableManager(
+      $_db,
+      $_db.calendarMarks,
+    ).filter((f) => f.messageId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_calendarMarksRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$MessagesTableFilterComposer
@@ -2836,6 +4094,31 @@ class $$MessagesTableFilterComposer
           ),
     );
     return composer;
+  }
+
+  Expression<bool> calendarMarksRefs(
+    Expression<bool> Function($$CalendarMarksTableFilterComposer f) f,
+  ) {
+    final $$CalendarMarksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.calendarMarks,
+      getReferencedColumn: (t) => t.messageId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CalendarMarksTableFilterComposer(
+            $db: $db,
+            $table: $db.calendarMarks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 }
 
@@ -3097,6 +4380,31 @@ class $$MessagesTableAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> calendarMarksRefs<T extends Object>(
+    Expression<T> Function($$CalendarMarksTableAnnotationComposer a) f,
+  ) {
+    final $$CalendarMarksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.calendarMarks,
+      getReferencedColumn: (t) => t.messageId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CalendarMarksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.calendarMarks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$MessagesTableTableManager
@@ -3116,6 +4424,7 @@ class $$MessagesTableTableManager
             bool conversationId,
             bool envelopeId,
             bool tagId,
+            bool calendarMarksRefs,
           })
         > {
   $$MessagesTableTableManager(_$AppDatabase db, $MessagesTable table)
@@ -3206,10 +4515,17 @@ class $$MessagesTableTableManager
               )
               .toList(),
           prefetchHooksCallback:
-              ({conversationId = false, envelopeId = false, tagId = false}) {
+              ({
+                conversationId = false,
+                envelopeId = false,
+                tagId = false,
+                calendarMarksRefs = false,
+              }) {
                 return PrefetchHooks(
                   db: db,
-                  explicitlyWatchedTables: [],
+                  explicitlyWatchedTables: [
+                    if (calendarMarksRefs) db.calendarMarks,
+                  ],
                   addJoins:
                       <
                         T extends TableManagerState<
@@ -3269,7 +4585,29 @@ class $$MessagesTableTableManager
                         return state;
                       },
                   getPrefetchedDataCallback: (items) async {
-                    return [];
+                    return [
+                      if (calendarMarksRefs)
+                        await $_getPrefetchedData<
+                          MessageRow,
+                          $MessagesTable,
+                          CalendarMarkRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$MessagesTableReferences
+                              ._calendarMarksRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$MessagesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).calendarMarksRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.messageId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                    ];
                   },
                 );
               },
@@ -3289,7 +4627,999 @@ typedef $$MessagesTableProcessedTableManager =
       $$MessagesTableUpdateCompanionBuilder,
       (MessageRow, $$MessagesTableReferences),
       MessageRow,
-      PrefetchHooks Function({bool conversationId, bool envelopeId, bool tagId})
+      PrefetchHooks Function({
+        bool conversationId,
+        bool envelopeId,
+        bool tagId,
+        bool calendarMarksRefs,
+      })
+    >;
+typedef $$CalendarMarksTableCreateCompanionBuilder =
+    CalendarMarksCompanion Function({
+      required String id,
+      Value<String?> titulo,
+      Value<String?> descricao,
+      required DateTime data,
+      Value<int?> horaMinutos,
+      Value<String?> conversationId,
+      Value<String?> messageId,
+      Value<int> recurrenciaTipo,
+      Value<int> recurrenciaIntervalo,
+      Value<int> recurrenciaDias,
+      Value<DateTime?> recurrenciaAte,
+      Value<int?> recurrenciaCount,
+      Value<String> excecoes,
+      required DateTime criadoEm,
+      Value<int> rowid,
+    });
+typedef $$CalendarMarksTableUpdateCompanionBuilder =
+    CalendarMarksCompanion Function({
+      Value<String> id,
+      Value<String?> titulo,
+      Value<String?> descricao,
+      Value<DateTime> data,
+      Value<int?> horaMinutos,
+      Value<String?> conversationId,
+      Value<String?> messageId,
+      Value<int> recurrenciaTipo,
+      Value<int> recurrenciaIntervalo,
+      Value<int> recurrenciaDias,
+      Value<DateTime?> recurrenciaAte,
+      Value<int?> recurrenciaCount,
+      Value<String> excecoes,
+      Value<DateTime> criadoEm,
+      Value<int> rowid,
+    });
+
+final class $$CalendarMarksTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $CalendarMarksTable, CalendarMarkRow> {
+  $$CalendarMarksTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ConversationsTable _conversationIdTable(_$AppDatabase db) => db
+      .conversations
+      .createAlias('calendar_marks__conversation_id__conversations__id');
+
+  $$ConversationsTableProcessedTableManager? get conversationId {
+    final $_column = $_itemColumn<String>('conversation_id');
+    if ($_column == null) return null;
+    final manager = $$ConversationsTableTableManager(
+      $_db,
+      $_db.conversations,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $MessagesTable _messageIdTable(_$AppDatabase db) =>
+      db.messages.createAlias('calendar_marks__message_id__messages__id');
+
+  $$MessagesTableProcessedTableManager? get messageId {
+    final $_column = $_itemColumn<String>('message_id');
+    if ($_column == null) return null;
+    final manager = $$MessagesTableTableManager(
+      $_db,
+      $_db.messages,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_messageIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$MarkRemindersTable, List<MarkReminderRow>>
+  _markRemindersRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.markReminders,
+    aliasName: 'calendar_marks__id__mark_reminders__mark_id',
+  );
+
+  $$MarkRemindersTableProcessedTableManager get markRemindersRefs {
+    final manager = $$MarkRemindersTableTableManager(
+      $_db,
+      $_db.markReminders,
+    ).filter((f) => f.markId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_markRemindersRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$CalendarMarksTableFilterComposer
+    extends Composer<_$AppDatabase, $CalendarMarksTable> {
+  $$CalendarMarksTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get titulo => $composableBuilder(
+    column: $table.titulo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get descricao => $composableBuilder(
+    column: $table.descricao,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get data => $composableBuilder(
+    column: $table.data,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get horaMinutos => $composableBuilder(
+    column: $table.horaMinutos,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get recurrenciaTipo => $composableBuilder(
+    column: $table.recurrenciaTipo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get recurrenciaIntervalo => $composableBuilder(
+    column: $table.recurrenciaIntervalo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get recurrenciaDias => $composableBuilder(
+    column: $table.recurrenciaDias,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get recurrenciaAte => $composableBuilder(
+    column: $table.recurrenciaAte,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get recurrenciaCount => $composableBuilder(
+    column: $table.recurrenciaCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get excecoes => $composableBuilder(
+    column: $table.excecoes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get criadoEm => $composableBuilder(
+    column: $table.criadoEm,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ConversationsTableFilterComposer get conversationId {
+    final $$ConversationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableFilterComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableFilterComposer get messageId {
+    final $$MessagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableFilterComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> markRemindersRefs(
+    Expression<bool> Function($$MarkRemindersTableFilterComposer f) f,
+  ) {
+    final $$MarkRemindersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.markReminders,
+      getReferencedColumn: (t) => t.markId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MarkRemindersTableFilterComposer(
+            $db: $db,
+            $table: $db.markReminders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$CalendarMarksTableOrderingComposer
+    extends Composer<_$AppDatabase, $CalendarMarksTable> {
+  $$CalendarMarksTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get titulo => $composableBuilder(
+    column: $table.titulo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get descricao => $composableBuilder(
+    column: $table.descricao,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get data => $composableBuilder(
+    column: $table.data,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get horaMinutos => $composableBuilder(
+    column: $table.horaMinutos,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get recurrenciaTipo => $composableBuilder(
+    column: $table.recurrenciaTipo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get recurrenciaIntervalo => $composableBuilder(
+    column: $table.recurrenciaIntervalo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get recurrenciaDias => $composableBuilder(
+    column: $table.recurrenciaDias,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get recurrenciaAte => $composableBuilder(
+    column: $table.recurrenciaAte,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get recurrenciaCount => $composableBuilder(
+    column: $table.recurrenciaCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get excecoes => $composableBuilder(
+    column: $table.excecoes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get criadoEm => $composableBuilder(
+    column: $table.criadoEm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ConversationsTableOrderingComposer get conversationId {
+    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableOrderingComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableOrderingComposer get messageId {
+    final $$MessagesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableOrderingComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$CalendarMarksTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CalendarMarksTable> {
+  $$CalendarMarksTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get titulo =>
+      $composableBuilder(column: $table.titulo, builder: (column) => column);
+
+  GeneratedColumn<String> get descricao =>
+      $composableBuilder(column: $table.descricao, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get data =>
+      $composableBuilder(column: $table.data, builder: (column) => column);
+
+  GeneratedColumn<int> get horaMinutos => $composableBuilder(
+    column: $table.horaMinutos,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get recurrenciaTipo => $composableBuilder(
+    column: $table.recurrenciaTipo,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get recurrenciaIntervalo => $composableBuilder(
+    column: $table.recurrenciaIntervalo,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get recurrenciaDias => $composableBuilder(
+    column: $table.recurrenciaDias,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get recurrenciaAte => $composableBuilder(
+    column: $table.recurrenciaAte,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get recurrenciaCount => $composableBuilder(
+    column: $table.recurrenciaCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get excecoes =>
+      $composableBuilder(column: $table.excecoes, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get criadoEm =>
+      $composableBuilder(column: $table.criadoEm, builder: (column) => column);
+
+  $$ConversationsTableAnnotationComposer get conversationId {
+    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableAnnotationComposer get messageId {
+    final $$MessagesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> markRemindersRefs<T extends Object>(
+    Expression<T> Function($$MarkRemindersTableAnnotationComposer a) f,
+  ) {
+    final $$MarkRemindersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.markReminders,
+      getReferencedColumn: (t) => t.markId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MarkRemindersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.markReminders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$CalendarMarksTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CalendarMarksTable,
+          CalendarMarkRow,
+          $$CalendarMarksTableFilterComposer,
+          $$CalendarMarksTableOrderingComposer,
+          $$CalendarMarksTableAnnotationComposer,
+          $$CalendarMarksTableCreateCompanionBuilder,
+          $$CalendarMarksTableUpdateCompanionBuilder,
+          (CalendarMarkRow, $$CalendarMarksTableReferences),
+          CalendarMarkRow,
+          PrefetchHooks Function({
+            bool conversationId,
+            bool messageId,
+            bool markRemindersRefs,
+          })
+        > {
+  $$CalendarMarksTableTableManager(_$AppDatabase db, $CalendarMarksTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CalendarMarksTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CalendarMarksTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CalendarMarksTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String?> titulo = const Value.absent(),
+                Value<String?> descricao = const Value.absent(),
+                Value<DateTime> data = const Value.absent(),
+                Value<int?> horaMinutos = const Value.absent(),
+                Value<String?> conversationId = const Value.absent(),
+                Value<String?> messageId = const Value.absent(),
+                Value<int> recurrenciaTipo = const Value.absent(),
+                Value<int> recurrenciaIntervalo = const Value.absent(),
+                Value<int> recurrenciaDias = const Value.absent(),
+                Value<DateTime?> recurrenciaAte = const Value.absent(),
+                Value<int?> recurrenciaCount = const Value.absent(),
+                Value<String> excecoes = const Value.absent(),
+                Value<DateTime> criadoEm = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CalendarMarksCompanion(
+                id: id,
+                titulo: titulo,
+                descricao: descricao,
+                data: data,
+                horaMinutos: horaMinutos,
+                conversationId: conversationId,
+                messageId: messageId,
+                recurrenciaTipo: recurrenciaTipo,
+                recurrenciaIntervalo: recurrenciaIntervalo,
+                recurrenciaDias: recurrenciaDias,
+                recurrenciaAte: recurrenciaAte,
+                recurrenciaCount: recurrenciaCount,
+                excecoes: excecoes,
+                criadoEm: criadoEm,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String?> titulo = const Value.absent(),
+                Value<String?> descricao = const Value.absent(),
+                required DateTime data,
+                Value<int?> horaMinutos = const Value.absent(),
+                Value<String?> conversationId = const Value.absent(),
+                Value<String?> messageId = const Value.absent(),
+                Value<int> recurrenciaTipo = const Value.absent(),
+                Value<int> recurrenciaIntervalo = const Value.absent(),
+                Value<int> recurrenciaDias = const Value.absent(),
+                Value<DateTime?> recurrenciaAte = const Value.absent(),
+                Value<int?> recurrenciaCount = const Value.absent(),
+                Value<String> excecoes = const Value.absent(),
+                required DateTime criadoEm,
+                Value<int> rowid = const Value.absent(),
+              }) => CalendarMarksCompanion.insert(
+                id: id,
+                titulo: titulo,
+                descricao: descricao,
+                data: data,
+                horaMinutos: horaMinutos,
+                conversationId: conversationId,
+                messageId: messageId,
+                recurrenciaTipo: recurrenciaTipo,
+                recurrenciaIntervalo: recurrenciaIntervalo,
+                recurrenciaDias: recurrenciaDias,
+                recurrenciaAte: recurrenciaAte,
+                recurrenciaCount: recurrenciaCount,
+                excecoes: excecoes,
+                criadoEm: criadoEm,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$CalendarMarksTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                conversationId = false,
+                messageId = false,
+                markRemindersRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (markRemindersRefs) db.markReminders,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (conversationId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.conversationId,
+                                    referencedTable:
+                                        $$CalendarMarksTableReferences
+                                            ._conversationIdTable(db),
+                                    referencedColumn:
+                                        $$CalendarMarksTableReferences
+                                            ._conversationIdTable(db)
+                                            .id,
+                                  )
+                                  as T;
+                        }
+                        if (messageId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.messageId,
+                                    referencedTable:
+                                        $$CalendarMarksTableReferences
+                                            ._messageIdTable(db),
+                                    referencedColumn:
+                                        $$CalendarMarksTableReferences
+                                            ._messageIdTable(db)
+                                            .id,
+                                  )
+                                  as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (markRemindersRefs)
+                        await $_getPrefetchedData<
+                          CalendarMarkRow,
+                          $CalendarMarksTable,
+                          MarkReminderRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$CalendarMarksTableReferences
+                              ._markRemindersRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$CalendarMarksTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).markRemindersRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.markId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$CalendarMarksTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CalendarMarksTable,
+      CalendarMarkRow,
+      $$CalendarMarksTableFilterComposer,
+      $$CalendarMarksTableOrderingComposer,
+      $$CalendarMarksTableAnnotationComposer,
+      $$CalendarMarksTableCreateCompanionBuilder,
+      $$CalendarMarksTableUpdateCompanionBuilder,
+      (CalendarMarkRow, $$CalendarMarksTableReferences),
+      CalendarMarkRow,
+      PrefetchHooks Function({
+        bool conversationId,
+        bool messageId,
+        bool markRemindersRefs,
+      })
+    >;
+typedef $$MarkRemindersTableCreateCompanionBuilder =
+    MarkRemindersCompanion Function({
+      required String id,
+      required String markId,
+      required int offsetMinutos,
+      Value<int> rowid,
+    });
+typedef $$MarkRemindersTableUpdateCompanionBuilder =
+    MarkRemindersCompanion Function({
+      Value<String> id,
+      Value<String> markId,
+      Value<int> offsetMinutos,
+      Value<int> rowid,
+    });
+
+final class $$MarkRemindersTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $MarkRemindersTable, MarkReminderRow> {
+  $$MarkRemindersTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $CalendarMarksTable _markIdTable(_$AppDatabase db) => db.calendarMarks
+      .createAlias('mark_reminders__mark_id__calendar_marks__id');
+
+  $$CalendarMarksTableProcessedTableManager get markId {
+    final $_column = $_itemColumn<String>('mark_id')!;
+
+    final manager = $$CalendarMarksTableTableManager(
+      $_db,
+      $_db.calendarMarks,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_markIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$MarkRemindersTableFilterComposer
+    extends Composer<_$AppDatabase, $MarkRemindersTable> {
+  $$MarkRemindersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get offsetMinutos => $composableBuilder(
+    column: $table.offsetMinutos,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$CalendarMarksTableFilterComposer get markId {
+    final $$CalendarMarksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.markId,
+      referencedTable: $db.calendarMarks,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CalendarMarksTableFilterComposer(
+            $db: $db,
+            $table: $db.calendarMarks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MarkRemindersTableOrderingComposer
+    extends Composer<_$AppDatabase, $MarkRemindersTable> {
+  $$MarkRemindersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get offsetMinutos => $composableBuilder(
+    column: $table.offsetMinutos,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$CalendarMarksTableOrderingComposer get markId {
+    final $$CalendarMarksTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.markId,
+      referencedTable: $db.calendarMarks,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CalendarMarksTableOrderingComposer(
+            $db: $db,
+            $table: $db.calendarMarks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MarkRemindersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MarkRemindersTable> {
+  $$MarkRemindersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get offsetMinutos => $composableBuilder(
+    column: $table.offsetMinutos,
+    builder: (column) => column,
+  );
+
+  $$CalendarMarksTableAnnotationComposer get markId {
+    final $$CalendarMarksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.markId,
+      referencedTable: $db.calendarMarks,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CalendarMarksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.calendarMarks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MarkRemindersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MarkRemindersTable,
+          MarkReminderRow,
+          $$MarkRemindersTableFilterComposer,
+          $$MarkRemindersTableOrderingComposer,
+          $$MarkRemindersTableAnnotationComposer,
+          $$MarkRemindersTableCreateCompanionBuilder,
+          $$MarkRemindersTableUpdateCompanionBuilder,
+          (MarkReminderRow, $$MarkRemindersTableReferences),
+          MarkReminderRow,
+          PrefetchHooks Function({bool markId})
+        > {
+  $$MarkRemindersTableTableManager(_$AppDatabase db, $MarkRemindersTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MarkRemindersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MarkRemindersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MarkRemindersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> markId = const Value.absent(),
+                Value<int> offsetMinutos = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MarkRemindersCompanion(
+                id: id,
+                markId: markId,
+                offsetMinutos: offsetMinutos,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String markId,
+                required int offsetMinutos,
+                Value<int> rowid = const Value.absent(),
+              }) => MarkRemindersCompanion.insert(
+                id: id,
+                markId: markId,
+                offsetMinutos: offsetMinutos,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$MarkRemindersTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({markId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (markId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.markId,
+                                referencedTable: $$MarkRemindersTableReferences
+                                    ._markIdTable(db),
+                                referencedColumn: $$MarkRemindersTableReferences
+                                    ._markIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$MarkRemindersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MarkRemindersTable,
+      MarkReminderRow,
+      $$MarkRemindersTableFilterComposer,
+      $$MarkRemindersTableOrderingComposer,
+      $$MarkRemindersTableAnnotationComposer,
+      $$MarkRemindersTableCreateCompanionBuilder,
+      $$MarkRemindersTableUpdateCompanionBuilder,
+      (MarkReminderRow, $$MarkRemindersTableReferences),
+      MarkReminderRow,
+      PrefetchHooks Function({bool markId})
     >;
 
 class $AppDatabaseManager {
@@ -3300,4 +5630,8 @@ class $AppDatabaseManager {
   $$TagsTableTableManager get tags => $$TagsTableTableManager(_db, _db.tags);
   $$MessagesTableTableManager get messages =>
       $$MessagesTableTableManager(_db, _db.messages);
+  $$CalendarMarksTableTableManager get calendarMarks =>
+      $$CalendarMarksTableTableManager(_db, _db.calendarMarks);
+  $$MarkRemindersTableTableManager get markReminders =>
+      $$MarkRemindersTableTableManager(_db, _db.markReminders);
 }
