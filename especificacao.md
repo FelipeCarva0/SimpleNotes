@@ -1,6 +1,6 @@
 # Especificação da Aplicação — Arquivo
 
-**Versão:** 5.2
+**Versão:** 5.4
 **Plataforma:** Mobile (Flutter)
 
 > **Nota de versão (5.0 → 5.1) — decisões confirmadas:** (1) cada Mensagem
@@ -43,6 +43,17 @@
 > acrescentados os invariantes 29–31 (ver "Modelo de dados"). O app de
 > release continua **sem** `INTERNET` (RNF01 / invariante 27), agora com
 > `USE_BIOMETRIC` no manifest.
+
+
+> **Nota de versão (5.3 → 5.4) — Visualizador interno de anexos:** tocar
+> em um anexo agora o **abre dentro do aplicativo** (RF13), em vez de
+> delegar a um app externo. Suporta imagem (incluindo GIF animado), SVG,
+> vídeo, áudio, PDF, Markdown renderizado, CSV/TSV em tabela, texto puro e
+> arquivos de código com destaque de sintaxe (somente leitura). Há **swipe
+> entre mídias** da conversa. PPT/PPTX/ODP e formatos sem suporte interno
+> (HEIC, TIFF etc.) caem em "Abrir em outro app". **Nenhuma alteração de
+> schema** (continua v4) e nenhuma permissão nova; `INTERNET` continua
+> ausente no release. Foram acrescentados os invariantes 32–37.
 ---
 
 ## Visão geral
@@ -320,6 +331,41 @@ O Arquivo aparece na **share sheet do Android** de outros apps
 - Nenhuma permissão nova de runtime é exigida. O app de release **não**
   declara `INTERNET` (RNF01).
 
+### RF13 (novo em 5.4) — Visualização interna de anexos
+Tocar em um anexo (balão de mídia/arquivo ou botão "Abrir arquivo" dos
+detalhes) abre o **visualizador interno**:
+
+- **Imagem**: zoom por pinça, pan e duplo toque; GIF e WebP animados rodam
+  sozinhos.
+- **SVG**: mesmo comportamento de zoom; também é exibido no balão do chat.
+- **Vídeo e áudio**: play/pause, barra de progresso, ±10 s. Começam a
+  tocar ao abrir. A reprodução **pausa** quando o app vai para segundo
+  plano.
+- **Swipe entre mídias**: imagem, SVG, vídeo e áudio formam uma "playlist"
+  com todas as mídias da conversa, em ordem de `position`; o título mostra
+  "N de M". O swipe é desativado enquanto a imagem está ampliada. PDF,
+  texto, código, Markdown e CSV abrem sozinhos (têm rolagem própria).
+- **PDF**: páginas roláveis, com zoom.
+- **Markdown** (`.md`, `.markdown`): renderizado, com alternância para
+  texto bruto. Links não abrem (sem `INTERNET`): tocar mostra o endereço.
+  Imagens aparecem como marcador de texto.
+- **CSV/TSV**: tabela com cabeçalho fixo, números de linha, colunas
+  alinhadas e rolagem nos dois eixos. Delimitador automático (`,` `;` tab)
+  com opção de forçar; `.tsv` usa tab. Primeira linha como cabeçalho
+  (alternável). Toque numa célula longa mostra o conteúdo completo.
+  Alternância para texto bruto. Máximo de 200 colunas exibidas.
+- **Texto puro** (`.txt`, `.tex`, `.log`, `.rtf`): fonte monoespaçada,
+  texto selecionável.
+- **Código** (`.c`, `.cpp`, `.java`, `.py` e afins): somente leitura, com
+  números de linha e **destaque de sintaxe** (tema claro/escuro conforme o
+  aparelho). Acima de 150 KB, exibido sem destaque, com aviso.
+- Texto/código/Markdown/CSV acima de **1 MB**: mostra só o início, com
+  aviso. Arquivo que parece binário (byte nulo no início): fallback.
+- **Fallback "Abrir em outro app"** para PPT/PPTX/PPS/ODP, HEIC/HEIF, TIFF,
+  codecs não suportados e demais formatos. Roda dentro do `AppLockShield`.
+- O tipo de visualizador é decidido pela **extensão do arquivo físico**
+  (`arquivoPath`), não pelo nome de exibição (editável) nem pelo MIME
+  (cifrado em conversa protegida).
 ---
 
 ## Requisitos não funcionais
@@ -460,6 +506,20 @@ seguintes (numeração contínua):
 31. Desativar biometria = `BiometricUnlock.disable` (só apaga o cofre
     paralelo); não toca em `senhaHash`/`salt`/`protegidoPorSenha` nem
     recifra nada.
+32. O visualizador **sempre** resolve o arquivo via `MediaStorage.resolve`;
+    nunca usa caminho absoluto vindo de fora do banco.
+33. O `FileViewerScreen` observa o ciclo de vida: ao `resumed`, se a
+    Conversa é protegida e não está mais desbloqueada, fecha até a Home
+    (`popUntil(isFirst)`).
+34. Reprodução de vídeo/áudio **nunca continua em segundo plano**
+    (`paused` → `pause()`).
+35. O visualizador é somente leitura: não altera mensagem, arquivo, `data`,
+    `position` nem `atualizadoEm`. Abrir app externo usa `shield.run`.
+36. A "playlist" do swipe contém apenas mensagens de anexo da própria
+    Conversa, decifradas via `getAttachmentMessages`, em ordem de
+    `position`. Se a montagem falhar, abre só a mensagem tocada.
+37. O visualizador não abre conexão de rede: links de Markdown não são
+    abertos e imagens remotas não são baixadas.
 
 ---
 
@@ -520,6 +580,12 @@ seguintes (numeração contínua):
   `flutter_secure_storage` (guarda a chave derivada, cifrada pelo
   Keystore do sistema). Ativação exige a senha na sessão; senha e
   biometria são portas independentes.
+- **Visualizador de anexos (novo em 5.4):** `video_player` (vídeo e áudio,
+  ExoPlayer no Android), `pdfrx` (PDF, PDFium),
+  `flutter_markdown_plus` (Markdown), `flutter_highlight` (destaque de
+  sintaxe) e `flutter_svg` (SVG). Imagem/GIF via `Image.file` nativo; CSV
+  com parser próprio.
+  
 ---
 
 ## Estrutura de diretórios
@@ -579,7 +645,8 @@ lib/
 │   ├── chat_screen.dart          # conversa (antiga editor_screen)
 │   ├── tags_screen.dart
 │   ├── search_results_screen.dart
-│   └── destination_picker_screen.dart  # novo em 5.2 — escolha de destino
+│   ├── destination_picker_screen.dart  # novo em 5.2 — escolha de destino
+│   └── file_viewer_screen.dart   # novo em 5.4 — openFileViewer(), PageView
 │
 ├── widgets/
 │   ├── message_bubble.dart       # balão (com selectionMode a partir de 5.2)
@@ -598,7 +665,13 @@ lib/
 │   ├── password_change_dialog.dart
 │   ├── lock_on_background.dart   # Z1 (Sprint 6), consulta AppLockShield
 │   ├── lost_capture_gate.dart    # recuperação de captura; + cleanupOrphans
-│   └── share_receiver_gate.dart  # novo em 5.2 — recebe SEND
+│   ├──share_receiver_gate.dart  # novo em 5.2 — recebe SEND
+│   └── file_viewers.dart         # novo em 5.4 — Image/Svg/Media/Pdf/Text/
+│                                 #   Markdown/Csv/Unsupported
+│
+├── utils/
+│   └── file_kind.dart            # novo em 5.4 — FileKind, fileKindOf(),
+│                                 #   codeLanguageOf(), isTsv()
 │
 └── theme/
     └── app_theme.dart            # (a spec cita; diretório real não tem —
@@ -630,7 +703,7 @@ para rastreabilidade.
 
 ---
 
-## Pendências e limitações conhecidas (v5.2)
+## Pendências e limitações conhecidas (v5.4)
 
 - Sem "esqueci a senha" (offline) e sem reset mágico.
 - Mídias em **claro** no filesystem (D7) — agravado ao compartilhar para
@@ -663,3 +736,12 @@ para rastreabilidade.
   v5.3.1 se incomodar.
 - **`UnlockOutcome.wrongPassword` (v5.3):** valor reservado; o fluxo
   nunca o retorna. Candidato a remoção na v5.3.1.
+- **PPT/PPTX/ODP**: decisão de produto — abrem apenas em app externo.
+- **HEIC/HEIF e TIFF**: vão para o fallback externo.
+- **avi/mov** podem não reproduzir (depende dos codecs do aparelho).
+- **CSV**: larguras das colunas vêm de uma amostra de 200 linhas; leitura
+  só em UTF-8 (Latin-1/Windows-1252 mostra `�`); rolagem diagonal pode ser
+  pouco fluida.
+- **Destaque de sintaxe**: `flutter_highlight` está sem manutenção; ids de
+  linguagem ajustáveis em `_codeLanguages`.
+- **Autoplay** de vídeo/áudio ao abrir ou trocar de página.

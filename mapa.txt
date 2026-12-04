@@ -1,6 +1,6 @@
 ================================================================================
 MAPA DO PROJETO — ARQUIVO (pasta: simple_notes) — Flutter
-Spec: v5.2 | Schema drift: v4 | Estado: Sprint 7 concluída
+Spec: v5.4 | Schema drift: v4 | Estado: Sprint 9 concluída
 ================================================================================
 Objetivo deste arquivo: referência rápida para localizar onde alterar sem reler
 o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
@@ -24,12 +24,16 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 - Stack: Riverpod 2.x, drift/SQLite, path_provider, image_picker, file_picker,
   record, video_thumbnail, open_filex, scrollable_positioned_list, mime, uuid,
   cryptography (Sprint 5), share_plus 12.0.2 e receive_sharing_intent 1.8.0
-  (Sprint 7).
+  (Sprint 7), video_player e pdfrx (Sprint 9), flutter_markdown_plus,
+  flutter_highlight, flutter_svg (Sprint 9).
 - Locale fixo pt_BR. Tema Material3 seed indigo.
 - Arquivos binários em <docs>/media/<conversationId>/<uuid>.<ext>;
   thumbs de vídeo em <docs>/media_thumbs/<uuid>.jpg; BD: <docs>/arquivo.sqlite.
 - Sprint 7 (7.5): temporários de compartilhamento (saída) em
   <docs>/share_tmp/<uuid>/ — apagados no finally e varridos na abertura.
+- Sprint 9: visualizador interno (RF13) para imagem, SVG, vídeo, áudio, PDF,
+  Markdown, CSV, texto e código; swipe entre mídias da conversa; fallback
+  para app externo via OpenFilex.
 
 --------------------------------------------------------------------------------
 1. ESTRUTURA DE DIRETÓRIOS (real)
@@ -78,7 +82,8 @@ lib/
 │   ├── chat_screen.dart           # chat (maior arquivo; ver seção 4)
 │   ├── tags_screen.dart           # gerenciar tags da conversa
 │   ├── search_results_screen.dart # lista de resultados (Sprint 4, 4.5/4.6)
-│   └── destination_picker_screen.dart  # Sprint 7 (7.4/7.6) — escolher destino
+│   ├── destination_picker_screen.dart  # Sprint 7 (7.4/7.6) — escolher destino
+│   └── file_viewer_screen.dart    # Sprint 9 — visualizador interno (RF13)
 ├── widgets/
 │   ├── message_bubble.dart        # balão (selectionMode/selected na 7.2a)
 │   ├── message_details_sheet.dart
@@ -98,11 +103,13 @@ lib/
 │   │                              #   AppLockShield
 │   ├── lost_capture_gate.dart     # +Sprint 7 (7.5): cleanupOrphans() em
 │   │                              #   share_tmp/ no início de _recover
-│   └── share_receiver_gate.dart   # Sprint 7 (7.6) — recebe ACTION_SEND
+│   ├── share_receiver_gate.dart   # Sprint 7 (7.6) — recebe ACTION_SEND
+│   └── file_viewers.dart          # Sprint 9 — viewers por tipo
 ├── utils/
 │   ├── format.dart                # formatBytes, formatDate
 │   ├── tag_colors.dart            # kTagPalette, tagColorFromHex
-│   └── text_normalize.dart        # normalizeText, findMatches, MatchRange
+│   ├── text_normalize.dart        # normalizeText, findMatches, MatchRange
+│   └── file_kind.dart             # Sprint 9 — FileKind + fileKindOf
 └── diff/
     └── line_diff_engine.dart      # LEGADO, sem uso no fluxo (candidato a remoção)
 
@@ -147,13 +154,14 @@ pubspec.yaml; assets/icon/logo.png
   arquivoTamanhoBytes, data, dataEditadaManualmente; e Conversations.titulo.
   OBS Sprint 6: `position` é ESPARSA (gaps de 1000). Schema inalterado (v4).
   OBS Sprint 7: NENHUMA alteração em tables.dart. Schema continua v4.
+  OBS Sprint 9: NENHUMA alteração em tables.dart. Schema continua v4.
 
 [database/app_database.dart]
   @DriftDatabase(tables: [Conversations, Messages, Tags])
   class AppDatabase extends _$AppDatabase
     AppDatabase()
     AppDatabase.forTesting(QueryExecutor executor)   // Sprint 7 (7.1f) — TESTES
-    int get schemaVersion => 4          # INALTERADO nas Sprints 5, 6 e 7
+    int get schemaVersion => 4          # INALTERADO nas Sprints 5, 6, 7 e 9
     MigrationStrategy get migration
         onCreate: createAll
         onUpgrade: from<3 => DROP blocks/lines/pages + cria 3 tabelas (destrutivo)
@@ -239,6 +247,8 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
       // Sprint 7 (7.1b) — blocos de 500; ordenado por position; decifra
   Future<List<String>> getMessageIds(String conversationId)
       // Sprint 7 (7.1b) — só ids, ordenado por position; NÃO decifra
+  Future<List<Message>> getAttachmentMessages(String conversationId)
+      // Sprint 9 — só tipo != texto, decifrado, ordenado por position
   Future<bool> _isProtected(String conversationId)
   Future<List<Message>> _decryptRows(List<MessageRow>, bool, List<int>?)
   Message _withPlaceholders(MessageRow)
@@ -504,6 +514,17 @@ class ShareReceiver
     ref.listen em messagesStreamProvider invalida _hitsCache
     _ResultTile: leading Checkbox/ícone; título/subtítulo com highlightedText
 
+[screens/file_viewer_screen.dart]  (Sprint 9 — RF13)
+  Future<void> openFileViewer(BuildContext, Message)   // ponto único de entrada
+  bool _isSwipeable(Message)    // image, svg, video, audio
+  FileViewerScreen({message}) — ConsumerStatefulWidget; WidgetsBindingObserver
+    _load()                     // monta playlist via getAttachmentMessages
+    _items/_index/_pageController/_zoomed
+    _openExternal(Message)      // resolve + shield.run(OpenFilex.open)
+    didChangeAppLifecycleState  // resumed + protegida bloqueada => popUntil(isFirst)
+  _ViewerPage({message, onOpenExternal, onZoomChanged})
+    _viewer(File)               // switch por FileKind
+
 [screens/destination_picker_screen.dart]  (Sprint 7 — 7.4/7.6)
   DestinationPickerScreen({disabledConversationId, title='Encaminhar para',
                            subtitle?})
@@ -515,13 +536,27 @@ class ShareReceiver
 --------------------------------------------------------------------------------
 5. WIDGETS
 --------------------------------------------------------------------------------
+[widgets/file_viewers.dart]  (Sprint 9)
+  UnsupportedView({onOpenExternal, reason})
+  _Zoomable({child, onZoomChanged})       // InteractiveViewer + duplo toque
+  ImageViewer / SvgViewer({file, onOpenExternal, onZoomChanged})
+  MediaViewer({file, isAudio, onOpenExternal})   // video_player; pausa em paused
+  PdfFileViewer({file})                          // pdfrx
+  TextFileViewer({file, lineNumbers, language?, onOpenExternal})
+      // _HighlightedCode (<=150 KB) ou _PlainLines; limite 1 MB
+  MarkdownFileViewer({file, onOpenExternal})     // renderizado/texto
+  CsvFileViewer({file, isTsv, onOpenExternal})   // tabela
+  parseCsv(String, String delimiter) / detectDelimiter(String)
+  privados: _TextData, _readText, _TextLoader, _Banner, _PlainLines
+
 [widgets/message_bubble.dart]
   MessageBubble({message, tag?, onTap?, SearchHighlight? highlight,
                  bool selectionMode=false, bool selected=false})
     Stack: TagRibbon + balão; em selectionMode, conteúdo sob IgnorePointer;
     em selected, pinta secondaryContainer + check no canto.
     _content(context, scheme); static _documentIcon(String?)
-  top-level: Future<void> _openFile(BuildContext, File)
+  (Sprint 9) toque nos balões -> openFileViewer(context, message);
+  _openFile removido; _ImageContent renderiza .svg com SvgPicture.file.
   _MissingFile | _ImageContent | _VideoContent | _Chip | _FileCard
 
 [widgets/highlighted_text.dart]  (Sprint 4) — SearchHighlight + highlightedText
@@ -544,6 +579,7 @@ class ShareReceiver
 
 [widgets/message_details_sheet.dart]
   Future<void> showMessageDetailsSheet(context, {message, tag?, position, total})
+  (Sprint 9) A ação "Abrir arquivo" chama openFileViewer; sem open_filex.
 
 [widgets/attachment_picker_sheet.dart]  (Sprint 7 — 7.3 revisou)
   enum AttachmentAction { camera, gallery, video, audioRecord, audioFile, document }
@@ -605,6 +641,12 @@ class ShareReceiver
 
 [utils/format.dart]  String formatBytes(int?) | String formatDate(DateTime)
 [utils/tag_colors.dart]  kTagPalette | Color tagColorFromHex(String)
+[utils/file_kind.dart]  (Sprint 9)
+  enum FileKind { image, svg, video, audio, pdf, markdown, csv,
+                  presentation, text, code, unsupported }
+  FileKind fileKindOf(Message m)      // extensão de arquivoPath; fallback por tipo
+  String? codeLanguageOf(Message m)   // id highlight.js
+  bool isTsv(Message m)
 
 [diff/line_diff_engine.dart]  LEGADO — sem uso (candidato a remoção).
 
@@ -682,6 +724,17 @@ Recepção paused:   ShareReceiverGate.didChangeAppLifecycleState:
                    _pending != null em paused -> descarta + cleanupFiles
 Pós-bloco:         _exitSelection (ação de conteúdo) ou mantém (ampliação)
 
+--- Sprint 9 (novos) ---
+Abrir anexo:       toque no balão / "Abrir arquivo" nos detalhes ->
+                   openFileViewer -> FileViewerScreen -> _load (playlist)
+                   -> _ViewerPage -> viewer por FileKind
+Swipe de mídias:   PageView entre imagem/svg/video/audio da conversa;
+                   travado enquanto há zoom
+Abrir externo:     menu ⋮ do visualizador ou botão do fallback ->
+                   shield.run(OpenFilex.open)
+Re-bloqueio:       app minimizado -> lockAll() -> resumed ->
+                   FileViewerScreen e ChatScreen voltam até a Home
+
 --------------------------------------------------------------------------------
 8. INVARIANTES (não quebrar)
 --------------------------------------------------------------------------------
@@ -698,7 +751,7 @@ Pós-bloco:         _exitSelection (ação de conteúdo) ou mantém (ampliação
 8. Excluir Conversa: mensagens -> tags -> conversa (FKs ligadas) + pasta
    media/<id>.
 9. Alterou tables.dart => subir schemaVersion, migrar, rodar build_runner.
-   (NÃO ocorreu nas Sprints 5, 6 e 7; schema continua v4.)
+   (NÃO ocorreu nas Sprints 5, 6, 7 e 9; schema continua v4.)
 10. (Sprint 5) Conversa protegida: `conteudoTexto`/`arquivoNomeOriginal`/
     `arquivoNomeExibicao`/`arquivoMimeType` cifrados (base64). NÃO cifrados:
     id, conversationId, tagId, position, tipo, arquivoPath, arquivoTamanhoBytes,
@@ -744,6 +797,16 @@ Pós-bloco:         _exitSelection (ação de conteúdo) ou mantém (ampliação
     cobre a corrida "Future retorna antes do `paused`" (share_plus/pickers).
 28. (Sprint 7) **`AppLockShield.onGraceExpired`** dispara `lockAll()` se o app
     ficar em `paused` com o escudo armado além de `graceWindow` (2 min).
+29. (Sprint 9) **Visualizador resolve arquivo sempre via `MediaStorage.resolve`.**
+30. (Sprint 9) **`FileViewerScreen` fecha até a Home se a conversa protegida
+    estiver bloqueada ao voltar do background.**
+31. (Sprint 9) **Vídeo/áudio nunca tocam em segundo plano.**
+32. (Sprint 9) **Visualizador é somente leitura; abrir app externo usa
+    `shield.run`.**
+33. (Sprint 9) **Playlist do swipe = anexos da conversa via
+    `getAttachmentMessages`, em ordem de `position`; falha => só a mensagem
+    tocada.**
+34. (Sprint 9) **Visualizador não abre rede (links/imagens de Markdown).**
 
 --------------------------------------------------------------------------------
 9. PENDÊNCIAS E ALERTAS CONHECIDOS
@@ -798,5 +861,15 @@ Pós-bloco:         _exitSelection (ação de conteúdo) ou mantém (ampliação
 - **`message_bubble.dart`**: `selectionMode` e `selected` são o contrato; o
   `onMenuTap` proposto durante a 7.2a-fix **não** foi aplicado (o menu está no
   AppBar).
+- `message_bubble.dart` e `message_details_sheet.dart` deixaram de importar
+  `open_filex`; só o `file_viewer_screen.dart` o usa agora.
+- Stack: `video_player` e `pdfrx` adicionados ao `pubspec.yaml`.
 
-================================================================================
+--- Sprint 9 — novas pendências / alertas ---
+- `message_bubble.dart` e `message_details_sheet.dart` não importam mais
+  `open_filex`; só `file_viewer_screen.dart` o usa.
+- `pubspec.yaml`: `video_player`, `pdfrx`, `flutter_markdown_plus`,
+  `flutter_highlight`, `flutter_svg`.
+- Visualizador não abre rede (links/imagens de Markdown) — invariante 34.
+- Playlist de swipe limitada a `getAttachmentMessages`; se a conversa for
+  muito grande, a consulta traz todos os anexos de uma vez (decifrados).

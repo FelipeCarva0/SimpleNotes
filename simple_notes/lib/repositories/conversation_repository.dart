@@ -967,6 +967,24 @@ class ConversationRepository {
     return rows.map((r) => r.read(db.messages.id)!).toList();
   }
 
+  /// Mensagens de anexo (tipo != texto) da conversa, decifradas e em ordem
+  /// de `position`. Não lê nem decifra mensagens de texto. Usado pelo
+  /// visualizador para o swipe entre mídias.
+  Future<List<Message>> getAttachmentMessages(String conversationId) async {
+    final rows =
+        await (db.select(db.messages)
+              ..where(
+                (m) =>
+                    m.conversationId.equals(conversationId) &
+                    m.tipo.equalsValue(MessageType.texto).not(),
+              )
+              ..orderBy([(m) => OrderingTerm(expression: m.position)]))
+            .get();
+    if (rows.isEmpty) return const [];
+    final isProtected = await _isProtected(conversationId);
+    return _decryptRows(rows, isProtected, _unlockedKeys[conversationId]);
+  }
+
   /// Helper interno do [appendMessages] — o "shape" que vai para o banco,
   /// já cifrado e com arquivo copiado.
   static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);

@@ -53,6 +53,11 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  video_player: ^2.9.2   # vídeo e áudio (ExoPlayer no Android)
+  pdfrx: ^2.0.0          # PDF
+  flutter_markdown_plus: ^1.0.12
+  flutter_highlight: ^0.7.0
+  flutter_svg: ^2.3.4
 
 dependency_overrides:
   record_linux: ^1.2.1

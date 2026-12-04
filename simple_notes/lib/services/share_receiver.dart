@@ -28,19 +28,19 @@ class ShareReceiver {
   const ShareReceiver();
 
   Future<SharedPayload?> getInitialPayload() async {
-  try {
-    final items = await ReceiveSharingIntent.instance.getInitialMedia();
-    if (items.isEmpty) return null;
-    final payload = _fromSharedMedia(items);
-    // Impede que o mesmo compartilhamento frio seja entregue novamente na
-    // próxima leitura do plugin após a navegação do app.
-    await ReceiveSharingIntent.instance.reset();
-    return payload;
-  } catch (e) {
-    debugPrint('ShareReceiver.getInitialPayload: $e');
-    return null;
+    try {
+      final items = await ReceiveSharingIntent.instance.getInitialMedia();
+      if (items.isEmpty) return null;
+      final payload = _fromSharedMedia(items);
+      // Impede que o mesmo compartilhamento frio seja entregue novamente na
+      // próxima leitura do plugin após a navegação do app.
+      await ReceiveSharingIntent.instance.reset();
+      return payload;
+    } catch (e) {
+      debugPrint('ShareReceiver.getInitialPayload: $e');
+      return null;
+    }
   }
-}
 
   Stream<SharedPayload> get stream {
     return ReceiveSharingIntent.instance.getMediaStream().map(_fromSharedMedia);
@@ -51,7 +51,9 @@ class ShareReceiver {
     for (final f in payload.files) {
       try {
         if (await f.exists()) await f.delete();
-      } catch (_) {/* ignora */}
+      } catch (_) {
+        /* ignora */
+      }
     }
   }
 
@@ -66,6 +68,9 @@ class ShareReceiver {
         if (t.isNotEmpty) text = (text == null) ? t : '$text\n$t';
       } else if (m.type == SharedMediaType.url) {
         final t = m.path.trim();
+        // content:// e file:// vêm de "Abrir com" (ACTION_VIEW): quem trata é o
+        // OpenWithGate. Aqui só entram links de texto.
+        if (t.startsWith('content://') || t.startsWith('file://')) continue;
         if (t.isNotEmpty) text = (text == null) ? t : '$text\n$t';
       } else {
         // image, video, file — todos têm `path` no cache do plugin.

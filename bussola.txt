@@ -1,0 +1,123 @@
+REGRAS DE LEITURA
+1. Comece identificando a funcionalidade e leia apenas os arquivos indicados abaixo.
+2. Antes de editar, leia o arquivo-alvo e seus imports/ chamadas diretas. Siga dependências somente se a mudança exigir.
+3. Não leia chat_screen.dart inteiro por padrão: é o arquivo central e extenso. Use busca por método/símbolo e leia apenas o trecho relevante.
+4. Não leia app_database.g.dart: é gerado. Não o edite.
+5. Não leia diff/line_diff_engine.dart: legado sem uso.
+6. Se a alteração envolver contrato público, procure também os chamadores e implementações desse contrato.
+7. Só amplie a leitura quando faltar contexto para entender fluxo, estado, persistência, segurança ou efeitos colaterais.
+8. Preserve os invariantes da seção final. Se alterar schema, confira migrations e gere novamente os arquivos Drift.
+
+MAPA POR TIPO DE ALTERAÇÃO
+
+CONVERSAS (criar, listar, renomear, excluir, busca por título)
+- lib/screens/home_screen.dart
+- lib/repositories/conversation_repository.dart
+- lib/providers/conversation_providers.dart
+- lib/database/tables.dart e lib/database/app_database.dart somente se mudar dados/schema.
+
+CHAT, COMPOSIÇÃO E ENVIO DE TEXTO
+- lib/screens/chat_screen.dart (métodos de rascunho/envio relevantes)
+- lib/repositories/conversation_repository.dart
+- lib/providers/conversation_providers.dart
+- lib/database/tables.dart somente se mudar persistência.
+
+ANEXOS: SELEÇÃO, CAPTURA, IMPORTAÇÃO E ENVIO
+- lib/screens/chat_screen.dart ( _onAttachPressed, _sendPicked, _sendPickedMany )
+- lib/services/attachment_service.dart
+- lib/widgets/attachment_picker_sheet.dart ou audio_recorder_dialog.dart, conforme a interface
+- lib/repositories/conversation_repository.dart
+- lib/storage/media_storage.dart
+- lib/repositories/new_message.dart para inserção em lote.
+
+VISUALIZAÇÃO / ABERTURA DE ANEXOS (Sprint 9)
+- lib/screens/file_viewer_screen.dart
+- lib/widgets/file_viewers.dart
+- lib/utils/file_kind.dart
+- lib/widgets/message_bubble.dart e/ou lib/widgets/message_details_sheet.dart para pontos de entrada.
+- lib/storage/media_storage.dart e lib/security/app_lock_shield.dart se mexer em resolução/abertura protegida.
+
+MENSAGENS: EDITAR, EXCLUIR, RENOMEAR OU SUBSTITUIR ARQUIVO
+- lib/screens/chat_screen.dart (ação e diálogo acionado)
+- lib/widgets/message_bubble.dart ou message_details_sheet.dart se mudar interação.
+- lib/repositories/conversation_repository.dart
+- lib/storage/media_storage.dart para operações físicas de arquivo.
+
+TAGS
+- lib/screens/tags_screen.dart ou lib/screens/chat_screen.dart, conforme o ponto de uso
+- lib/widgets/tag_picker_sheet.dart, tag_picker_many_sheet.dart, tag_editor_dialog.dart
+- lib/widgets/tag_chip.dart e tag_ribbon.dart se mudar apresentação
+- lib/repositories/tag_repository.dart
+- lib/providers/tag_providers.dart
+- lib/repositories/conversation_repository.dart para associar tag à mensagem.
+
+BUSCA E FILTROS
+- lib/screens/chat_screen.dart para busca dentro da conversa
+- lib/screens/search_results_screen.dart para tela de resultados/seleção
+- lib/widgets/search_options_sheet.dart
+- lib/search/message_filter.dart e lib/search/message_search.dart
+- lib/utils/text_normalize.dart e lib/widgets/highlighted_text.dart se mudar normalização/destaque.
+
+SELEÇÃO MÚLTIPLA, AÇÕES EM LOTE E REORDENAÇÃO
+- lib/screens/chat_screen.dart (métodos de seleção/reordenação relevantes)
+- lib/screens/search_results_screen.dart para ações em lote na busca
+- widgets específicos da ação (tag_picker_many_sheet.dart etc.)
+- lib/repositories/conversation_repository.dart para operações *Many/reorder.
+
+ENCAMINHAR MENSAGENS
+- lib/screens/chat_screen.dart
+- lib/screens/destination_picker_screen.dart
+- lib/repositories/conversation_repository.dart (forwardMessages)
+- lib/repositories/new_message.dart
+- lib/storage/media_storage.dart e lib/repositories/tag_repository.dart se mudar cópia de mídia/tags.
+
+COMPARTILHAR / RECEBER ARQUIVOS DE OUTROS APPS
+- lib/services/share_service.dart para compartilhamento de saída
+- lib/services/share_receiver.dart para leitura do payload recebido
+- lib/widgets/share_receiver_gate.dart para fluxo de entrada
+- lib/widgets/lost_capture_gate.dart para limpeza/recuperação na inicialização
+- lib/screens/destination_picker_screen.dart e lib/repositories/conversation_repository.dart para persistência.
+- android/app/src/main/AndroidManifest.xml e arquivos Gradle somente se mudar integração Android.
+
+SENHA, CRIPTOGRAFIA E BLOQUEIO
+- lib/widgets/unlock_dialog.dart, password_setup_dialog.dart ou password_change_dialog.dart conforme a ação
+- lib/screens/home_screen.dart para fluxo de proteção na Home
+- lib/repositories/conversation_repository.dart para operações de proteção e campos cifrados
+- lib/security/password_crypto.dart para algoritmo/derivação
+- lib/security/app_lock_shield.dart e lib/providers/security_providers.dart para escudo de operações externas
+- lib/widgets/lock_on_background.dart e lib/screens/chat_screen.dart para ciclo de vida/bloqueio.
+- Não abrir todos esses arquivos se a mudança estiver claramente restrita a uma camada.
+
+BANCO, MODELOS E MIGRAÇÕES
+- lib/database/tables.dart para tabelas/colunas/enums Drift
+- lib/database/app_database.dart para schemaVersion e migrações
+- lib/models/conversation.dart, message.dart ou tag.dart conforme o modelo
+- lib/repositories/conversation_repository.dart ou tag_repository.dart para mapeamento e consultas
+- lib/database/app_database.g.dart é gerado: nunca editar manualmente.
+
+TEMA, FORMATAÇÃO E UTILITÁRIOS
+- lib/utils/format.dart para datas/tamanhos
+- lib/utils/tag_colors.dart para cores de tags
+- lib/utils/text_normalize.dart para normalização textual
+- lib/utils/file_kind.dart para classificação de anexos
+- lib/app.dart para configuração global. Não presumir que exista theme/app_theme.dart.
+
+INVARIANTES CRÍTICOS — CONFERIR QUANDO A ÁREA FOR AFETADA
+- Ordem das mensagens é position, não data; watchMessages é cronológico e a UI usa lista invertida.
+- data não muda em edição, renomeação, substituição, tag ou reordenação.
+- Tags: no máximo uma por mensagem, pertencente à mesma conversa; excluir tag não exclui mensagens.
+- Caminhos no banco são relativos; resolver arquivos sempre por MediaStorage.resolve.
+- Exclusão de conversa respeita FKs e remove a pasta de mídia.
+- Conversa protegida: campos de texto/metadados definidos no mapa são cifrados; chave fica somente em memória.
+- Toda escrita em conversa protegida deve passar pela rotina de cifragem do repositório.
+- Ao alterar campos cifrados, invalidar plaintext cache.
+- position é esparsa (gaps de 1000); não substituir por ordenação baseada em data.
+- Operações *Many com IN usam blocos de 500.
+- appendMessages é atômico; encaminhamento cria novo ID e cópia física por mensagem.
+- AppLockShield.isProtecting deve ser respeitado em operações externas/ciclo de vida.
+- Visualizador é somente leitura; abrir app externo via shield.run; áudio/vídeo não tocam em segundo plano.
+- Ao voltar do background, visualizador deve fechar até Home se a conversa protegida estiver bloqueada.
+
+REGRA FINAL
+Não abra o projeto inteiro “por garantia”. Use este mapa como índice inicial, confirme os nomes reais no código e leia arquivos adicionais apenas quando uma referência, dependência ou teste tornar isso necessário.
+"""

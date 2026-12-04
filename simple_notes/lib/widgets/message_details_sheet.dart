@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:open_filex/open_filex.dart';
+import '../screens/file_viewer_screen.dart';
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../models/tag.dart';
@@ -58,37 +58,24 @@ class _MessageDetailsSheet extends ConsumerWidget {
     }
   }
 
-  Future<void> _openFile(BuildContext context, WidgetRef ref) async {
-    final path = message.arquivoPath;
-    if (path == null) return;
-
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.pop(context);
-
-    final file = await ref.read(mediaStorageProvider).resolve(path);
-    if (!await file.exists()) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Arquivo indisponível.')));
-      return;
-    }
-
-    final result = await OpenFilex.open(file.path);
-    if (result.type != ResultType.done) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Nenhum app disponível para abrir este arquivo.'),
-        ));
-    }
+  void _openFile(BuildContext context) {
+    if (message.arquivoPath == null) return;
+    final nav = Navigator.of(context);
+    nav.pop(); // fecha o sheet
+    nav.push(
+      MaterialPageRoute(builder: (_) => FileViewerScreen(message: message)),
+    );
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isText = message.tipo == MessageType.texto;
     final text = message.conteudoTexto ?? '';
-    final words =
-        text.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+    final words = text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .length;
 
     final rows = <Widget>[
       _InfoRow('Tipo', Text(_typeLabel(message.tipo))),
@@ -148,7 +135,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
               if (!isText && message.arquivoPath != null) ...[
                 const SizedBox(height: 8),
                 FilledButton.tonalIcon(
-                  onPressed: () => _openFile(context, ref),
+                  onPressed: () => _openFile(context),
                   icon: const Icon(Icons.open_in_new),
                   label: const Text('Abrir arquivo'),
                 ),

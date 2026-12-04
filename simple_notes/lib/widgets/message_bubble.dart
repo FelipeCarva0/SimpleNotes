@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:open_filex/open_filex.dart';
+import '../screens/file_viewer_screen.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
@@ -10,6 +10,8 @@ import '../utils/format.dart';
 import '../models/tag.dart';
 import 'tag_ribbon.dart';
 import 'highlighted_text.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:path/path.dart' as p;
 
 /// Balão de uma Mensagem (RF01/RF02). Ramifica por tipo (Sprint 2).
 ///
@@ -63,7 +65,7 @@ class MessageBubble extends ConsumerWidget {
             ),
             Align(
               alignment: Alignment.centerRight,
-                            child: GestureDetector(
+              child: GestureDetector(
                 // Sprint 7 (7.2a): em modo seleção, o toque do balão é
                 // tratado pela camada externa (ChatScreen); aqui, só
                 // repassamos o que veio de fora.
@@ -109,8 +111,9 @@ class MessageBubble extends ConsumerWidget {
                                   child: Icon(
                                     Icons.edit_calendar_outlined,
                                     size: 13,
-                                    color: scheme.onPrimaryContainer
-                                        .withValues(alpha: 0.7),
+                                    color: scheme.onPrimaryContainer.withValues(
+                                      alpha: 0.7,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -196,20 +199,6 @@ class MessageBubble extends ConsumerWidget {
   }
 }
 
-/// Abre o arquivo no app padrão do sistema; avisa se não puder.
-Future<void> _openFile(BuildContext context, File file) async {
-  final result = await OpenFilex.open(file.path);
-  if (result.type != ResultType.done && context.mounted) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('Nenhum app disponível para abrir este arquivo.'),
-        ),
-      );
-  }
-}
-
 class _MissingFile extends StatelessWidget {
   const _MissingFile();
 
@@ -290,20 +279,29 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
             }
             final file = snap.data;
             if (file == null) return const _MissingFile();
+            final isSvg = p.extension(file.path).toLowerCase() == '.svg';
 
             final dpr = MediaQuery.of(context).devicePixelRatio;
             return ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: GestureDetector(
-                onTap: () => _openFile(context, file),
-                child: Image.file(
-                  file,
-                  width: size,
-                  height: size,
-                  fit: BoxFit.cover,
-                  cacheWidth: (size * dpr).round(),
-                  errorBuilder: (_, _, _) => const _MissingFile(),
-                ),
+                onTap: () => openFileViewer(context, widget.message),
+                child: isSvg
+                    ? SvgPicture.file(
+                        file,
+                        width: size,
+                        height: size,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const _MissingFile(),
+                      )
+                    : Image.file(
+                        file,
+                        width: size,
+                        height: size,
+                        fit: BoxFit.cover,
+                        cacheWidth: (size * dpr).round(),
+                        errorBuilder: (_, _, _) => const _MissingFile(),
+                      ),
               ),
             );
           },
@@ -314,10 +312,7 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: highlightedText(
               caption,
-              TextStyle(
-                color: scheme.onPrimaryContainer,
-                fontSize: 12,
-              ),
+              TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
               widget.highlight,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -406,7 +401,7 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
             return ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: GestureDetector(
-                onTap: () => _openFile(context, data.video),
+                onTap: () => openFileViewer(context, widget.message),
                 child: SizedBox(
                   width: size,
                   height: size,
@@ -424,14 +419,18 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
                       else
                         const ColoredBox(color: Colors.black26),
                       const Center(
-                        child: Icon(Icons.play_circle_fill,
-                            size: 56, color: Colors.white70),
+                        child: Icon(
+                          Icons.play_circle_fill,
+                          size: 56,
+                          color: Colors.white70,
+                        ),
                       ),
                       Positioned(
                         left: 6,
                         bottom: 6,
                         child: _Chip(
-                            text: formatBytes(widget.message.arquivoTamanhoBytes)),
+                          text: formatBytes(widget.message.arquivoTamanhoBytes),
+                        ),
                       ),
                     ],
                   ),
@@ -446,10 +445,7 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: highlightedText(
               caption,
-              TextStyle(
-                color: scheme.onPrimaryContainer,
-                fontSize: 12,
-              ),
+              TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
               widget.highlight,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -491,11 +487,7 @@ class _FileCard extends ConsumerStatefulWidget {
   final Message message;
   final IconData icon;
   final SearchHighlight? highlight;
-  const _FileCard({
-    required this.message,
-    required this.icon,
-    this.highlight,
-  });
+  const _FileCard({required this.message, required this.icon, this.highlight});
 
   @override
   ConsumerState<_FileCard> createState() => _FileCardState();
@@ -540,7 +532,9 @@ class _FileCardState extends ConsumerState<_FileCard> {
         if (missing) return const _MissingFile();
 
         return InkWell(
-          onTap: file == null ? null : () => _openFile(context, file),
+          onTap: file == null
+              ? null
+              : () => openFileViewer(context, widget.message),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -553,19 +547,19 @@ class _FileCardState extends ConsumerState<_FileCard> {
                   children: [
                     highlightedText(
                       name,
-                      TextStyle(
-                        color: color,
-                        fontWeight: FontWeight.w500,
-                      ),
+                      TextStyle(color: color, fontWeight: FontWeight.w500),
                       widget.highlight,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (size.isNotEmpty)
-                      Text(size,
-                          style: TextStyle(
-                              color: color.withValues(alpha: 0.7),
-                              fontSize: 12)),
+                      Text(
+                        size,
+                        style: TextStyle(
+                          color: color.withValues(alpha: 0.7),
+                          fontSize: 12,
+                        ),
+                      ),
                   ],
                 ),
               ),

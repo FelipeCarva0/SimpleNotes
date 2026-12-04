@@ -1,0 +1,408 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:open_filex/open_filex.dart';
+import '../models/message.dart';
+import '../providers/conversation_providers.dart';
+import '../providers/security_providers.dart';
+import '../utils/file_kind.dart';
+import '../widgets/file_viewers.dart';
+import 'package:path/path.dart' as p;
+import '../repositories/new_message.dart';
+import '../services/attachment_service.dart';
+import '../services/open_with_receiver.dart';
+import 'chat_screen.dart';
+import 'destination_picker_screen.dart';
+
+/// Ponto único de entrada para abrir o anexo de uma mensagem.
+Future<void> openFileViewer(BuildContext context, Message message) {
+  return Navigator.of(
+    context,
+  ).push(MaterialPageRoute(builder: (_) => FileViewerScreen(message: message)));
+}
+
+/// Tipos que participam do swipe entre mídias. PDF, texto e código ficam
+/// de fora: têm rolagem/zoom próprios que brigariam com o PageView.
+bool _isSwipeable(Message m) {
+  switch (fileKindOf(m)) {
+    case FileKind.image:
+    case FileKind.svg:
+    case FileKind.video:
+    case FileKind.audio:
+      return true;
+    default:
+      return false;
+  }
+}
+
+class FileViewerScreen extends ConsumerStatefulWidget {
+  final Message message;
+  const FileViewerScreen({super.key, required this.message});
+
+  @override
+  ConsumerState<FileViewerScreen> createState() => _FileViewerScreenState();
+}
+
+class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
+    with WidgetsBindingObserver {
+  List<Message> _items = const [];
+  int _index = 0;
+  PageController? _pageController;
+  bool _ready = false;
+  bool _zoomed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pageController?.dispose();
+    super.dispose();
+  }
+
+  /// Monta a "playlist": todas as mídias da conversa, em ordem de
+  /// `position`. Se a mensagem aberta não é mídia (ou algo falhar), abre
+  /// só ela.
+  Future<void> _load() async {
+    var items = <Message>[widget.message];
+    var index = 0;
+
+    if (_isSwipeable(widget.message)) {
+      try {
+        final all = await ref
+            .read(conversationRepositoryProvider)
+            .getAttachmentMessages(widget.message.conversationId);
+        final media = all.where(_isSwipeable).toList();
+        final i = media.indexWhere((m) => m.id == widget.message.id);
+        if (i >= 0) {
+          items = media;
+          index = i;
+        }
+      } catch (e) {
+        debugPrint('Erro ao montar a lista de mídias: $e');
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _items = items;
+      _index = index;
+      _pageController = PageController(initialPage: index);
+      _ready = true;
+    });
+  }
+
+  /// Mesma regra do ChatScreen: se a conversa protegida foi re-bloqueada
+  /// enquanto estávamos em segundo plano, fecha tudo até a Home.
+  @override
+  Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
+    if (state != AppLifecycleState.resumed) return;
+    final repo = ref.read(conversationRepositoryProvider);
+    final conv = await repo.getById(widget.message.conversationId);
+    if (!mounted) return;
+    if (conv != null && conv.protegidoPorSenha && !repo.isUnlocked(conv.id)) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    }
+  }
+
+  Future<void> _openExternal(Message m) async {
+    final path = m.arquivoPath;
+    if (path == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final shield = ref.read(appLockShieldProvider);
+
+    final file = await ref.read(mediaStorageProvider).resolve(path);
+    if (!await file.exists()) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Arquivo indisponível.')));
+      return;
+    }
+
+    final result = await shield.run(() => OpenFilex.open(file.path));
+    if (result.type != ResultType.done) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Nenhum app disponível para abrir este arquivo.'),
+          ),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _ready ? _items[_index] : widget.message;
+    final title =
+        current.arquivoNomeExibicao ?? current.arquivoNomeOriginal ?? 'Arquivo';
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, overflow: TextOverflow.ellipsis),
+            if (_items.length > 1)
+              Text(
+                '${_index + 1} de ${_items.length}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+          ],
+        ),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (_) => _openExternal(current),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'external',
+                child: Text('Abrir em outro app'),
+              ),
+            ],
+          ),
+        ],
+      ),
+      body: !_ready
+          ? const Center(child: CircularProgressIndicator())
+          : PageView.builder(
+              controller: _pageController,
+              // Ampliado: o pan da imagem não pode virar página.
+              physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+              itemCount: _items.length,
+              onPageChanged: (i) => setState(() {
+                _index = i;
+                _zoomed = false;
+              }),
+              itemBuilder: (context, i) {
+                final m = _items[i];
+                return _ViewerPage(
+                  key: ValueKey(m.id),
+                  message: m,
+                  onOpenExternal: () => _openExternal(m),
+                  onZoomChanged: (z) {
+                    if (i == _index && z != _zoomed) {
+                      setState(() => _zoomed = z);
+                    }
+                  },
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// Uma página do visualizador: resolve o arquivo e escolhe o viewer.
+class _ViewerPage extends ConsumerStatefulWidget {
+  final Message message;
+  final File? fileOverride; // arquivo externo (Abrir com)
+  final VoidCallback onOpenExternal;
+  final ValueChanged<bool> onZoomChanged;
+  const _ViewerPage({
+    super.key,
+    required this.message,
+    required this.onOpenExternal,
+    required this.onZoomChanged,
+    this.fileOverride,
+  });
+
+  @override
+  ConsumerState<_ViewerPage> createState() => _ViewerPageState();
+}
+
+class _ViewerPageState extends ConsumerState<_ViewerPage> {
+  late final FileKind _kind = fileKindOf(widget.message);
+  late final Future<File?> _fileFuture = _resolve();
+
+  Future<File?> _resolve() async {
+    final override = widget.fileOverride;
+    if (override != null) return await override.exists() ? override : null;
+
+    final path = widget.message.arquivoPath;
+    if (path == null) return null;
+    final f = await ref.read(mediaStorageProvider).resolve(path);
+    return await f.exists() ? f : null;
+  }
+
+  Widget _viewer(File f) {
+    final ext = widget.onOpenExternal;
+    return switch (_kind) {
+      FileKind.image => ImageViewer(
+        file: f,
+        onOpenExternal: ext,
+        onZoomChanged: widget.onZoomChanged,
+      ),
+      FileKind.svg => SvgViewer(
+        file: f,
+        onOpenExternal: ext,
+        onZoomChanged: widget.onZoomChanged,
+      ),
+      FileKind.video => MediaViewer(
+        key: ValueKey(f.path),
+        file: f,
+        isAudio: false,
+        onOpenExternal: ext,
+      ),
+      FileKind.audio => MediaViewer(
+        key: ValueKey(f.path),
+        file: f,
+        isAudio: true,
+        onOpenExternal: ext,
+      ),
+      FileKind.pdf => PdfFileViewer(file: f),
+      FileKind.markdown => MarkdownFileViewer(file: f, onOpenExternal: ext),
+      FileKind.csv => CsvFileViewer(
+        file: f,
+        isTsv: isTsv(widget.message),
+        onOpenExternal: ext,
+      ),
+      FileKind.text => TextFileViewer(file: f, onOpenExternal: ext),
+      FileKind.code => TextFileViewer(
+        file: f,
+        lineNumbers: true,
+        language: codeLanguageOf(widget.message),
+        onOpenExternal: ext,
+      ),
+      FileKind.presentation => UnsupportedView(
+        reason: 'Apresentações (PowerPoint) abrem em um aplicativo externo.',
+        onOpenExternal: ext,
+      ),
+      FileKind.unsupported => UnsupportedView(onOpenExternal: ext),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<File?>(
+      future: _fileFuture,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final file = snap.data;
+        if (file == null) {
+          return const Center(child: Text('Arquivo indisponível.'));
+        }
+        return _viewer(file);
+      },
+    );
+  }
+}
+
+/// "Abrir com": mostra um arquivo vindo de outro app (copiado para
+/// `cache/open_with`), sem salvá-lo. Oferece "Salvar em uma conversa".
+class ExternalViewerScreen extends ConsumerStatefulWidget {
+  final File file;
+  final String name;
+  const ExternalViewerScreen({super.key, required this.file, required this.name});
+
+  @override
+  ConsumerState<ExternalViewerScreen> createState() =>
+      _ExternalViewerScreenState();
+}
+
+class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
+  bool _saving = false;
+
+  // Mensagem sintética, só para os viewers decidirem o tipo pela extensão.
+  // Nunca é gravada no banco.
+  late final Message _message = Message(
+    id: 'external',
+    conversationId: '',
+    position: 0,
+    tipo: AttachmentService.inferType(widget.file.path),
+    arquivoPath: widget.file.path,
+    arquivoNomeOriginal: widget.name,
+    arquivoNomeExibicao: widget.name,
+    data: DateTime.now(),
+  );
+
+  @override
+  void dispose() {
+    OpenWithReceiver.deleteCopy(widget.file);
+    super.dispose();
+  }
+
+  Future<void> _openExternal() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final shield = ref.read(appLockShieldProvider);
+    final result = await shield.run(() => OpenFilex.open(widget.file.path));
+    if (result.type != ResultType.done) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('Nenhum app disponível para abrir este arquivo.'),
+        ));
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final nav = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+
+    final destId = await nav.push<String>(MaterialPageRoute(
+      builder: (_) => const DestinationPickerScreen(title: 'Salvar em'),
+    ));
+    if (destId == null || !mounted) return;
+
+    setState(() => _saving = true);
+    try {
+      await ref.read(conversationRepositoryProvider).appendMessages(destId, [
+        NewMessage.arquivo(
+          tipo: AttachmentService.inferType(widget.file.path),
+          arquivo: widget.file,
+          nomeOriginal: p.basename(widget.file.path),
+        ),
+      ]);
+    } catch (e) {
+      debugPrint('Erro ao salvar arquivo externo: $e');
+      if (mounted) setState(() => _saving = false);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Não foi possível salvar.')));
+      return;
+    }
+    if (!mounted) return;
+
+    // Vai para a conversa de destino (a cópia temporária é apagada no dispose).
+    nav.popUntil((r) => r.isFirst);
+    nav.push(MaterialPageRoute(
+      builder: (_) => ChatScreen(conversationId: destId),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.name, overflow: TextOverflow.ellipsis),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.save_alt),
+            tooltip: 'Salvar em uma conversa',
+            onPressed: _saving ? null : _save,
+          ),
+          PopupMenuButton<String>(
+            onSelected: (_) => _openExternal(),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'external', child: Text('Abrir em outro app')),
+            ],
+          ),
+        ],
+      ),
+      body: _saving
+          ? const Center(child: CircularProgressIndicator())
+          : _ViewerPage(
+              message: _message,
+              fileOverride: widget.file,
+              onOpenExternal: _openExternal,
+              onZoomChanged: (_) {},
+            ),
+    );
+  }
+}
