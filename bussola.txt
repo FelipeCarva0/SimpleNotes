@@ -1,6 +1,6 @@
 REGRAS DE LEITURA
 1. Comece identificando a funcionalidade e leia apenas os arquivos indicados abaixo.
-2. Antes de editar, leia o arquivo-alvo e seus imports/ chamadas diretas. Siga dependências somente se a mudança exigir.
+2. Antes de editar, leia o arquivo-alvo e seus imports/chamadas diretas. Siga dependências somente se a mudança exigir.
 3. Não leia chat_screen.dart inteiro por padrão: é o arquivo central e extenso. Use busca por método/símbolo e leia apenas o trecho relevante.
 4. Não leia app_database.g.dart: é gerado. Não o edite.
 5. Não leia diff/line_diff_engine.dart: legado sem uso.
@@ -30,12 +30,13 @@ ANEXOS: SELEÇÃO, CAPTURA, IMPORTAÇÃO E ENVIO
 - lib/storage/media_storage.dart
 - lib/repositories/new_message.dart para inserção em lote.
 
-VISUALIZAÇÃO / ABERTURA DE ANEXOS (Sprint 9)
-- lib/screens/file_viewer_screen.dart
+VISUALIZAÇÃO / ABERTURA DE ANEXOS (Sprint 9/10)
+- lib/screens/file_viewer_screen.dart          # inclui ExternalViewerScreen (Sprint 10)
 - lib/widgets/file_viewers.dart
 - lib/utils/file_kind.dart
 - lib/widgets/message_bubble.dart e/ou lib/widgets/message_details_sheet.dart para pontos de entrada.
 - lib/storage/media_storage.dart e lib/security/app_lock_shield.dart se mexer em resolução/abertura protegida.
+- lib/services/open_with_receiver.dart e lib/widgets/open_with_gate.dart somente se mudar o fluxo "Abrir com" (Sprint 10).
 
 MENSAGENS: EDITAR, EXCLUIR, RENOMEAR OU SUBSTITUIR ARQUIVO
 - lib/screens/chat_screen.dart (ação e diálogo acionado)
@@ -71,13 +72,18 @@ ENCAMINHAR MENSAGENS
 - lib/repositories/new_message.dart
 - lib/storage/media_storage.dart e lib/repositories/tag_repository.dart se mudar cópia de mídia/tags.
 
-COMPARTILHAR / RECEBER ARQUIVOS DE OUTROS APPS
+COMPARTILHAR / RECEBER ARQUIVOS DE OUTROS APPS (Sprint 7 / Sprint 10)
 - lib/services/share_service.dart para compartilhamento de saída
-- lib/services/share_receiver.dart para leitura do payload recebido
-- lib/widgets/share_receiver_gate.dart para fluxo de entrada
+- lib/services/share_receiver.dart para leitura do payload recebido (canal arquivo/share_in)
+- lib/services/open_with_receiver.dart para "Abrir com" (canal arquivo/open_with)
+- lib/widgets/share_receiver_gate.dart para fluxo de entrada (fila, sem descarte em paused)
+- lib/widgets/open_with_gate.dart para ACTION_VIEW -> ExternalViewerScreen
 - lib/widgets/lost_capture_gate.dart para limpeza/recuperação na inicialização
+- lib/screens/file_viewer_screen.dart (ExternalViewerScreen)
 - lib/screens/destination_picker_screen.dart e lib/repositories/conversation_repository.dart para persistência.
+- android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt para canais nativos, onNewIntent e copyOne (Sprint 10).
 - android/app/src/main/AndroidManifest.xml e arquivos Gradle somente se mudar integração Android.
+- ATENÇÃO: receive_sharing_intent foi removido na Sprint 10; a exceção JVM 1.8 em android/build.gradle.kts é código morto.
 
 SENHA, CRIPTOGRAFIA E BLOQUEIO
 - lib/widgets/unlock_dialog.dart, password_setup_dialog.dart ou password_change_dialog.dart conforme a ação
@@ -86,6 +92,7 @@ SENHA, CRIPTOGRAFIA E BLOQUEIO
 - lib/security/password_crypto.dart para algoritmo/derivação
 - lib/security/app_lock_shield.dart e lib/providers/security_providers.dart para escudo de operações externas
 - lib/widgets/lock_on_background.dart e lib/screens/chat_screen.dart para ciclo de vida/bloqueio.
+- android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt se mexer em local_auth (DEVE estender FlutterFragmentActivity).
 - Não abrir todos esses arquivos se a mudança estiver claramente restrita a uma camada.
 
 BANCO, MODELOS E MIGRAÇÕES
@@ -102,6 +109,15 @@ TEMA, FORMATAÇÃO E UTILITÁRIOS
 - lib/utils/file_kind.dart para classificação de anexos
 - lib/app.dart para configuração global. Não presumir que exista theme/app_theme.dart.
 
+INTEGRAÇÃO ANDROID NATIVA (Sprint 10)
+- android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt
+  # FlutterFragmentActivity (obrigatório p/ local_auth), canais arquivo/share_in
+  # e arquivo/open_with, onNewIntent, copyOne (cópia em thread de fundo).
+- android/app/src/main/AndroidManifest.xml
+  # launchMode="singleTask"; intent-filters SEND/SEND_MULTIPLE e VIEW (Sprint 10).
+- android/build.gradle.kts e android/app/build.gradle.kts
+  # Exceção JVM 1.8 do receive_sharing_intent é CÓDIGO MORTO na Sprint 10.
+
 INVARIANTES CRÍTICOS — CONFERIR QUANDO A ÁREA FOR AFETADA
 - Ordem das mensagens é position, não data; watchMessages é cronológico e a UI usa lista invertida.
 - data não muda em edição, renomeação, substituição, tag ou reordenação.
@@ -117,7 +133,13 @@ INVARIANTES CRÍTICOS — CONFERIR QUANDO A ÁREA FOR AFETADA
 - AppLockShield.isProtecting deve ser respeitado em operações externas/ciclo de vida.
 - Visualizador é somente leitura; abrir app externo via shield.run; áudio/vídeo não tocam em segundo plano.
 - Ao voltar do background, visualizador deve fechar até Home se a conversa protegida estiver bloqueada.
+- (Sprint 10) Visualizador resolve via MediaStorage.resolve; EXCEÇÃO: ExternalViewerScreen usa cópia em cache/open_with, nunca no banco.
+- (Sprint 10) cache/open_with/<uuid> apagada ao fechar o visualizador e varrida na abertura.
+- (Sprint 10) cache/share_in/<uuid> apagada no finally de cada fluxo e varrida na abertura, antes do payload inicial.
+- (Sprint 10) ShareReceiverGate nunca fica preso: finally antes de abrir a ChatScreen (sem await); simultâneos vão para a fila; gate NÃO descarta payload em paused.
+- (Sprint 10) Legenda só é descartada se igual ao nome (com/sem extensão) de um dos arquivos.
+- (Sprint 10) dispose() não usa ref (ChatScreen e gates).
+- (Sprint 10) MainActivity DEVE estender FlutterFragmentActivity; cópia de content:// em thread de fundo (copyOne); ExternalViewerScreen não grava Message sintética no banco.
 
 REGRA FINAL
 Não abra o projeto inteiro “por garantia”. Use este mapa como índice inicial, confirme os nomes reais no código e leia arquivos adicionais apenas quando uma referência, dependência ou teste tornar isso necessário.
-"""

@@ -69,7 +69,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _selecting = false;
   final Set<String> _selectedIds = {};
   String? _anchorId;
-    bool _draftLoaded = false;
+  bool _draftLoaded = false;
   bool _sendingAttachment = false;
   int _batchTotal = 0;
   int _batchSent = 0;
@@ -85,7 +85,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Completer<void>? _pageSignal;
   StreamSubscription<List<Message>>? _pageSub;
   StreamSubscription<int>? _countSub;
-  bool _protected = false; 
+  bool _protected = false;
   bool _locked = false;
   final _positionsListener = ItemPositionsListener.create();
 
@@ -127,9 +127,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     });
   }
 
+  late final ConversationRepository _repo;
   @override
   void initState() {
     super.initState();
+    _repo = ref.read(conversationRepositoryProvider);
     WidgetsBinding.instance.addObserver(this);
     _loadInitialDraft();
     _initPagination();
@@ -159,12 +161,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// Sprint 7 (7.1e) — extraído para reuso entre `paused` e `resumed`.
   void _discardDecryptedContent() {
     _pageSub?.cancel();
     _countSub?.cancel();
-    ref.invalidate(messagesStreamProvider(widget.conversationId));
     if (!mounted) return;
+    ref.invalidate(messagesStreamProvider(widget.conversationId));
     setState(() {
       _locked = true;
       _ordered.clear();
@@ -172,8 +173,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _hits = const [];
       _searchActive = false;
       _searchQuery = '';
-      // Sprint 7 (7.2a) — invariante 17: seleção morre quando a conversa
-      // bloqueia.
       _selecting = false;
       _selectedIds.clear();
       _anchorId = null;
@@ -773,7 +772,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     });
   }
 
-
   void _startAutoScroll() {
     _autoScrollTimer?.cancel();
     _autoScrollTimer = Timer.periodic(
@@ -1074,14 +1072,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       case 'forward':
         await _forwardSelected();
       case 'share':
-         await _shareSelected();
+        await _shareSelected();
     }
     // Após qualquer ação **destrutiva/de conteúdo** via `⋮` em seleção,
     // sair da seleção (comportamento consolidado). As ações de "seleção
     // ampla" acima já deram `return` antes, mantendo o modo.
     if (mounted) _exitSelection();
   }
-
 
   /// Copia o **texto** das mensagens de texto selecionadas, em ordem de
   /// `position`, separadas por linha em branco. Mídia é ignorada com
@@ -1190,7 +1187,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // Setar um flag que o loop de `_sendPickedMany` consulta.
     _batchCancelled = true;
   }
-    /// Sprint 7 (7.5) — compartilha as mensagens selecionadas via share
+
+  /// Sprint 7 (7.5) — compartilha as mensagens selecionadas via share
   /// sheet do sistema. Aviso S7-8 quando a origem é protegida (os
   /// metadados vão para fora em claro). Roda dentro do `AppLockShield`
   /// para o Z1 não fechar a conversa no meio do share.
@@ -1259,7 +1257,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-    /// Sprint 7 (7.4) — encaminha as mensagens selecionadas para outra
+  /// Sprint 7 (7.4) — encaminha as mensagens selecionadas para outra
   /// conversa. Passos:
   /// 1. `DestinationPickerScreen` (com a origem desabilitada).
   /// 2. `showForwardOptionsDialog` (data/tag + aviso S7-8).
@@ -1537,7 +1535,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-
   Future<void> _startWordSearch(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
@@ -1661,7 +1658,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-
   Future<void> _openResultsList(MessageFilter filter) async {
     final messages = await _loadAllMessages();
     if (!mounted) return;
@@ -1755,22 +1751,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   @override
   void dispose() {
+    _disposed = true;
     _debounce?.cancel();
-    // RF02.1 — garante que o rascunho não se perde ao sair da tela, mesmo
-    // sem o usuário ter confirmado o envio (fechar o app, apertar "voltar").
-    if (_draftLoaded) {
-      ref
-          .read(conversationRepositoryProvider)
-          .saveDraft(widget.conversationId, _controller.text);
-    }
-    WidgetsBinding.instance.removeObserver(this);
-    _controller.dispose();
     _highlightTimer?.cancel();
     _autoScrollTimer?.cancel();
-    _disposed = true;
     _countSub?.cancel();
     _pageSub?.cancel();
     _positionsListener.itemPositions.removeListener(_onPositionsChanged);
+    WidgetsBinding.instance.removeObserver(this);
+
+    // RF02.1 — não perde o rascunho ao sair (sem usar `ref` aqui).
+    if (_draftLoaded) {
+      unawaited(_repo.saveDraft(widget.conversationId, _controller.text));
+    }
+
+    _controller.dispose();
+    _move.dispose();
     super.dispose();
   }
 

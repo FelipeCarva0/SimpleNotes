@@ -1,6 +1,6 @@
 ================================================================================
 MAPA DO PROJETO — ARQUIVO (pasta: simple_notes) — Flutter
-Spec: v5.4 | Schema drift: v4 | Estado: Sprint 9 concluída
+Spec: v5.5 | Schema drift: v4 | Estado: Sprint 10 concluída
 ================================================================================
 Objetivo deste arquivo: referência rápida para localizar onde alterar sem reler
 o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
@@ -23,9 +23,11 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   background ativo (LockOnBackground).
 - Stack: Riverpod 2.x, drift/SQLite, path_provider, image_picker, file_picker,
   record, video_thumbnail, open_filex, scrollable_positioned_list, mime, uuid,
-  cryptography (Sprint 5), share_plus 12.0.2 e receive_sharing_intent 1.8.0
-  (Sprint 7), video_player e pdfrx (Sprint 9), flutter_markdown_plus,
-  flutter_highlight, flutter_svg (Sprint 9).
+  cryptography (Sprint 5), share_plus 12.0.2 (Sprint 7), video_player e pdfrx
+  (Sprint 9), flutter_markdown_plus, flutter_highlight, flutter_svg (Sprint 9),
+  local_auth (Sprint 10 — via FlutterFragmentActivity).
+  REMOVIDO na Sprint 10: receive_sharing_intent 1.8.0 (substituído por
+  MethodChannels nativos).
 - Locale fixo pt_BR. Tema Material3 seed indigo.
 - Arquivos binários em <docs>/media/<conversationId>/<uuid>.<ext>;
   thumbs de vídeo em <docs>/media_thumbs/<uuid>.jpg; BD: <docs>/arquivo.sqlite.
@@ -34,6 +36,10 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 - Sprint 9: visualizador interno (RF13) para imagem, SVG, vídeo, áudio, PDF,
   Markdown, CSV, texto e código; swipe entre mídias da conversa; fallback
   para app externo via OpenFilex.
+- Sprint 10: recebimento via MethodChannels nativos (`arquivo/share_in` e
+  `arquivo/open_with`). Temporários de ENTRADA em <cache>/share_in/<uuid>/ e
+  de "Abrir com" em <cache>/open_with/<uuid>/ — apagados no fluxo e varridos
+  na abertura, antes do payload inicial.
 
 --------------------------------------------------------------------------------
 1. ESTRUTURA DE DIRETÓRIOS (real)
@@ -42,8 +48,10 @@ lib/
 ├── main.dart
 ├── app.dart
 ├── SPRINT_0..7_CHANGES.md      # SPRINT_7_CHANGES.md documenta a Sprint 7
-├── BUILD_ANDROID_CHANGES.md     # Sprint 7: mudanças no build p/ receber share
-│                                #   (JVM target, singleTask, intent-filters)
+│                                #   (Sprint 10 documentada em CHANGES próprio)
+├── BUILD_ANDROID_CHANGES.md     # Sprint 7 (histórico) + Sprint 10:
+│                                #   FlutterFragmentActivity, canais nativos,
+│                                #   onNewIntent, copyOne, +2 intent-filters VIEW
 ├── database/
 │   ├── app_database.dart          # AppDatabase, migrações, PRAGMA FK,
 │   │                              #   AppDatabase.forTesting (Sprint 7 — 7.1f)
@@ -71,7 +79,9 @@ lib/
 │   ├── attachment_service.dart    # câmera/galeria/arquivos/gravador + captura
 │   │                              # perdida + pickMultiple* (Sprint 7 — 7.3)
 │   ├── share_service.dart         # Sprint 7 (7.5) — share sheet + temporários
-│   └── share_receiver.dart        # Sprint 7 (7.6) — ReceiveSharingIntent
+│   ├── share_receiver.dart        # Sprint 7 -> reescrito na Sprint 10
+│   │                              #   canal arquivo/share_in
+│   └── open_with_receiver.dart    # Sprint 10 — canal arquivo/open_with
 ├── storage/
 │   └── media_storage.dart         # filesystem de mídia + thumbs
 ├── search/
@@ -84,6 +94,7 @@ lib/
 │   ├── search_results_screen.dart # lista de resultados (Sprint 4, 4.5/4.6)
 │   ├── destination_picker_screen.dart  # Sprint 7 (7.4/7.6) — escolher destino
 │   └── file_viewer_screen.dart    # Sprint 9 — visualizador interno (RF13)
+│                                  #   + ExternalViewerScreen (Sprint 10)
 ├── widgets/
 │   ├── message_bubble.dart        # balão (selectionMode/selected na 7.2a)
 │   ├── message_details_sheet.dart
@@ -103,7 +114,9 @@ lib/
 │   │                              #   AppLockShield
 │   ├── lost_capture_gate.dart     # +Sprint 7 (7.5): cleanupOrphans() em
 │   │                              #   share_tmp/ no início de _recover
-│   ├── share_receiver_gate.dart   # Sprint 7 (7.6) — recebe ACTION_SEND
+│   ├── share_receiver_gate.dart   # Sprint 7 -> revisto na Sprint 10
+│   │                              #   (fila, sem WidgetsBindingObserver)
+│   ├── open_with_gate.dart        # Sprint 10 — ACTION_VIEW -> ExternalViewerScreen
 │   └── file_viewers.dart          # Sprint 9 — viewers por tipo
 ├── utils/
 │   ├── format.dart                # formatBytes, formatDate
@@ -116,17 +129,23 @@ lib/
 test/
 └── security/
     └── password_crypto_test.dart  # Sprint 5 — 8 testes unitários
-    (Sprint 7: testes unitários formais NÃO foram criados — decisão do usuário
-     "produção; sem teste automatizado". Smoke manual documentado no CHANGES.)
+    (Sprint 7/10: testes unitários formais NÃO foram criados — decisão do
+     usuário "produção; sem teste automatizado". Smoke manual no CHANGES.)
 
+android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt
+                                    # Sprint 10 — FlutterFragmentActivity
+                                    #   (OBRIGATÓRIO p/ local_auth), canais
+                                    #   arquivo/share_in + arquivo/open_with,
+                                    #   onNewIntent, copyOne
 android/app/src/main/AndroidManifest.xml  # permissões CAMERA, RECORD_AUDIO,
                                           # READ_MEDIA_*; queries VIEW */*;
                                           # Sprint 7: launchMode="singleTask" +
-                                          # intent-filters SEND/SEND_MULTIPLE
+                                          # intent-filters SEND/SEND_MULTIPLE;
+                                          # Sprint 10: +2 intent-filters VIEW
 android/build.gradle.kts, android/app/build.gradle.kts, android/gradle.properties
-                                          # Sprint 7: ajustes de JVM target para
-                                          # receive_sharing_intent (ver
-                                          # BUILD_ANDROID_CHANGES.md)
+                                          # Sprint 7: ajustes de JVM target p/
+                                          # receive_sharing_intent (AGORA CÓDIGO
+                                          # MORTO — plugin removido na Sprint 10)
 pubspec.yaml; assets/icon/logo.png
 (NÃO existe theme/app_theme.dart, apesar de constar na spec)
 (NÃO existe lib/dev/seed_carros.dart — removido; `_DevSeedOnStart` saiu do
@@ -155,13 +174,14 @@ pubspec.yaml; assets/icon/logo.png
   OBS Sprint 6: `position` é ESPARSA (gaps de 1000). Schema inalterado (v4).
   OBS Sprint 7: NENHUMA alteração em tables.dart. Schema continua v4.
   OBS Sprint 9: NENHUMA alteração em tables.dart. Schema continua v4.
+  OBS Sprint 10: NENHUMA alteração em tables.dart. Schema continua v4.
 
 [database/app_database.dart]
   @DriftDatabase(tables: [Conversations, Messages, Tags])
   class AppDatabase extends _$AppDatabase
     AppDatabase()
     AppDatabase.forTesting(QueryExecutor executor)   // Sprint 7 (7.1f) — TESTES
-    int get schemaVersion => 4          # INALTERADO nas Sprints 5, 6, 7 e 9
+    int get schemaVersion => 4          # INALTERADO nas Sprints 5, 6, 7, 9, 10
     MigrationStrategy get migration
         onCreate: createAll
         onUpgrade: from<3 => DROP blocks/lines/pages + cria 3 tabelas (destrutivo)
@@ -238,15 +258,12 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
   // Mensagem — leitura
   Stream<List<Message>> watchMessages(String conversationId)  // ordem CRONOLÓGICA
   Stream<List<Message>> watchMessagesPaginated(String conversationId,
-      {int limit = 100, int offset = 0})     // OBS: `offset` existe (mapa v6
-                                             //   corrigiu o v5)
+      {int limit = 100, int offset = 0})
   Stream<List<Message>> watchAllMessages(String conversationId)
   Future<int> countMessages(String conversationId)
   Stream<int> watchMessageCount(String conversationId)
-  Future<List<Message>> getMessagesByIds(Iterable<String> ids)
-      // Sprint 7 (7.1b) — blocos de 500; ordenado por position; decifra
+  Future<List<Message>> getMessagesByIds(Iterable<String> ids)   // chunks 500
   Future<List<String>> getMessageIds(String conversationId)
-      // Sprint 7 (7.1b) — só ids, ordenado por position; NÃO decifra
   Future<List<Message>> getAttachmentMessages(String conversationId)
       // Sprint 9 — só tipo != texto, decifrado, ordenado por position
   Future<bool> _isProtected(String conversationId)
@@ -266,11 +283,10 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
   Future<List<String>> appendMessages(String conversationId,
       List<NewMessage> items, {bool Function()? isCancelled})
       // 2 fases + 1 transação; base + i*_positionGap; rollback de arquivos
-  // Helper interno (classe fora da principal, junto de _PreparedAppend):
-  //   _PreparedAppend { tipo, conteudoTexto?, arquivoPath?, nomeOriginal?,
-  //                     nomeExibicao?, mimeType?, tamanhoBytes?, data,
-  //                     dataEditadaManualmente, tagId? }
-  //   static DateTime _dateOnly(DateTime)
+  // _PreparedAppend { tipo, conteudoTexto?, arquivoPath?, nomeOriginal?,
+  //                   nomeExibicao?, mimeType?, tamanhoBytes?, data,
+  //                   dataEditadaManualmente, tagId? }
+  // static DateTime _dateOnly(DateTime)
 
   // Anexos
   Future<void> sendAttachment({conversationId, tipo, file, nomeOriginal})
@@ -284,13 +300,12 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
   Future<int?> reorderMessage(String messageId, int newIndex)   // O(1) esparsa
   static const int _positionGap = 1000
   static const int _sqlChunkSize = 500
-      // Sprint 7 — limite de variáveis do SQLite em IN (...)
 
   // Lote (Sprint 4 + blocagem Sprint 7 — 7.1c)
   Future<void> setMessageTagMany(Iterable<String>, String? tagId)   // chunks 500
   Future<void> setMessageDateMany(Iterable<String>, DateTime date)  // chunks 500
   Future<void> deleteMessagesMany(Iterable<String>)                 // chunks 500
-                                                                    // + storage.delete
+
   // Encaminhar (Sprint 7 — 7.4)
   Future<ForwardResult> forwardMessages({
     required String destinationConversationId,
@@ -298,7 +313,7 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
     bool keepOriginalDate = false,
     bool carryTag = false,
     bool Function()? isCancelled,
-  })  // copia física por mensagem; lotes de 10; tags via TagRepository.createOrGet
+  })
 
   // Criptografia — Sprint 5 + Sprint 6
   Future<void> protectConversation(String id, String password)
@@ -308,22 +323,19 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
 
   // Cache de plaintext (Sprint 6 — C)
   Map<String, _DecryptedFields> _plaintextCache
-  // Invalidação: ver CHANGES Sprint 6. Sprint 7: appendMessages não tem
-  // linhas antigas a invalidar (nada a fazer); os demais métodos já invalidam
-  // como antes.
 
-// Tipos auxiliares (fora da classe ConversationRepository)
+// Tipos auxiliares
 class ForwardResult {          // Sprint 7 (7.4)
   List<String> createdIds;
-  int skippedCount;            // arquivo físico ausente
+  int skippedCount;
   int total;
-  int get forwardedCount;      // createdIds.length
+  int get forwardedCount;
 }
 
 [repositories/tag_repository.dart]
 class DuplicateTagNameException(String nome)
 class TagRepository(AppDatabase db)
-  static String normalizeName(String raw)       // trim + colapsa espaços + UPPERCASE
+  static String normalizeName(String raw)
   Stream<List<Tag>> watchByConversation(String conversationId)
   Future<Tag> createOrGet({conversationId, nome, cor})
   Future<void> update(String id, {String? nome, String? cor})
@@ -356,11 +368,11 @@ class AttachmentService
   Future<void> startRecording() | stopRecording() | cancelRecording() | dispose()
   Future<PickedAttachment?> pickForReplace(MessageType tipo)   // sempre unitário
   // Sprint 7 (7.3) — múltiplos
-  Future<List<PickedAttachment>> pickMultipleMedia()           // fotos+vídeos
+  Future<List<PickedAttachment>> pickMultipleMedia()
   Future<List<PickedAttachment>> pickMultipleFiles(FileType)
-  Future<List<PickedAttachment>> pickMultipleAudioFiles()      // atalho audio
-  Future<List<PickedAttachment>> pickMultipleDocuments()       // atalho any
-  // captura perdida (Android mata app durante câmera)
+  Future<List<PickedAttachment>> pickMultipleAudioFiles()
+  Future<List<PickedAttachment>> pickMultipleDocuments()
+  // captura perdida
   Future<void> markPendingCapture(String conversationId)
   Future<String?> readPendingCapture()
   Future<void> clearPendingCapture()
@@ -375,21 +387,30 @@ class ShareService
   ShareService(MediaStorage storage)
   static const _tmpFolder = 'share_tmp'
   Future<ShareResult> shareMessages(List<Message> messages)
-      // copia p/ share_tmp/<uuid>/<nome-exibição>; SharePlus.instance.share;
-      // apaga a pasta no finally
-  Future<void> cleanupOrphans()   // varre share_tmp/ (chamado por LostCaptureGate)
-  // privados: _materialize, _sanitize, _uniqueName
-class _ShareFile { File file; String displayName }
+  Future<void> cleanupOrphans()
 final shareServiceProvider = Provider<ShareService>
 
-[services/share_receiver.dart]  (Sprint 7 — 7.6)
+[services/share_receiver.dart]  (Sprint 7 -> reescrito na Sprint 10)
 class SharedPayload { String? text; List<File> files; bool get isEmpty }
 class ShareReceiver
   const ShareReceiver()
-  Future<SharedPayload?> getInitialPayload()    // chama reset() após ler
-  Stream<SharedPayload> get stream              // getMediaStream()
-  Future<void> cleanupFiles(SharedPayload)
-  SharedPayload _fromSharedMedia(List<SharedMediaFile>)
+  Future<SharedPayload?> getInitialPayload()   // canal getInitialShare
+  Stream<SharedPayload> get stream             // canal onShare (broadcast estático)
+  Future<void> cleanupFiles(SharedPayload)     // apaga share_in/<uuid>
+  Future<void> sweep()                         // apaga cache/share_in (antes do initial)
+  static SharedPayload? _parse(Object?)
+  static String? _dropFilenameCaption(String?, List<File>)
+  // _dropFilenameCaption: descarta legenda só se igual ao nome (com/sem extensão)
+  //   de um dos arquivos (invariante 42)
+
+[services/open_with_receiver.dart]  (Sprint 10)
+class OpenedFile { File? file; String name; String? error; bool get ok }
+class OpenWithReceiver
+  Future<OpenedFile?> getInitial()             // canal getInitialView
+  void listen(void Function(OpenedFile))       // canal onView
+  void dispose()
+  Future<void> sweep()                         // apaga cache/open_with
+  static Future<void> deleteCopy(File)         // só dentro de open_with
 
 [providers/conversation_providers.dart]
   appDatabaseProvider            : Provider<AppDatabase>
@@ -399,7 +420,7 @@ class ShareReceiver
   conversationsStreamProvider    : StreamProvider<List<Conversation>>
   conversationByIdProvider       : FutureProvider.autoDispose.family<Conversation?, String>
   messagesStreamProvider         : StreamProvider.family<List<Message>, String>  // cronológico
-  conversationUnlockTickProvider : StreamProvider<int>   // ponto de extensão
+  conversationUnlockTickProvider : StreamProvider<int>
 
 [providers/tag_providers.dart]
   tagRepositoryProvider          : Provider<TagRepository>
@@ -414,9 +435,9 @@ class ShareReceiver
 --------------------------------------------------------------------------------
 [app.dart]      ArquivoApp (MaterialApp)
                 home: LockOnBackground > LostCaptureGate > ShareReceiverGate >
-                      HomeScreen
+                      OpenWithGate > HomeScreen
                 (Sprint 7: _DevSeedOnStart removido; ShareReceiverGate
-                 adicionado — ver 7.6.)
+                 adicionado; Sprint 10: OpenWithGate adicionado)
 
 [screens/home_screen.dart]  HomeScreen (ConsumerStatefulWidget) — RF01/RF06/RF06.1/RF08
   _HomeScreenState:
@@ -429,7 +450,7 @@ class ShareReceiver
   (RF06: prévia da última mensagem — NÃO implementado.)
 
 [screens/chat_screen.dart]  ChatScreen({conversationId})  *** ARQUIVO CENTRAL ***
-  Estado (Sprint 6/7):
+  Estado (Sprint 6/7/10):
     _controller, _itemScrollController, _highlightedId, _probes,
     move: _moveActive/_moveId/_moveValueNotifier/_scrollOffsetController/
           _autoScrollTimer/_lastPointer/_lastDropIndex,
@@ -438,69 +459,50 @@ class ShareReceiver
     paginação: _pageSize/_limit/_ordered/_ids/_totalCount/_preloading/
                _disposed/_paginationReady/_pageSignal/_pageSub/_countSub,
     _protected, _locked, _positionsListener,
-    // Sprint 7 — seleção:
-    _selecting, _selectedIds (Set<String>), _anchorId (Sprint 7.2b consome),
-    // Sprint 7 — importação em lote:
+    _selecting, _selectedIds (Set<String>), _anchorId,
     _batchTotal, _batchSent, _batchCancelled,
+    _repo (Sprint 10 — late final ConversationRepository, initState)
   Rascunho/envio:  ver Sprint 1
   Paginação:       ver Sprint 6
   Anexos (Sprint 7 — 7.3):
     _onAttachPressed()   // todos os pickers rodam em shield.run()
     _recordAudio(service)
-    _sendPicked(picked)         // unitário (câmera/vídeo/áudio) — legado
-    _sendPickedMany(picked)     // lotes de 10 via appendMessages; progresso;
-                                // cancelamento
+    _sendPicked(picked)
+    _sendPickedMany(picked)     // lotes de 10 via appendMessages
     _cancelBatch()
   Navegação/scroll: _scrollToBottomOnNextFrame, _flashHighlight, _goToMessage
-  Reordenar (long-press + mover — Sprint 6): _itemRects/_computeDrop/
-    _updateMove/_onMoveUpdate/_onPressEnd/_onPressCancel/_finishMove/
-    _resetMove/_startAutoScroll/_stopAutoScroll/_autoScrollTick/
-    _showUndoSnack/_buildMoveOverlay
-  Menu/busca (RF05): _onMenuSelected ('search'|'tags'), _openSearchMenu,
-    _searchByDate, _loadAllMessages, _startWordSearch, _closeWordSearch,
+  Reordenar (Sprint 6): _itemRects/_computeDrop/_updateMove/_onMoveUpdate/
+    _onPressEnd/_onPressCancel/_finishMove/_resetMove/_startAutoScroll/
+    _stopAutoScroll/_autoScrollTick/_showUndoSnack/_buildMoveOverlay
+  Menu/busca (RF05): _onMenuSelected, _openSearchMenu, _searchByDate,
+    _loadAllMessages, _startWordSearch, _closeWordSearch,
     _totalOccurrences, _currentOccurrenceFlat, _goToCurrentOccurrence,
     _nextOccurrence, _previousOccurrence, _highlightFor,
     _openResultsList, _openDateRangeResults
   Ações de mensagem (individual; Sprint 7 reorganizou):
-    _editMessage(Message)
-    _editDate(Message)
-    _renameAttachment(Message)
-    _replaceAttachment(Message)
-    _openTagPicker(Message)
-    _openDetails(Message, windowIndex, Tag?)
-    _deleteMessage(Message)
-    // _showMessageActions REMOVIDO — suas ações migraram para o ⋮ do AppBar
-    //   em seleção (Sprint 7.2a-fix).
+    _editMessage(Message) | _editDate(Message) | _renameAttachment(Message)
+    _replaceAttachment(Message) | _openTagPicker(Message)
+    _openDetails(Message, windowIndex, Tag?) | _deleteMessage(Message)
   Seleção (Sprint 7 — 7.2a):
     _enterSelection(Message), _exitSelection(), _toggleSelected(String)
     _buildSelectionMenuItems(), _selectedSingleMessage(),
     _onSelectionMenuSelected(String)
-    _copySelected()               // 7.2b
-    _selectRangeToAnchor()        // 7.2b
-    _selectAll()                  // 7.2b
-    _tagMany(), _editDateMany(), _deleteMany()   // duplicados da SearchResults
-    _forwardSelected()            // 7.4
-    _shareSelected()              // 7.5
-  AppBars:
-    _buildNormalAppBar(AsyncValue<Conversation?>)  // usa _AnimatedMoreMenu
-    _buildSearchAppBar()                          // "q" + n de M + ▲▼
-  Ciclo de vida (Sprint 6 + 7.1e):
+    _copySelected() | _selectRangeToAnchor() | _selectAll()
+    _tagMany(), _editDateMany(), _deleteMany()
+    _forwardSelected() | _shareSelected()
+  AppBars: _buildNormalAppBar | _buildSearchAppBar
+  Ciclo de vida (Sprint 6 + 7.1e; reescrito na Sprint 10 SEM ref):
     WidgetsBindingObserver:
       paused: se shield.isProtecting -> ignora; senão _discardDecryptedContent()
       resumed: se _locked OU !isUnlocked(conversationId) -> descarta e popUntil
-    _discardDecryptedContent()  // limpa _ordered/_hits/_searchActive/_selecting
-  Gestos por item:
-    - tap no balão de texto (fora da seleção): _editMessage
-    - Dismissible horizontal (fora da seleção): start→tag picker; end→detalhes
-    - long-press sem arrastar (fora da seleção): _enterSelection
-    - long-press com arrasto >12 px: reordenar (mover)
-    - em seleção: tap alterna; Dismissible e long-press desligados; IgnorePointer
-      no conteúdo de mídia (MessageBubble.selectionMode)
+    _discardDecryptedContent()  // checa `mounted` antes de ref.invalidate
+    dispose()  // cancela timers/streams, remove observer, saveDraft via _repo,
+               // _controller.dispose, _move.dispose  (NÃO usa ref)
+  Gestos por item: ver Sprint 7.
   Classes auxiliares no mesmo arquivo:
     _TagSwipeBackground, _DetailsSwipeBackground, _Composer,
     _Drop, _MoveVisual, _ItemProbe/_ItemProbeState, _MovePreview,
-    _BatchProgressBar       // Sprint 7 (7.3): "N de M" + Cancelar
-    _AnimatedMoreMenu       // Sprint 7 (7.2a-fix): ⋮ do AppBar com sobrecarga
+    _BatchProgressBar, _AnimatedMoreMenu
 
 [screens/tags_screen.dart]  TagsScreen({conversationId})
     _delete(BuildContext, WidgetRef, Tag)
@@ -514,16 +516,22 @@ class ShareReceiver
     ref.listen em messagesStreamProvider invalida _hitsCache
     _ResultTile: leading Checkbox/ícone; título/subtítulo com highlightedText
 
-[screens/file_viewer_screen.dart]  (Sprint 9 — RF13)
+[screens/file_viewer_screen.dart]  (Sprint 9 — RF13; +Sprint 10)
   Future<void> openFileViewer(BuildContext, Message)   // ponto único de entrada
   bool _isSwipeable(Message)    // image, svg, video, audio
   FileViewerScreen({message}) — ConsumerStatefulWidget; WidgetsBindingObserver
-    _load()                     // monta playlist via getAttachmentMessages
-    _items/_index/_pageController/_zoomed
+    _load() | _items/_index/_pageController/_zoomed
     _openExternal(Message)      // resolve + shield.run(OpenFilex.open)
     didChangeAppLifecycleState  // resumed + protegida bloqueada => popUntil(isFirst)
-  _ViewerPage({message, onOpenExternal, onZoomChanged})
+  ExternalViewerScreen({file, name}) — "Abrir com" (RF14)   // Sprint 10
+    _message (Message sintética, NUNCA gravada)
+    _save()          // DestinationPickerScreen + appendMessages + ChatScreen
+    _openExternal()  // shield.run(OpenFilex.open)
+    dispose          // OpenWithReceiver.deleteCopy(file)
+  _ViewerPage({message, fileOverride, onOpenExternal, onZoomChanged})
     _viewer(File)               // switch por FileKind
+    // Sprint 10: `fileOverride` para arquivo fora do MediaStorage
+    //   (ExternalViewerScreen usa cópia em cache/open_with)
 
 [screens/destination_picker_screen.dart]  (Sprint 7 — 7.4/7.6)
   DestinationPickerScreen({disabledConversationId, title='Encaminhar para',
@@ -538,26 +546,22 @@ class ShareReceiver
 --------------------------------------------------------------------------------
 [widgets/file_viewers.dart]  (Sprint 9)
   UnsupportedView({onOpenExternal, reason})
-  _Zoomable({child, onZoomChanged})       // InteractiveViewer + duplo toque
+  _Zoomable({child, onZoomChanged})
   ImageViewer / SvgViewer({file, onOpenExternal, onZoomChanged})
   MediaViewer({file, isAudio, onOpenExternal})   // video_player; pausa em paused
-  PdfFileViewer({file})                          // pdfrx
+  PdfFileViewer({file})
   TextFileViewer({file, lineNumbers, language?, onOpenExternal})
-      // _HighlightedCode (<=150 KB) ou _PlainLines; limite 1 MB
-  MarkdownFileViewer({file, onOpenExternal})     // renderizado/texto
-  CsvFileViewer({file, isTsv, onOpenExternal})   // tabela
+  MarkdownFileViewer({file, onOpenExternal})
+  CsvFileViewer({file, isTsv, onOpenExternal})
   parseCsv(String, String delimiter) / detectDelimiter(String)
-  privados: _TextData, _readText, _TextLoader, _Banner, _PlainLines
 
 [widgets/message_bubble.dart]
   MessageBubble({message, tag?, onTap?, SearchHighlight? highlight,
                  bool selectionMode=false, bool selected=false})
     Stack: TagRibbon + balão; em selectionMode, conteúdo sob IgnorePointer;
     em selected, pinta secondaryContainer + check no canto.
-    _content(context, scheme); static _documentIcon(String?)
   (Sprint 9) toque nos balões -> openFileViewer(context, message);
   _openFile removido; _ImageContent renderiza .svg com SvgPicture.file.
-  _MissingFile | _ImageContent | _VideoContent | _Chip | _FileCard
 
 [widgets/highlighted_text.dart]  (Sprint 4) — SearchHighlight + highlightedText
 
@@ -583,7 +587,6 @@ class ShareReceiver
 
 [widgets/attachment_picker_sheet.dart]  (Sprint 7 — 7.3 revisou)
   enum AttachmentAction { camera, gallery, video, audioRecord, audioFile, document }
-  // `videoGallery` foi removido (absorvido por `gallery`, que aceita múltiplos)
   Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext)
 
 [widgets/audio_recorder_dialog.dart]
@@ -610,20 +613,29 @@ class ShareReceiver
   LockOnBackground({child}) — ConsumerStatefulWidget; WidgetsBindingObserver;
   em paused/detached: se shield.isProtecting, ignora; senão repo.lockAll().
   initState: shield.onGraceExpired = () => repo.lockAll().
-  Ativado em app.dart envolvendo LostCaptureGate/ShareReceiverGate/HomeScreen.
 
 [widgets/lost_capture_gate.dart]  (Sprint 2 + 7.5)
   LostCaptureGate({child}) — recupera captura interrompida no app start.
   Sprint 7: _recover() chama shareServiceProvider.cleanupOrphans() no início.
 
-[widgets/share_receiver_gate.dart]  (Sprint 7 — 7.6)
-  ShareReceiverGate({child}) — ConsumerStatefulWidget; WidgetsBindingObserver.
-  - initState: _initial() via postFrame; listen em _receiver.stream.
-  - _onPayload(payload): empilha DestinationPickerScreen; monta NewMessage
-    (texto primeiro, depois arquivos via AttachmentService.inferType);
-    appendMessages; popUntil + push ChatScreen. finally cleanupFiles.
-  - paused com _pending != null: descarta e cleanupFiles.
-  - _busy: evita shares concorrentes.
+[widgets/share_receiver_gate.dart]  (Sprint 7 -> revisto na Sprint 10)
+  ShareReceiverGate({child}) — ConsumerStatefulWidget (SEM WidgetsBindingObserver)
+  - _initial: receiver.sweep() -> getInitialPayload -> _onPayload
+  - _onPayload: se _busy, enfileira em _queue; senão _process;
+      finally limpa (cleanupFiles) e libera _busy ANTES de abrir a ChatScreen
+      (unawaited); depois processa o próximo da fila
+  - _process: DestinationPickerScreen -> _buildItems (texto 1º, depois
+      arquivos via AttachmentService.inferType; log se arquivo ausente) ->
+      appendMessages -> getById
+  - NÃO descarta payload em paused (invariante 41)
+  - Legenda só é descartada se igual ao nome (com/sem extensão) de um dos
+    arquivos (invariante 42)
+
+[widgets/open_with_gate.dart]  (Sprint 10)
+  OpenWithGate({child}) — ConsumerStatefulWidget
+  - initState: sweep() -> getInitial() -> empilha ExternalViewerScreen
+  - listen(OpenWithReceiver.onView) para ACTION_VIEW em app quente
+  - erro => SnackBar
 
 --------------------------------------------------------------------------------
 6. BUSCA (RF05) E UTILS
@@ -644,8 +656,8 @@ class ShareReceiver
 [utils/file_kind.dart]  (Sprint 9)
   enum FileKind { image, svg, video, audio, pdf, markdown, csv,
                   presentation, text, code, unsupported }
-  FileKind fileKindOf(Message m)      // extensão de arquivoPath; fallback por tipo
-  String? codeLanguageOf(Message m)   // id highlight.js
+  FileKind fileKindOf(Message m)
+  String? codeLanguageOf(Message m)
   bool isTsv(Message m)
 
 [diff/line_diff_engine.dart]  LEGADO — sem uso (candidato a remoção).
@@ -658,16 +670,14 @@ class ShareReceiver
 Enviar texto:      ChatScreen._onDraftChanged -> repo.saveDraft (debounce)
                    ChatScreen._send -> saveDraft -> sendDraft
                    _send trata StateError sem perder o texto digitado
-Anexar unitário:   _onAttachPressed -> shield.run(service.takePhoto |
-                   recordVideo | ...) -> _sendPicked -> repo.sendAttachment
+Anexar unitário:   _onAttachPressed -> shield.run(service.takePhoto | ...)
+                   -> _sendPicked -> repo.sendAttachment
 Anexar múltiplo:   _onAttachPressed -> shield.run(service.pickMultipleMedia |
                    pickMultipleAudioFiles | pickMultipleDocuments) ->
                    _sendPickedMany -> loop appendMessages(lote de 10)
-                   (progresso + cancelamento)
 Tag individual:    swipe direita -> _openTagPicker -> showTagPickerSheet
                    -> repo.setMessageTag
 Detalhes:          swipe esquerda -> _openDetails -> showMessageDetailsSheet
-                   (posição REAL na conversa, não na janela)
 Reordenar:         long-press + arrasto >12 px -> _onMoveUpdate -> _finishMove
                    -> repo.reorderMessage (O(1), position esparsa)
 Paginação:         _initPagination -> watchMessagesPaginated(limit,_windowLimit)
@@ -690,38 +700,20 @@ Captura perdida:   LostCaptureGate._recover <-> markPendingCapture
 --- Sprint 7 (novos) ---
 Entrar em seleção: long-press sem arrastar -> _enterSelection (fecha busca)
 Toque em seleção:  _toggleSelected; se _selectedIds fica vazio, _exitSelection
-Selecionar aqui:   _onSelectionMenuSelected('select_to_anchor')
-                   -> _selectRangeToAnchor (marca até última na janela)
-Selecionar tudo:   _onSelectionMenuSelected('select_all') -> _selectAll
-                   -> repo.getMessageIds
-Copiar:            _onSelectionMenuSelected('copy') -> _copySelected
-                   -> repo.getMessagesByIds -> Clipboard.setData
-Definir tag (lote): _onSelectionMenuSelected('tag') -> _tagMany
-                   -> showTagPickerManySheet -> repo.setMessageTagMany
-Editar data (lote): _onSelectionMenuSelected('date') -> _editDateMany
-                   -> showDatePicker -> repo.setMessageDateMany
-Excluir (lote):    _onSelectionMenuSelected('delete') -> _deleteMany
-                   -> confirmação -> repo.deleteMessagesMany
+Selecionar aqui:   _selectRangeToAnchor (marca até última na janela)
+Selecionar tudo:   _selectAll -> repo.getMessageIds
+Copiar:            _copySelected -> repo.getMessagesByIds -> Clipboard.setData
+Definir tag (lote): _tagMany -> showTagPickerManySheet -> repo.setMessageTagMany
+Editar data (lote): _editDateMany -> showDatePicker -> repo.setMessageDateMany
+Excluir (lote):    _deleteMany -> confirmação -> repo.deleteMessagesMany
 Editar texto (1):  _onSelectionMenuSelected('edit_text') -> _editMessage
 Renomear (1):      _onSelectionMenuSelected('rename_file') -> _renameAttachment
 Substituir (1):    _onSelectionMenuSelected('replace_file') -> _replaceAttachment
-Encaminhar:        _onSelectionMenuSelected('forward') -> _forwardSelected
-                   -> DestinationPickerScreen (disabledConversationId = origem)
-                   -> showForwardOptionsDialog (aviso S7-8 se origem protegida
-                       && destino não protegido)
-                   -> repo.forwardMessages (appendMessages em lotes de 10)
-                   -> snack + "Abrir" -> ChatScreen destino
-Compartilhar:      _onSelectionMenuSelected('share') -> _shareSelected
-                   -> aviso S7-8 (se origem protegida)
-                   -> shield.run(shareService.shareMessages)
+Encaminhar:        _forwardSelected -> DestinationPickerScreen
+                   -> showForwardOptionsDialog (aviso S7-8)
+                   -> repo.forwardMessages -> snack + "Abrir" -> ChatScreen
+Compartilhar:      _shareSelected -> aviso S7-8 -> shield.run(shareService.shareMessages)
                    -> SharePlus.instance.share; limpa share_tmp no finally
-Receber (frio):    ShareReceiverGate._initial -> receiver.getInitialPayload
-                   -> _onPayload -> DestinationPickerScreen ->
-                   appendMessages (texto primeiro, arquivos depois) ->
-                   popUntil + push ChatScreen destino
-Receber (quente):  receiver.stream.listen(_onPayload)
-Recepção paused:   ShareReceiverGate.didChangeAppLifecycleState:
-                   _pending != null em paused -> descarta + cleanupFiles
 Pós-bloco:         _exitSelection (ação de conteúdo) ou mantém (ampliação)
 
 --- Sprint 9 (novos) ---
@@ -734,6 +726,21 @@ Abrir externo:     menu ⋮ do visualizador ou botão do fallback ->
                    shield.run(OpenFilex.open)
 Re-bloqueio:       app minimizado -> lockAll() -> resumed ->
                    FileViewerScreen e ChatScreen voltam até a Home
+
+--- Sprint 10 (novos/alterados) ---
+Receber (frio):    MainActivity.getInitialShare (copia content:// em thread de
+                   fundo -> cache/share_in/<uuid>) -> ShareReceiver ->
+                   ShareReceiverGate._onPayload -> DestinationPickerScreen ->
+                   appendMessages (texto 1º, arquivos depois; legenda = nome
+                   do arquivo é descartada) -> popUntil + push ChatScreen
+Receber (quente):  MainActivity.onNewIntent -> canal onShare -> mesmo fluxo;
+                   se _busy, vai para a fila
+Recepção paused:   ShareReceiverGate NÃO descarta payload em paused (invariante
+                   41). O payload pendente continua na fila.
+Abrir com:         ACTION_VIEW -> MainActivity (copia p/ cache/open_with) ->
+                   OpenWithGate -> ExternalViewerScreen (sem salvar);
+                   Salvar -> DestinationPickerScreen -> appendMessages ->
+                   ChatScreen; dispose apaga a cópia
 
 --------------------------------------------------------------------------------
 8. INVARIANTES (não quebrar)
@@ -751,7 +758,7 @@ Re-bloqueio:       app minimizado -> lockAll() -> resumed ->
 8. Excluir Conversa: mensagens -> tags -> conversa (FKs ligadas) + pasta
    media/<id>.
 9. Alterou tables.dart => subir schemaVersion, migrar, rodar build_runner.
-   (NÃO ocorreu nas Sprints 5, 6, 7 e 9; schema continua v4.)
+   (NÃO ocorreu nas Sprints 5, 6, 7, 9 e 10; schema continua v4.)
 10. (Sprint 5) Conversa protegida: `conteudoTexto`/`arquivoNomeOriginal`/
     `arquivoNomeExibicao`/`arquivoMimeType` cifrados (base64). NÃO cifrados:
     id, conversationId, tagId, position, tipo, arquivoPath, arquivoTamanhoBytes,
@@ -762,114 +769,130 @@ Re-bloqueio:       app minimizado -> lockAll() -> resumed ->
     "sem chave" é "protegida".
 13. (Sprint 5) protect/unprotect/changePassword NÃO alteram `position`, `data`,
     `dataEditadaManualmente`, `tagId` nem `atualizadoEm`.
-14. (Sprint 5) TODA escrita em conversa protegida cifra via `_encodeForStorage`
-    (sendDraft, sendAttachment, updateMessageContent, renameAttachment,
-    replaceAttachmentFile, appendMessages).
+14. (Sprint 5) TODA escrita em conversa protegida cifra via `_encodeForStorage`.
 15. (Sprint 6) `_plaintextCache` invalidado em TODA escrita que toque nos 4
     campos cifrados; nunca vai para disco; LRU 2000.
-16. (Sprint 6) `LockOnBackground` ativo: minimizar o app (paused/detached) chama
-    `lockAll()` — **exceto** se `shield.isProtecting` (Sprint 7).
+16. (Sprint 6) `LockOnBackground` ativo: minimizar o app chama `lockAll()` —
+    **exceto** se `shield.isProtecting` (Sprint 7).
 17. (Sprint 6) `position` é ESPARSA (gaps de 1000). `reorderMessage` O(1);
     renumeração 0..N-1 só em colisão.
 18. (Sprint 6) `ChatScreen` NÃO acumula páginas: usa UM stream de janela
-    (watchMessagesPaginated com limit crescente, offset 0). Cada emissão
-    substitui `_ordered`. `_totalCount` vem de `watchMessageCount`.
-19. (Sprint 6) `messagesStreamProvider` devolve ordem CRONOLÓGICA (sem
-    `.reversed`).
+    (watchMessagesPaginated com limit crescente, offset 0).
+19. (Sprint 6) `messagesStreamProvider` devolve ordem CRONOLÓGICA.
 20. (Sprint 6) Conversa protegida + app em background: ChatScreen descarta o
     conteúdo decifrado e invalida o provider; ao voltar, fecha até a Home.
 21. (Sprint 7) **Encaminhar gera novo `id` e novo arquivo físico por mensagem**;
     nenhum arquivo é referenciado por mais de uma Mensagem.
-22. (Sprint 7) **Ações em lote seguem a ordem de `position`**, nunca a ordem de
-    seleção (exceção: importação em lote, que segue a ordem do picker).
-23. (Sprint 7) **A seleção é descartada quando a conversa bloqueia**
-    (`_discardDecryptedContent`).
-24. (Sprint 7) **`appendMessages` é atômico por chamada**: ou todas as
-    mensagens entram, ou nenhuma e nenhum arquivo órfão fica em disco.
+22. (Sprint 7) **Ações em lote seguem a ordem de `position`**, exceto
+    importação em lote (segue a ordem do picker).
+23. (Sprint 7) **A seleção é descartada quando a conversa bloqueia**.
+24. (Sprint 7) **`appendMessages` é atômico por chamada**.
 25. (Sprint 7) **Nenhum temporário de compartilhamento sobrevive ao fluxo**:
-    share_tmp apagado no finally e varrido na abertura. Cache do
-    receive_sharing_intent apagado no finally/cancelamento do gate.
+    share_tmp apagado no finally e varrido na abertura.
 26. (Sprint 7) **Operações `*Many` com `IN (...)` processam em blocos de
-    `_sqlChunkSize` (500)**. Vale para `setMessageTagMany`,
-    `setMessageDateMany`, `deleteMessagesMany` e `getMessagesByIds`.
+    `_sqlChunkSize` (500)**.
 27. (Sprint 7) **`AppLockShield.isProtecting`** deve ser consultado (não
-    `armed`) em `LockOnBackground` e `ChatScreen.didChangeAppLifecycleState`;
-    cobre a corrida "Future retorna antes do `paused`" (share_plus/pickers).
+    `armed`) em `LockOnBackground` e `ChatScreen.didChangeAppLifecycleState`.
 28. (Sprint 7) **`AppLockShield.onGraceExpired`** dispara `lockAll()` se o app
     ficar em `paused` com o escudo armado além de `graceWindow` (2 min).
 29. (Sprint 9) **Visualizador resolve arquivo sempre via `MediaStorage.resolve`.**
 30. (Sprint 9) **`FileViewerScreen` fecha até a Home se a conversa protegida
     estiver bloqueada ao voltar do background.**
 31. (Sprint 9) **Vídeo/áudio nunca tocam em segundo plano.**
-32. (Sprint 9) **Visualizador é somente leitura; abrir app externo usa
-    `shield.run`.**
+32. (Sprint 9/10) **Visualizador é somente leitura; abrir app externo usa
+    `shield.run`.** Exceção Sprint 10: `ExternalViewerScreen` usa cópia em
+    `cache/open_with`, nunca no banco.
 33. (Sprint 9) **Playlist do swipe = anexos da conversa via
     `getAttachmentMessages`, em ordem de `position`; falha => só a mensagem
     tocada.**
 34. (Sprint 9) **Visualizador não abre rede (links/imagens de Markdown).**
+35. (Sprint 7) **`launchMode="singleTask"`** no AndroidManifest para
+    recebimento de shares; com onNewIntent tratado pelo MainActivity nativo.
+36. (Sprint 7) **`receive_sharing_intent` v1.8.0** — REVOGADO na Sprint 10;
+    substituído por MethodChannels nativos.
+37. (Sprint 9) **Swipe entre mídias travado enquanto há zoom.**
+38. (Sprint 10) `cache/open_with/<uuid>` apagada ao fechar o visualizador e
+    varrida na abertura.
+39. (Sprint 10) `cache/share_in/<uuid>` apagada no finally de cada fluxo e
+    varrida na abertura, antes do payload inicial.
+40. (Sprint 10) **ShareReceiverGate nunca fica preso**: finally antes de abrir
+    a ChatScreen (sem await); simultâneos vão para a fila.
+41. (Sprint 10) **Gate não descarta payload em paused.**
+42. (Sprint 10) **Legenda só é descartada se igual ao nome (com/sem extensão)
+    de um dos arquivos.**
+43. (Sprint 10) **`dispose()` não usa `ref`** (ChatScreen e gates).
+44. (Sprint 10) **`MainActivity` DEVE estender `FlutterFragmentActivity`**
+    (local_auth). Substituir por `FlutterActivity` quebra a biometria
+    (`isAvailable() => false`; `authenticate` falha).
+45. (Sprint 10) **Cópia de content:// é feita em thread de fundo** no
+    MainActivity (`copyOne`), para não travar a UI.
+46. (Sprint 10) **`ExternalViewerScreen` nunca grava a `Message` sintética**
+    no banco; `_save()` é o único caminho de persistência.
 
 --------------------------------------------------------------------------------
 9. PENDÊNCIAS E ALERTAS CONHECIDOS
 --------------------------------------------------------------------------------
 - Sprint 5/6/7: sem "esqueci a senha" (offline). Sem reset mágico.
-- Sprint 5: bytes de mídia em CLARO no filesystem (D7 aceito) — agravado ao
-  compartilhar para fora.
+- Sprint 5: bytes de mídia em CLARO no filesystem (D7 aceito).
 - Sprint 5: título da conversa em CLARO (necessário para RF06.1).
-- Sprint 6: feedback visual nas operações de senha na Home foi CANCELADO
-  (decisão de UX) — só há SnackBar de conclusão/erro.
+- Sprint 6: feedback visual nas operações de senha na Home CANCELADO.
 - Sprint 6: busca por texto é O(n) em Dart. FTS5 descartado (viola RF08).
 - Sprint 4: modo "Reordenar" pelo ⋮ é plano B ignorado.
-- Sprint 4: `MessageBubble.onLongPress` removido; o long-press é no
-  GestureDetector da linha.
 - RF06: prévia da última mensagem na Home — NÃO implementado.
-- Spec cita theme/app_theme.dart inexistente; diretório real tem services/,
-  search/, security/, utils/.
+- Spec cita theme/app_theme.dart inexistente.
 - Herdadas Sprint 2: progresso real de cópia, varredura de órfãos em media/,
-  player interno, seleção múltipla de anexos (agora feita na Sprint 7),
   remover line_diff_engine.dart.
 
---- Sprint 7 — novas pendências / alertas ---
-- **Checagem de espaço livre** antes de importar/encaminhar: NÃO implementada
-  (o plano menciona; exige dependência nova ou MethodChannel).
-- **Copiar mídia para clipboard**: fora do escopo (S7-6); copiar só texto.
-- **Encaminhar**: `forwardMessages` aceita `isCancelled`, mas a UI não expõe
-  cancelamento (operação rápida). Progresso granular por arquivo: não.
-- **Compartilhar para fora**: comportamento de texto/legenda e limites de
-  mídia variam por app de destino (testado em WhatsApp, Telegram, Instagram).
-- **Receber compartilhamento**: se o processo morrer com payload pendente,
-  aceita-se a perda; varredura de share_tmp na abertura cobre temporários de
-  saída (os de entrada são cache do SO).
-- **Arquivo aparece na share sheet do próprio Arquivo**: excluir exigiria
-  `EXTRA_EXCLUDE_COMPONENTS` (API 24+) — fora do escopo.
-- **Mover** (7.4b) e **Sharing Shortcuts**: evoluções futuras.
-- **iOS (Share Extension)**: fora do escopo.
+--- Sprint 7 — pendências / alertas (histórico) ---
+- Checagem de espaço livre antes de importar/encaminhar: NÃO implementada.
+- Copiar mídia para clipboard: fora do escopo (S7-6); copiar só texto.
+- Encaminhar: `forwardMessages` aceita `isCancelled`, mas a UI não expõe.
+- Compartilhar para fora: comportamento varia por app de destino.
+- iOS (Share Extension): fora do escopo.
 - **Build Android** (ver `BUILD_ANDROID_CHANGES.md`):
-  - Exceção por nome (`receive_sharing_intent` → JVM_1_8; resto → JVM_17) em
-    `android/build.gradle.kts` — manutenção ativa. Se o plugin migrar para
-    Java 17, remover a exceção.
-  - `kotlin.jvm.target.validation.mode=warning` em `gradle.properties` é rede
-    de segurança; remover para builds estritos.
-  - `launchMode="singleTop"` virou `"singleTask"` em `AndroidManifest.xml`
-    (o receive_sharing_intent espera instância única). Efeito leve no back
-    stack ao voltar de um share — testar os 3 estados.
-  - `receive_sharing_intent` v1.8.0 fixado (1.9.0 exige SDK 37 e Kotlin DSL).
-- **`_showMessageActions`**: removido (ações migraram para o ⋮ do AppBar em
-  seleção). `Editar texto` continua por tap no balão de texto; `Renomear` e
-  `Substituir` agora só via ⋮ em seleção.
-- **`AttachmentAction.videoGallery`**: removido (absorvido por `gallery`, que
-  aceita múltiplos). Se algum código externo referenciava, ajustar.
-- **`message_bubble.dart`**: `selectionMode` e `selected` são o contrato; o
-  `onMenuTap` proposto durante a 7.2a-fix **não** foi aplicado (o menu está no
-  AppBar).
-- `message_bubble.dart` e `message_details_sheet.dart` deixaram de importar
-  `open_filex`; só o `file_viewer_screen.dart` o usa agora.
-- Stack: `video_player` e `pdfrx` adicionados ao `pubspec.yaml`.
+  - `launchMode="singleTask"` no AndroidManifest; onNewIntent tratado.
+  - `kotlin.jvm.target.validation.mode=warning` — rede de segurança.
 
---- Sprint 9 — novas pendências / alertas ---
+--- Sprint 9 — pendências / alertas (histórico) ---
 - `message_bubble.dart` e `message_details_sheet.dart` não importam mais
   `open_filex`; só `file_viewer_screen.dart` o usa.
 - `pubspec.yaml`: `video_player`, `pdfrx`, `flutter_markdown_plus`,
   `flutter_highlight`, `flutter_svg`.
-- Visualizador não abre rede (links/imagens de Markdown) — invariante 34.
-- Playlist de swipe limitada a `getAttachmentMessages`; se a conversa for
-  muito grande, a consulta traz todos os anexos de uma vez (decifrados).
+- Visualizador não abre rede — invariante 34.
+- Playlist de swipe limitada a `getAttachmentMessages` (traz todos de uma vez).
+
+--- Sprint 10 — novas pendências / alertas ---
+- **BUILD**: `MainActivity` DEVE estender `FlutterFragmentActivity`
+  (local_auth). Substituir por `FlutterActivity` quebra a biometria
+  (`isAvailable() => false`; `authenticate` falha).
+- `receive_sharing_intent` removido do `pubspec.yaml`; a exceção de JVM 1.8
+  em `android/build.gradle.kts` é **código morto** (candidato a remoção).
+- **"Abrir com"**:
+  - sem progresso na cópia (content:// -> cache/open_with);
+  - `file://` restrito (Android N+);
+  - o app aparece na própria lista "Abrir em outro app" (sem
+    `EXTRA_EXCLUDE_COMPONENTS` — fora do escopo);
+  - `ExternalViewerScreen` não tem swipe entre mídias (é uma cópia única).
+- **Recebimento**:
+  - falha de cópia de um arquivo só vai para o log (não bloqueia os demais);
+  - legenda com vários nomes não é reconhecida (`_dropFilenameCaption` só
+    descarta se igual a um único nome);
+  - se o processo morrer com payload pendente, aceita-se a perda; varredura
+    de `cache/share_in` na abertura cobre o caso normal.
+- `android:enableOnBackInvokedCallback` não habilitado (aviso no log).
+- **Histórico**:
+  - "Nada para salvar" intermitente vinha do descarte por `paused` no gate
+    (removido na Sprint 10 — invariante 41);
+  - segundo compartilhamento ignorado vinha do `await` na ChatScreen preso no
+    gate (corrigido com fila — invariante 40).
+- `_showMessageActions` removido (ações migraram para o ⋮ do AppBar em
+  seleção). `Editar texto` continua por tap no balão de texto; `Renomear` e
+  `Substituir` agora só via ⋮ em seleção.
+- `AttachmentAction.videoGallery` removido (absorvido por `gallery`).
+- `message_bubble.dart`: `selectionMode` e `selected` são o contrato; o
+  `onMenuTap` proposto durante a 7.2a-fix **não** foi aplicado.
+- `message_bubble.dart` e `message_details_sheet.dart` deixaram de importar
+  `open_filex` (Sprint 9); `file_viewer_screen.dart` é o único consumidor
+  (mais `ExternalViewerScreen` na Sprint 10).
+- Stack: `video_player`, `pdfrx`, `flutter_markdown_plus`, `flutter_highlight`,
+  `flutter_svg`, `share_plus 12.0.2`, `local_auth` (Sprint 10).

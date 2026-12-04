@@ -33,19 +33,16 @@ class ShareReceiverGate extends ConsumerStatefulWidget {
   ConsumerState<ShareReceiverGate> createState() => _ShareReceiverGateState();
 }
 
-class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
-    with WidgetsBindingObserver {
+class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
   static const _receiver = ShareReceiver();
 
   StreamSubscription<SharedPayload>? _sub;
   bool _busy = false;
-  SharedPayload? _pending;
   final List<SharedPayload> _queue = [];
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _initial());
     _sub = _receiver.stream.listen(_onPayload);
   }
@@ -53,20 +50,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
   @override
   void dispose() {
     _sub?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && _pending != null) {
-      // Ainda não escolheu destino + app foi para background. Se o Z1
-      // re-bloquear, o payload perde sentido. Não é um bug descartar:
-      // evita conteúdo de terceiros em memória indefinidamente.
-      final payload = _pending!;
-      _pending = null;
-      unawaited(_receiver.cleanupFiles(payload));
-    }
   }
 
   Future<void> _initial() async {
@@ -76,7 +60,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
     _onPayload(payload);
   }
 
-    Future<void> _onPayload(SharedPayload payload) async {
+  Future<void> _onPayload(SharedPayload payload) async {
     if (!mounted || payload.isEmpty) return;
     if (_busy) {
       // Já tratando outro: guarda para processar em seguida (não descarta).
@@ -85,14 +69,12 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
     }
 
     _busy = true;
-    _pending = payload;
 
     String? chatId;
     try {
       chatId = await _process(payload);
     } finally {
       // Roda ANTES de abrir a ChatScreen, para o gate nunca ficar preso.
-      _pending = null;
       _busy = false;
       unawaited(_receiver.cleanupFiles(payload));
     }
@@ -101,9 +83,13 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
     if (chatId != null) {
       Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
       // Sem await: a rota fica aberta sem segurar o gate.
-      unawaited(Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ChatScreen(conversationId: chatId!),
-      )));
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(conversationId: chatId!),
+          ),
+        ),
+      );
     }
 
     if (_queue.isNotEmpty && mounted) {
@@ -116,12 +102,14 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
   Future<String?> _process(SharedPayload payload) async {
     // 1) Escolher destino.
     final destinationId = await Navigator.of(context, rootNavigator: true)
-        .push<String>(MaterialPageRoute(
-      builder: (_) => DestinationPickerScreen(
-        title: 'Salvar em',
-        subtitle: _subtitleFor(payload),
-      ),
-    ));
+        .push<String>(
+          MaterialPageRoute(
+            builder: (_) => DestinationPickerScreen(
+              title: 'Salvar em',
+              subtitle: _subtitleFor(payload),
+            ),
+          ),
+        );
     if (destinationId == null || !mounted) return null;
 
     // 2) Montar as mensagens: texto primeiro (S7-9), depois arquivos.
@@ -170,7 +158,10 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
 
     // Depois os arquivos, com tipo inferido por MIME.
     for (final f in payload.files) {
-      if (!await f.exists()) continue;
+      if (!await f.exists()) {
+        debugPrint('ShareReceiverGate: arquivo ausente: ${f.path}');
+        continue;
+      }
       final tipo = AttachmentService.inferType(f.path);
       items.add(
         NewMessage.arquivo(

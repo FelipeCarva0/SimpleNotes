@@ -54,11 +54,31 @@ class ShareReceiver {
     final failed = (raw['failed'] as int?) ?? 0;
     if (failed > 0) debugPrint('ShareReceiver: $failed arquivo(s) não copiados');
 
+     final cleanText = (text == null || text.isEmpty) ? null : text;
+
     return SharedPayload(
-      text: (text == null || text.isEmpty) ? null : text,
+      text: _dropFilenameCaption(cleanText, files),
       files: files,
     );
   }
+
+  /// Alguns apps (ex.: WhatsApp) mandam o nome do arquivo em EXTRA_TEXT como
+  /// legenda. Se o texto for só o nome de um dos arquivos, não é conteúdo.
+  static String? _dropFilenameCaption(String? text, List<File> files) {
+    if (text == null || files.isEmpty) return text;
+
+    String norm(String s) => s.trim().toLowerCase();
+    final t = norm(text);
+
+    for (final f in files) {
+      final base = p.basename(f.path);
+      if (t == norm(base) || t == norm(p.basenameWithoutExtension(base))) {
+        return null;
+      }
+    }
+    return text;
+  }
+  
 
   /// App frio: o que originou a abertura (ou null).
   Future<SharedPayload?> getInitialPayload() async {

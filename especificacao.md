@@ -1,6 +1,6 @@
 # Especificação da Aplicação — Arquivo
 
-**Versão:** 5.4
+**Versão:** 5.5
 **Plataforma:** Mobile (Flutter)
 
 > **Nota de versão (5.0 → 5.1) — decisões confirmadas:** (1) cada Mensagem
@@ -54,6 +54,21 @@
 > (HEIC, TIFF etc.) caem em "Abrir em outro app". **Nenhuma alteração de
 > schema** (continua v4) e nenhuma permissão nova; `INTERNET` continua
 > ausente no release. Foram acrescentados os invariantes 32–37.
+
+
+> **Nota de versão (5.4 → 5.5) — "Abrir com" e recebimento nativo:** o
+> Arquivo passa a aparecer na lista **"Abrir com"** do Android para
+> qualquer arquivo (RF14): o conteúdo é aberto direto no visualizador
+> interno, **sem salvar**, com opção de salvar em uma Conversa. O
+> **recebimento de compartilhamento** (RF12) deixa de usar o plugin
+> `receive_sharing_intent` e passa a ser feito pelo `MainActivity`, que
+> copia cada `content://` via `ContentResolver`. Isso corrige o erro de
+> permissão em arquivos do WhatsApp e arquivos de código/Markdown que
+> chegavam como texto. Compartilhamentos que chegam enquanto outro está em
+> andamento entram numa **fila**. Uma legenda que seja só o nome do arquivo
+> é descartada. **Nenhuma alteração de schema** (continua v4) e nenhuma
+> permissão nova; `INTERNET` continua ausente no release. Foram
+> acrescentados os invariantes 38–43 e alterado o 32.
 ---
 
 ## Visão geral
@@ -314,22 +329,34 @@ O Arquivo aparece na **share sheet do Android** de outros apps
 (`ACTION_SEND` e `ACTION_SEND_MULTIPLE`, cobrindo texto, imagem, vídeo,
 áudio, documentos e `*/*`).
 
+- O recebimento é feito pelo **`MainActivity`** (canal `arquivo/share_in`),
+  que copia cada arquivo de `EXTRA_STREAM`/`clipData` para
+  `cache/share_in/<uuid>/<nome>` via `ContentResolver`, em segundo plano.
+  O tipo do anexo é inferido pela **extensão do arquivo copiado**, não pelo
+  MIME declarado pelo app de origem.
 - Ao receber um payload:
   - Texto (se houver) vira uma **mensagem de texto primeiro**; os arquivos
-    viram anexos **depois** (ordem de seleção do app de origem).
+    viram anexos **depois**. **Exceção:** se houver arquivos e o texto for
+    apenas o nome de um deles (legenda automática, como no WhatsApp), o
+    texto é descartado. Qualquer outro texto é mantido.
   - O app pede a **Conversa de destino** (mesmo picker do RF11a, com busca
     e "Nova conversa"). Se o destino for protegido e não desbloqueado, pede
     a senha.
   - As mensagens entram pela mesma primitiva de inserção em lote
     (`appendMessages`), com progresso e cancelamento análogos ao RF10.
   - Ao final, o app **abre a Conversa de destino**.
-- **Cancelar** o picker descarta o payload e limpa o cache do plugin.
-- **App em segundo plano** com o picker aberto: o payload é **descartado**
-  (não se mantém conteúdo de terceiros em memória indefinidamente).
 - **Morte do processo** com payload pendente: aceita-se a perda; o usuário
   refaz o compartilhamento.
 - Nenhuma permissão nova de runtime é exigida. O app de release **não**
   declara `INTERNET` (RNF01).
+- **Fila:** um compartilhamento que chega enquanto outro está sendo tratado
+  é enfileirado e processado em seguida (nunca descartado). A `ChatScreen`
+  de destino é aberta **sem** segurar o gate, então um novo compartilhamento
+  é aceito mesmo com a conversa anterior ainda aberta.
+- **Segundo plano com o seletor aberto:** o payload **não** é mais
+  descartado (revisão da regra anterior). As cópias ficam no cache privado
+  do app e são apagadas ao fim do fluxo (salvar ou cancelar) e varridas na
+  abertura.
 
 ### RF13 (novo em 5.4) — Visualização interna de anexos
 Tocar em um anexo (balão de mídia/arquivo ou botão "Abrir arquivo" dos
@@ -366,6 +393,25 @@ detalhes) abre o **visualizador interno**:
 - O tipo de visualizador é decidido pela **extensão do arquivo físico**
   (`arquivoPath`), não pelo nome de exibição (editável) nem pelo MIME
   (cifrado em conversa protegida).
+
+
+### RF14 (novo em 5.5) — "Abrir com"
+O Arquivo declara filtros `ACTION_VIEW` (`content://` e `file://`, com
+`*/*`; e `content://` sem tipo), aparecendo como opção de visualização em
+outros apps (gerenciador de arquivos, e-mail, mensageiros).
+
+- O `MainActivity` copia o conteúdo para `cache/open_with/<uuid>/<nome>`
+  em segundo plano e entrega o caminho ao Dart (canal `arquivo/open_with`).
+  Se o app de origem não informar extensão, ela é deduzida do MIME.
+- O arquivo abre no **visualizador interno** (`ExternalViewerScreen`),
+  reaproveitando os mesmos viewers do RF13, **sem ser gravado**. Não há
+  swipe entre mídias (não pertence a nenhuma Conversa).
+- Ações: **Salvar em uma Conversa** (escolhe o destino com
+  `DestinationPickerScreen`, grava via `appendMessages` e abre a Conversa)
+  e **Abrir em outro app**.
+- A cópia temporária é apagada ao fechar o visualizador e varrida na
+  abertura do app.
+- Funciona com o app frio e aberto (`onNewIntent`).
 ---
 
 ## Requisitos não funcionais
@@ -506,8 +552,9 @@ seguintes (numeração contínua):
 31. Desativar biometria = `BiometricUnlock.disable` (só apaga o cofre
     paralelo); não toca em `senhaHash`/`salt`/`protegidoPorSenha` nem
     recifra nada.
-32. O visualizador **sempre** resolve o arquivo via `MediaStorage.resolve`;
-    nunca usa caminho absoluto vindo de fora do banco.
+32. O visualizador de anexos resolve o arquivo via `MediaStorage.resolve`.
+    A única exceção é o `ExternalViewerScreen` (RF14), que usa uma cópia em
+    `cache/open_with`; esse arquivo nunca é referenciado pelo banco.
 33. O `FileViewerScreen` observa o ciclo de vida: ao `resumed`, se a
     Conversa é protegida e não está mais desbloqueada, fecha até a Home
     (`popUntil(isFirst)`).
@@ -520,6 +567,22 @@ seguintes (numeração contínua):
     `position`. Se a montagem falhar, abre só a mensagem tocada.
 37. O visualizador não abre conexão de rede: links de Markdown não são
     abertos e imagens remotas não são baixadas.
+38. `cache/open_with/<uuid>` é apagada ao fechar o `ExternalViewerScreen`
+    (apenas se o pai da pasta for `open_with`) e toda a pasta é varrida na
+    abertura do app.
+39. `cache/share_in/<uuid>` é apagada no `finally` de cada fluxo de
+    recebimento (salvar, cancelar ou falhar) e toda a pasta é varrida na
+    abertura do app, **antes** de ler o payload inicial.
+40. O `ShareReceiverGate` nunca fica preso: o `finally` roda antes de abrir
+    a `ChatScreen` (aberta sem `await`). Payloads simultâneos entram numa
+    fila e são processados em ordem.
+41. O gate **não** apaga o payload por causa de `paused`; a limpeza é só a
+    do invariante 39.
+42. Uma legenda de compartilhamento só é descartada se, normalizada
+    (sem maiúsculas, com ou sem extensão), for igual ao nome de um dos
+    arquivos recebidos.
+43. `dispose()` de qualquer `State` não usa `ref` (Riverpod 2.x lança
+    exceção); dependências necessárias são guardadas no `initState`.
 
 ---
 
@@ -562,9 +625,11 @@ seguintes (numeração contínua):
   (novo em 5.2); barra de seleção do `SearchResultsScreen` continua
   funcionando
 - **Compartilhar para fora:** `share_plus` (novo em 5.2)
-- **Receber compartilhamento:** `receive_sharing_intent` (Android; novo em
-  5.2) — fixado em 1.8.0; 1.9+ exige SDK 37 e Kotlin DSL (ver seção de
-  compatibilidade de build abaixo)
+- **Recebimento de compartilhamento e "Abrir com" (5.5):** código nativo
+  próprio no `MainActivity` (Kotlin), com dois `MethodChannel`
+  (`arquivo/share_in`, `arquivo/open_with`); `ContentResolver` para copiar
+  `content://` em thread de fundo. O plugin `receive_sharing_intent` foi
+  removido.
 - **Escudo de auto-bloqueio:** `AppLockShield` (novo em 5.2) — timer de
   graça de 2 min, `WidgetsBindingObserver`
 - **Criptografia:** `cryptography`/`encrypt` (AES-256-GCM) + derivação de
@@ -596,7 +661,7 @@ lib/
 ├── app.dart                      # MaterialApp, theme, routes;
 │                                 # home: LockOnBackground >
 │                                 #   LostCaptureGate > ShareReceiverGate >
-│                                 #   HomeScreen
+│                                 #   OpenWithGate > HomeScreen
 │
 ├── database/
 │   ├── app_database.dart         # drift instance, migrations,
@@ -626,7 +691,8 @@ lib/
 ├── services/
 │   ├── attachment_service.dart   # pickers (unitários e múltiplos)
 │   ├── share_service.dart        # novo em 5.2 — share sheet + share_tmp
-│   └── share_receiver.dart       # novo em 5.2 — recepção de SEND
+│   ├── open_with_receiver.dart   # novo em 5.5 — canal arquivo/open_with
+│   └── share_receiver.dart       # reescrito em 5.5 — canal arquivo/share_in
 │
 ├── search/
 │   ├── message_filter.dart
@@ -646,7 +712,7 @@ lib/
 │   ├── tags_screen.dart
 │   ├── search_results_screen.dart
 │   ├── destination_picker_screen.dart  # novo em 5.2 — escolha de destino
-│   └── file_viewer_screen.dart   # novo em 5.4 — openFileViewer(), PageView
+│   └── file_viewer_screen.dart   # + ExternalViewerScreen (5.5)
 │
 ├── widgets/
 │   ├── message_bubble.dart       # balão (com selectionMode a partir de 5.2)
@@ -666,6 +732,7 @@ lib/
 │   ├── lock_on_background.dart   # Z1 (Sprint 6), consulta AppLockShield
 │   ├── lost_capture_gate.dart    # recuperação de captura; + cleanupOrphans
 │   ├──share_receiver_gate.dart  # novo em 5.2 — recebe SEND
+│   ├── open_with_gate.dart       # novo em 5.5 — abre ExternalViewerScreen
 │   └── file_viewers.dart         # novo em 5.4 — Image/Svg/Media/Pdf/Text/
 │                                 #   Markdown/Csv/Unsupported
 │
@@ -676,72 +743,34 @@ lib/
 └── theme/
     └── app_theme.dart            # (a spec cita; diretório real não tem —
                                   #  ver pendências do mapa.txt)
+
+android/app/src/main/kotlin/com/example/simple_notes/
+│   └── MainActivity.kt           # canais, onNewIntent, copyOne()
 ```
 
 ---
 
 ## Compatibilidade de build (Android)
 
-O `receive_sharing_intent` (v1.8.0) declara JVM target 1.8 no próprio
-`build.gradle`, conflitando com o Kotlin 17/21 do projeto. Foi necessário:
-
-- `android/build.gradle.kts` (raiz): forçar `JVM_1_8` **só** para
-  `receive_sharing_intent` e `JVM_17` para o resto, via
-  `tasks.withType<KotlinCompile>().configureEach { compilerOptions { ... } }`.
-- `android/gradle.properties`:
-  `kotlin.jvm.target.validation.mode=warning` (rede de segurança).
-- `AndroidManifest.xml`: `android:launchMode="singleTask"` (o plugin espera
-  instância única para entregar o intent novo quando o app está aberto/em
-  segundo plano) e `intent-filter` para `ACTION_SEND`/`ACTION_SEND_MULTIPLE`.
-- `share_receiver.dart`: `ReceiveSharingIntent.instance.reset()` após
-  `getInitialPayload()` (evita reentregar o mesmo payload na próxima
-  abertura).
-
-Detalhes em `BUILD_ANDROID_CHANGES.md`. Essas decisões são de build e
-**não** fazem parte do escopo funcional da spec; ficam registradas aqui só
-para rastreabilidade.
-
+- `MainActivity` **deve estender `FlutterFragmentActivity`** (não
+  `FlutterActivity`): o `local_auth` (biometria) exige isso. Trocar a
+  classe desativa o desbloqueio biométrico.
+- `AndroidManifest.xml`: `launchMode="singleTask"`; `intent-filter` de
+  `SEND`/`SEND_MULTIPLE` e, novos em 5.5, dois de `VIEW` (um com
+  `scheme content|file` + `mimeType */*`, outro só com `scheme content`).
+- O plugin `receive_sharing_intent` foi removido; a exceção de JVM 1.8 por
+  nome em `android/build.gradle.kts` não casa mais com nada e pode ser
+  apagada (`JVM_17` para todos). `kotlin.jvm.target.validation.mode=warning`
+  pode ser revisto.
 ---
 
-## Pendências e limitações conhecidas (v5.4)
+## Pendências e limitações conhecidas (v5.5)
 
-- Sem "esqueci a senha" (offline) e sem reset mágico.
-- Mídias em **claro** no filesystem (D7) — agravado ao compartilhar para
-  fora.
-- Título da Conversa em claro (necessário para RF06.1).
-- Compartilhamento para fora: comportamento de texto/legenda e limites de
-  mídia variam por app de destino.
-- Recebimento: o Arquivo aparece na share sheet do próprio Arquivo (excluir
-  exigiria `EXTRA_EXCLUDE_COMPONENTS`, API 24+ — fora do escopo).
-- **Morte do processo** com payload de recepção pendente: aceita-se a
-  perda; o usuário refaz o compartilhamento. Temporários de saída são
-  varridos na abertura.
-- **Checagem de espaço livre** antes de importar/encaminhar: prevista no
-  plano, não implementada (exige dependência nova ou `MethodChannel`).
-- **Copiar mídia** para a área de transferência: fora do escopo (copiar é
-  só texto — S7-6).
-- **"Mover"** (encaminhar + excluir origem) e **Sharing Shortcuts**:
-  evoluções futuras.
-- **iOS** (Share Extension): fora do escopo.
-- **Exceção por nome** no `build.gradle.kts` (`receive_sharing_intent` →
-  JVM 1.8): manutenção ativa — se o plugin migrar para Java 17, remover a
-  exceção.
-  - **Troca de senha × biometria (v5.3):** trocar a senha re-cifra os
-  metadados com a chave nova; o enrolamento biométrico continua com a
-  chave antiga e fica **inválido** até o usuário reconfigurar. Efeito
-  esperado: próxima abertura com biometria cai em senha. Correção
-  planejada para a v5.3.1 (re-enrolar automaticamente após a troca).
-- **`destination_picker_screen` (v5.3):** o sensor biométrico abre
-  **sobre** o picker de destino. Funcional; ajuste de UX fica para a
-  v5.3.1 se incomodar.
-- **`UnlockOutcome.wrongPassword` (v5.3):** valor reservado; o fluxo
-  nunca o retorna. Candidato a remoção na v5.3.1.
-- **PPT/PPTX/ODP**: decisão de produto — abrem apenas em app externo.
-- **HEIC/HEIF e TIFF**: vão para o fallback externo.
-- **avi/mov** podem não reproduzir (depende dos codecs do aparelho).
-- **CSV**: larguras das colunas vêm de uma amostra de 200 linhas; leitura
-  só em UTF-8 (Latin-1/Windows-1252 mostra `�`); rolagem diagonal pode ser
-  pouco fluida.
-- **Destaque de sintaxe**: `flutter_highlight` está sem manutenção; ids de
-  linguagem ajustáveis em `_codeLanguages`.
-- **Autoplay** de vídeo/áudio ao abrir ou trocar de página.
+- **"Abrir com"**: a cópia usa espaço temporário igual ao arquivo e não há
+  indicador de progresso; `file://` é restrito pelo Android 7+; o Arquivo
+  aparece na própria lista "Abrir em outro app".
+- **Recebimento**: arquivo que falhar na cópia é ignorado e só aparece no
+  log; legenda com vários nomes concatenados não é reconhecida como nome de
+  arquivo.
+- `android:enableOnBackInvokedCallback` não habilitado (aviso no log);
+  habilitar exige testar o `PopScope`.

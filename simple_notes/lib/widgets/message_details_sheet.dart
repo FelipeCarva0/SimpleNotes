@@ -4,7 +4,6 @@ import '../screens/file_viewer_screen.dart';
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../models/tag.dart';
-import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
 import 'tag_chip.dart';
 
