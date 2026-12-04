@@ -1,0 +1,44 @@
+E/flutter (28415): <asynchronous suspension>
+E/flutter (28415): #11     _BufferingStreamSubscription.resume (dart:async/stream_impl.dart:215:3)
+E/flutter (28415): <asynchronous suspension>
+E/flutter (28415): 
+E/flutter (28415): [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: 'package:flutter/src/widgets/framework.dart': Failed assertion: line 5340 pos 12: '_lifecycleState != _ElementLifecycle.defunct': is not true.
+E/flutter (28415): #0      _AssertionError._doThrowNew (dart:core-patch/errors_patch.dart:67:4)
+E/flutter (28415): #1      _AssertionError._throwNew (dart:core-patch/errors_patch.dart:49:5)
+E/flutter (28415): #2      Element.markNeedsBuild (package:flutter/src/widgets/framework.dart:5340:12)
+E/flutter (28415): #3      State.setState (package:flutter/src/widgets/framework.dart:1219:15)
+E/flutter (28415): #4      _ChatScreenState._onPage (package:simple_notes/screens/chat_screen.dart:239:5)
+E/flutter (28415): #5      _RootZone.runUnaryGuarded (dart:async/zone.dart:891:10)
+E/flutter (28415): #6      _BufferingStreamSubscription._sendData (dart:async/stream_impl.dart:381:11)
+E/flutter (28415): #7      _BufferingStreamSubscription._add (dart:async/stream_impl.dart:312:7)
+E/flutter (28415): #8      _SyncBroadcastStreamController._sendData (dart:async/broadcast_stream_controller.dart:385:25)
+E/flutter (28415): #9      _BroadcastStreamController.add (dart:async/broadcast_stream_controller.dart:257:5)
+E/flutter (28415): #10     Stream.asyncMap.<anonymous closure>.add (dart:async/stream.dart:823:20)
+E/flutter (28415): <asynchronous suspension>
+E/flutter (28415): #11     _BufferingStreamSubscription.resume (dart:async/stream_impl.dart:215:3)
+E/flutter (28415): <asynchronous suspension>
+E/flutter (28415): 
+E/flutter (28415): [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: 'package:flutter/src/widgets/framework.dart': Failed assertion: line 5340 pos 12: '_lifecycleState != _ElementLifecycle.defunct': is not true.
+E/flutter (28415): #0      _AssertionError._doThrowNew (dart:core-patch/errors_patch.dart:67:4)
+E/flutter (28415): #1      _AssertionError._throwNew (dart:core-patch/errors_patch.dart:49:5)
+E/flutter (28415): #2      Element.markNeedsBuild (package:flutter/src/widgets/framework.dart:5340:12)
+E/flutter (28415): #3      State.setState (package:flutter/src/widgets/framework.dart:1219:15)
+E/flutter (28415): #4      _ChatScreenState._onPage (package:simple_notes/screens/chat_screen.dart:239:5)
+E/flutter (28415): #5      _RootZone.runUnaryGuarded (dart:async/zone.dart:891:10)
+E/flutter (28415): #6      _BufferingStreamSubscription._sendData (dart:async/stream_impl.dart:381:11)
+E/flutter (28415): #7      _BufferingStreamSubscription._add (dart:async/stream_impl.dart:312:7)
+E/flutter (28415): #8      _SyncBroadcastStreamController._sendData (dart:async/broadcast_stream_controller.dart:385:25)
+E/flutter (28415): #9      _BroadcastStreamController.add (dart:async/broadcast_stream_controller.dart:257:5)
+E/flutter (28415): #10     Stream.asyncMap.<anonymous closure>.add (dart:async/stream.dart:823:20)
+E/flutter (28415): <asynchronous suspension>
+E/flutter (28415): #11     _BufferingStreamSubscription.resume (dart:async/stream_impl.dart:215:3)
+E/flutter (28415): <asynchronous suspension>
+E/flutter (28415): 
+Another exception was thrown: Bad state: Cannot use "ref" after the widget was disposed.
+Another exception was thrown: 'package:flutter/src/widgets/framework.dart': Failed
+assertion: line 2168 pos 12: '_elements.contains(element)': is not true.
+Another exception was thrown: 'package:flutter/src/widgets/framework.dart': Failed
+assertion: line 2168 pos 12: '_elements.contains(element)': is not true.
+------------------------------------------------------------------------
+
+O desbloqueio por biometria parou de funcionar.

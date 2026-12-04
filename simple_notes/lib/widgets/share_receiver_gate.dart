@@ -40,6 +40,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
   StreamSubscription<SharedPayload>? _sub;
   bool _busy = false;
   SharedPayload? _pending;
+  final List<SharedPayload> _queue = [];
 
   @override
   void initState() {
@@ -75,64 +76,76 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
     _onPayload(payload);
   }
 
-  Future<void> _onPayload(SharedPayload payload) async {
+    Future<void> _onPayload(SharedPayload payload) async {
     if (!mounted || payload.isEmpty) return;
     if (_busy) {
-      // Já estamos tratando um payload. Ignora (o usuário refaz).
-      unawaited(_receiver.cleanupFiles(payload));
+      // Já tratando outro: guarda para processar em seguida (não descarta).
+      _queue.add(payload);
       return;
     }
 
     _busy = true;
     _pending = payload;
 
+    String? chatId;
     try {
-      // 1) Escolher destino.
-      final destinationId = await Navigator.of(context, rootNavigator: true)
-          .push<String>(
-            MaterialPageRoute(
-              builder: (_) => DestinationPickerScreen(
-                title: 'Salvar em',
-                subtitle: _subtitleFor(payload),
-              ),
-            ),
-          );
-      if (destinationId == null || !mounted) return;
-
-      // 2) Montar as mensagens: texto primeiro (S7-9), depois arquivos.
-      final items = await _buildItems(payload);
-      if (items.isEmpty) {
-        _showSnack('Nada para salvar.');
-        return;
-      }
-
-      // 3) Inserir no destino.
-      final repo = ref.read(conversationRepositoryProvider);
-      try {
-        await repo.appendMessages(destinationId, items);
-      } catch (e) {
-        debugPrint('Falha ao salvar compartilhamento: $e');
-        _showSnack('Não foi possível salvar o conteúdo compartilhado.');
-        return;
-      }
-      if (!mounted) return;
-
-      // 4) Ir para o destino.
-      final destConv = await repo.getById(destinationId);
-      if (!mounted || destConv == null) return;
-
-      Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ChatScreen(conversationId: destinationId),
-        ),
-      );
+      chatId = await _process(payload);
     } finally {
+      // Roda ANTES de abrir a ChatScreen, para o gate nunca ficar preso.
       _pending = null;
       _busy = false;
       unawaited(_receiver.cleanupFiles(payload));
     }
+    if (!mounted) return;
+
+    if (chatId != null) {
+      Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+      // Sem await: a rota fica aberta sem segurar o gate.
+      unawaited(Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ChatScreen(conversationId: chatId!),
+      )));
+    }
+
+    if (_queue.isNotEmpty && mounted) {
+      unawaited(_onPayload(_queue.removeAt(0)));
+    }
+  }
+
+  /// Escolhe o destino e grava as mensagens. Devolve o id da conversa de
+  /// destino, ou null se cancelou/falhou.
+  Future<String?> _process(SharedPayload payload) async {
+    // 1) Escolher destino.
+    final destinationId = await Navigator.of(context, rootNavigator: true)
+        .push<String>(MaterialPageRoute(
+      builder: (_) => DestinationPickerScreen(
+        title: 'Salvar em',
+        subtitle: _subtitleFor(payload),
+      ),
+    ));
+    if (destinationId == null || !mounted) return null;
+
+    // 2) Montar as mensagens: texto primeiro (S7-9), depois arquivos.
+    final items = await _buildItems(payload);
+    if (items.isEmpty) {
+      _showSnack('Nada para salvar.');
+      return null;
+    }
+
+    // 3) Inserir no destino.
+    final repo = ref.read(conversationRepositoryProvider);
+    try {
+      await repo.appendMessages(destinationId, items);
+    } catch (e) {
+      debugPrint('Falha ao salvar compartilhamento: $e');
+      _showSnack('Não foi possível salvar o conteúdo compartilhado.');
+      return null;
+    }
+    if (!mounted) return null;
+
+    // 4) Confirma que o destino ainda existe.
+    final destConv = await repo.getById(destinationId);
+    if (!mounted || destConv == null) return null;
+    return destinationId;
   }
 
   String _subtitleFor(SharedPayload p) {
