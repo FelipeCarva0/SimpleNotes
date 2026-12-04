@@ -1,83 +1,106 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
-/// Sprint 7 (7.6) — payload recebido de outro app.
-///
-/// Normaliza o que o `receive_sharing_intent` entrega (texto único +
-/// arquivos do cache do plugin) em um formato estável que o
-/// [ShareReceiverGate] entende.
+/// Payload recebido de outro app (texto + arquivos já copiados para
+/// `cache/share_in/<uuid>/`).
 class SharedPayload {
   final String? text;
   final List<File> files;
 
   const SharedPayload({this.text, this.files = const []});
 
-  bool get isEmpty => (text == null || text!.isEmpty) && files.isEmpty;
+  bool get isEmpty => (text == null || text!.trim().isEmpty) && files.isEmpty;
 }
 
-/// Encapsula o `ReceiveSharingIntent`. Duas entradas:
-/// - [getInitialPayload] → chamar no app start (app frio).
-/// - [stream] → escutar em `initState` (app aberto).
+/// Recebe ACTION_SEND / ACTION_SEND_MULTIPLE pelo `MainActivity` (canal
+/// `arquivo/share_in`). O Android copia cada `content://` via
+/// ContentResolver, então funciona com qualquer app de origem (WhatsApp
+/// etc.) e o tipo é decidido pelo que veio em EXTRA_STREAM, não pelo MIME
+/// declarado.
 ///
-/// Os arquivos entregues ficam no cache do plugin; **o chamador** deve
-/// apagá-los depois de copiá-los para o storage (via
-/// [cleanupFiles]). O gate faz isso no `finally`.
+/// O chamador deve apagar as cópias com [cleanupFiles] (o gate faz isso).
 class ShareReceiver {
   const ShareReceiver();
 
+  static const _channel = MethodChannel('arquivo/share_in');
+  static final _controller = StreamController<SharedPayload>.broadcast();
+  static bool _wired = false;
+
+  static void _wire() {
+    if (_wired) return;
+    _wired = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'onShare') return;
+      final payload = _parse(call.arguments);
+      if (payload != null && !payload.isEmpty) _controller.add(payload);
+    });
+  }
+
+  static SharedPayload? _parse(Object? raw) {
+    if (raw is! Map) return null;
+
+    final text = (raw['text'] as String?)?.trim();
+    final files = <File>[];
+    final rawFiles = raw['files'];
+    if (rawFiles is List) {
+      for (final f in rawFiles) {
+        if (f is Map && f['path'] is String) files.add(File(f['path'] as String));
+      }
+    }
+    final failed = (raw['failed'] as int?) ?? 0;
+    if (failed > 0) debugPrint('ShareReceiver: $failed arquivo(s) não copiados');
+
+    return SharedPayload(
+      text: (text == null || text.isEmpty) ? null : text,
+      files: files,
+    );
+  }
+
+  /// App frio: o que originou a abertura (ou null).
   Future<SharedPayload?> getInitialPayload() async {
+    _wire();
     try {
-      final items = await ReceiveSharingIntent.instance.getInitialMedia();
-      if (items.isEmpty) return null;
-      final payload = _fromSharedMedia(items);
-      // Impede que o mesmo compartilhamento frio seja entregue novamente na
-      // próxima leitura do plugin após a navegação do app.
-      await ReceiveSharingIntent.instance.reset();
-      return payload;
+      final raw = await _channel.invokeMethod<Object>('getInitialShare');
+      return _parse(raw);
     } catch (e) {
       debugPrint('ShareReceiver.getInitialPayload: $e');
       return null;
     }
   }
 
+  /// App aberto: novos compartilhamentos.
   Stream<SharedPayload> get stream {
-    return ReceiveSharingIntent.instance.getMediaStream().map(_fromSharedMedia);
+    _wire();
+    return _controller.stream;
   }
 
-  /// Apaga os arquivos do cache do plugin. Best-effort.
+  /// Apaga as cópias (a pasta `share_in/<uuid>` de cada arquivo). Best-effort.
   Future<void> cleanupFiles(SharedPayload payload) async {
     for (final f in payload.files) {
       try {
-        if (await f.exists()) await f.delete();
-      } catch (_) {
-        /* ignora */
-      }
+        final dir = f.parent;
+        if (p.basename(p.dirname(dir.path)) == 'share_in') {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        } else if (await f.exists()) {
+          await f.delete();
+        }
+      } catch (_) {/* ignora */}
     }
   }
 
-  SharedPayload _fromSharedMedia(List<SharedMediaFile> items) {
-    String? text;
-    final files = <File>[];
-    for (final m in items) {
-      // Textos e URLs são preservados como texto da mensagem; o modelo não
-      // cria um tipo de anexo separado para links recebidos.
-      if (m.type == SharedMediaType.text) {
-        final t = m.path.trim();
-        if (t.isNotEmpty) text = (text == null) ? t : '$text\n$t';
-      } else if (m.type == SharedMediaType.url) {
-        final t = m.path.trim();
-        // content:// e file:// vêm de "Abrir com" (ACTION_VIEW): quem trata é o
-        // OpenWithGate. Aqui só entram links de texto.
-        if (t.startsWith('content://') || t.startsWith('file://')) continue;
-        if (t.isNotEmpty) text = (text == null) ? t : '$text\n$t';
-      } else {
-        // image, video, file — todos têm `path` no cache do plugin.
-        final f = File(m.path);
-        files.add(f);
-      }
+  /// Varre sobras de execuções anteriores (processo morto no meio).
+  /// Chamar ANTES de [getInitialPayload].
+  Future<void> sweep() async {
+    try {
+      final tmp = await getTemporaryDirectory();
+      final dir = Directory(p.join(tmp.path, 'share_in'));
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (e) {
+      debugPrint('ShareReceiver.sweep: $e');
     }
-    return SharedPayload(text: text, files: files);
   }
 }

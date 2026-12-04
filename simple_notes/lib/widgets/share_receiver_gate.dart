@@ -8,7 +8,6 @@ import '../screens/destination_picker_screen.dart';
 import '../services/attachment_service.dart';
 import '../services/share_receiver.dart';
 
-
 /// Sprint 7 (7.6) — recebe compartilhamento de outros apps.
 ///
 /// Envolve a Home em `app.dart`. Escuta o `receive_sharing_intent`:
@@ -70,6 +69,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
   }
 
   Future<void> _initial() async {
+    await _receiver.sweep();
     final payload = await _receiver.getInitialPayload();
     if (payload == null || payload.isEmpty || !mounted) return;
     _onPayload(payload);
@@ -89,12 +89,14 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
     try {
       // 1) Escolher destino.
       final destinationId = await Navigator.of(context, rootNavigator: true)
-          .push<String>(MaterialPageRoute(
-        builder: (_) => DestinationPickerScreen(
-          title: 'Salvar em',
-          subtitle: _subtitleFor(payload),
-        ),
-      ));
+          .push<String>(
+            MaterialPageRoute(
+              builder: (_) => DestinationPickerScreen(
+                title: 'Salvar em',
+                subtitle: _subtitleFor(payload),
+              ),
+            ),
+          );
       if (destinationId == null || !mounted) return;
 
       // 2) Montar as mensagens: texto primeiro (S7-9), depois arquivos.
@@ -121,9 +123,11 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
 
       Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
       if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ChatScreen(conversationId: destinationId),
-      ));
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(conversationId: destinationId),
+        ),
+      );
     } finally {
       _pending = null;
       _busy = false;
@@ -155,13 +159,15 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate>
     for (final f in payload.files) {
       if (!await f.exists()) continue;
       final tipo = AttachmentService.inferType(f.path);
-      items.add(NewMessage.arquivo(
-        tipo: tipo,
-        arquivo: f,
-        nomeOriginal: f.uri.pathSegments.isNotEmpty
-            ? f.uri.pathSegments.last
-            : 'arquivo',
-      ));
+      items.add(
+        NewMessage.arquivo(
+          tipo: tipo,
+          arquivo: f,
+          nomeOriginal: f.uri.pathSegments.isNotEmpty
+              ? f.uri.pathSegments.last
+              : 'arquivo',
+        ),
+      );
     }
 
     return items;
