@@ -24,7 +24,9 @@ import '../search/message_filter.dart';
 import '../models/conversation.dart';
 import 'search_results_screen.dart';
 import '../providers/security_providers.dart';
+import '../utils/envelope_tree.dart';
 import '../widgets/tag_picker_many_sheet.dart';
+import '../widgets/envelope_picker_sheet.dart';
 import '../repositories/new_message.dart';
 import 'destination_picker_screen.dart';
 import '../repositories/conversation_repository.dart';
@@ -63,7 +65,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   final Set<_ItemProbeState> _probes = {};
   bool _moveActive = false;
   String? _moveId;
+  Set<String>? _moveSelectedIds;
   final ValueNotifier<_MoveVisual?> _move = ValueNotifier(null);
+  final Map<String, GlobalKey> _envelopeTargetKeys = {};
   final _scrollOffsetController = ScrollOffsetController();
   Timer? _autoScrollTimer;
   Offset? _lastPointer;
@@ -96,6 +100,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _locked = false;
   List<Message> _envelopePath = const [];
   bool _initialNavigationStarted = false;
+  List<EnvelopeLocation>? _envelopeUndoLocations;
   final _positionsListener = ItemPositionsListener.create();
 
   void _enterSelection(Message message) {
@@ -189,6 +194,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _pageSub?.cancel();
     _countSub?.cancel();
     if (!mounted) return;
+    _envelopeUndoLocations = null;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ref.invalidate(messagesStreamProvider(widget.conversationId));
     setState(() {
       _locked = true;
@@ -275,6 +282,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _ids
         ..clear()
         ..addAll(sorted.map((m) => m.id));
+      _envelopeTargetKeys.removeWhere((id, _) => !_ids.contains(id));
       _preloading = false;
       _paginationReady =
           true; // só depois da 1ª emissão (evita o "vazio" falso)
@@ -730,7 +738,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Onde a mensagem em movimento cairia com o dedo em [globalY]:
   /// índice final e Y (global) da linha de inserção.
-  _Drop? _computeDrop(double globalY, List<Message> messages) {
+  _Drop? _computeDrop(Offset global, List<Message> messages) {
+    for (final envelope in messages) {
+      if (envelope.tipo != MessageType.envelope) continue;
+      final renderObject = _envelopeTargetKeys[envelope.id]?.currentContext
+          ?.findRenderObject();
+      if (renderObject is! RenderBox ||
+          !renderObject.attached ||
+          !renderObject.hasSize) {
+        continue;
+      }
+      final rect = renderObject.localToGlobal(Offset.zero) & renderObject.size;
+      final center = Rect.fromCenter(
+        center: rect.center,
+        width: rect.width * 0.8,
+        height: rect.height * 0.8,
+      );
+      if (center.contains(global)) {
+        return _Drop(envelopeTargetId: envelope.id);
+      }
+    }
+
     final movedIdx = messages.indexWhere((m) => m.id == _moveId);
     if (movedIdx < 0) return null;
 
@@ -744,7 +772,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // Mensagens mais antigas que as montadas estão acima da tela.
     var s = minRendered - (movedIdx < minRendered ? 1 : 0);
     for (final e in rects.entries) {
-      if (e.value.center.dy < globalY) s++;
+      if (e.value.center.dy < global.dy) s++;
     }
 
     // Posição "t" na lista SEM a mensagem movida -> índice cronológico.
@@ -767,11 +795,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final area = _listAreaKey.currentContext?.findRenderObject();
     if (area is! RenderBox || !area.hasSize) return;
 
-    final drop = _computeDrop(global.dy, messages);
+    final drop = _computeDrop(global, messages);
     if (drop == null) return;
 
-    // Vibração curta a cada novo ponto de inserção (não na primeira medição).
-    if (_lastDropIndex != null && _lastDropIndex != drop.index) {
+    final previousTarget = _move.value?.envelopeTargetId;
+    if (previousTarget != drop.envelopeTargetId && mounted) {
+      setState(() {});
+    }
+    if (drop.envelopeTargetId != null &&
+        previousTarget != drop.envelopeTargetId) {
+      HapticFeedback.mediumImpact();
+    } else if (drop.envelopeTargetId == null &&
+        _lastDropIndex != null &&
+        _lastDropIndex != drop.index) {
       HapticFeedback.selectionClick();
     }
     _lastDropIndex = drop.index;
@@ -792,6 +828,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       dropIndex: drop.index,
       previewTop: top,
       lineY: lineY,
+      envelopeTargetId: drop.envelopeTargetId,
     );
   }
 
@@ -803,6 +840,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       setState(() {
         _moveActive = true;
         _moveId = message.id;
+        _moveSelectedIds = _selecting && _selectedIds.contains(message.id)
+            ? Set<String>.of(_selectedIds)
+            : {message.id};
       });
       _lastDropIndex = null;
       HapticFeedback.selectionClick();
@@ -816,7 +856,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void _onPressEnd(Message message) {
     if (_moveActive) {
       _finishMove();
-    } else {
+    } else if (!_selecting) {
       _enterSelection(message);
     }
   }
@@ -827,15 +867,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Future<void> _finishMove() async {
     final id = _moveId;
-    final windowTarget = _move.value?.dropIndex;
+    final visual = _move.value;
     try {
-      if (id != null && windowTarget != null) {
+      if (id != null && visual?.envelopeTargetId != null) {
+        final locations = await _repo.moveToEnvelope(
+          _moveSelectedIds ?? {id},
+          visual!.envelopeTargetId,
+        );
+        if (mounted && locations.isNotEmpty) {
+          _showEnvelopeUndoSnack('Itens movidos para o envelope.', locations);
+          if (_selecting) _exitSelection();
+        }
+      } else if (id != null && visual?.dropIndex != null) {
         // Índice da janela -> índice global da conversa.
         final total = _totalCount < _ordered.length
             ? _ordered.length
             : _totalCount;
         final hiddenOlder = total - _ordered.length;
-        final target = windowTarget + hiddenOlder;
+        final target = visual!.dropIndex! + hiddenOlder;
 
         final from = await ref
             .read(conversationRepositoryProvider)
@@ -862,6 +911,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     setState(() {
       _moveActive = false;
       _moveId = null;
+      _moveSelectedIds = null;
     });
   }
 
@@ -1044,6 +1094,284 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  Set<String> _envelopeSubtrees(
+    List<Message> messages,
+    Iterable<String> envelopeIds,
+  ) {
+    final parentById = {
+      for (final message in messages) message.id: message.envelopeId,
+    };
+    final excluded = <String>{};
+    for (final id in envelopeIds) {
+      excluded.addAll(collectEnvelopeSubtree(id, parentById));
+    }
+    return excluded;
+  }
+
+  Future<String?> _pickEnvelope({
+    Iterable<String> excludedEnvelopeIds = const [],
+  }) async {
+    final messages = await _loadAllMessages();
+    if (!mounted) return null;
+    final envelopes = messages
+        .where((message) => message.tipo == MessageType.envelope)
+        .toList();
+    return showEnvelopePickerSheet(
+      context,
+      conversationId: widget.conversationId,
+      envelopes: envelopes,
+      excludedEnvelopeIds: _envelopeSubtrees(messages, excludedEnvelopeIds),
+    );
+  }
+
+  Future<void> _moveSelectionToEnvelope() async {
+    if (_selectedIds.isEmpty) return;
+    final ids = _selectedIds.toList();
+    try {
+      final selected = await _repo.getMessagesByIds(ids);
+      if (!mounted) return;
+      final targetId = await _pickEnvelope(
+        excludedEnvelopeIds: [
+          if (widget.envelopeId != null) widget.envelopeId!,
+          ...selected
+              .where((message) => message.tipo == MessageType.envelope)
+              .map((message) => message.id),
+        ],
+      );
+      if (targetId == null || !mounted) return;
+      final locations = await _repo.moveToEnvelope(ids, targetId);
+      if (!mounted || locations.isEmpty) return;
+      _showEnvelopeUndoSnack('Itens movidos para o envelope.', locations);
+    } catch (error) {
+      debugPrint('Erro ao mover itens para envelope: $error');
+      if (mounted) _showSnack('Não foi possível mover os itens.');
+    }
+  }
+
+  Future<void> _removeSelectionFromEnvelope() async {
+    if (_selectedIds.isEmpty || widget.envelopeId == null) return;
+    final moveToParent = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Retirar do envelope'),
+        content: const Text('Escolha onde colocar os itens retirados.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Voltar à origem'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Como próxima mensagem'),
+          ),
+        ],
+      ),
+    );
+    if (moveToParent == null || !mounted) return;
+
+    final destination = _envelopePath.length > 1
+        ? _envelopePath[_envelopePath.length - 2].id
+        : null;
+    try {
+      final locations = moveToParent
+          ? await _repo.moveToEnvelopeEnd(_selectedIds, destination)
+          : await _repo.moveToEnvelope(_selectedIds, null);
+      if (!mounted || locations.isEmpty) return;
+      _showEnvelopeUndoSnack('Itens retirados do envelope.', locations);
+    } catch (error) {
+      debugPrint('Erro ao retirar itens do envelope: $error');
+      if (mounted) _showSnack('Não foi possível retirar os itens.');
+    }
+  }
+
+  Future<void> _transferEnvelopeContents(Message envelope) async {
+    try {
+      final childIds = await _repo.getMessageIds(
+        widget.conversationId,
+        envelopeId: envelope.id,
+      );
+      if (!mounted) return;
+      if (childIds.isEmpty) {
+        _showSnack('Este envelope não contém itens para transferir.');
+        return;
+      }
+
+      final targetId = await _pickEnvelope(excludedEnvelopeIds: [envelope.id]);
+      if (targetId == null || !mounted) return;
+      final locations = await _repo.moveToEnvelope(childIds, targetId);
+      if (!mounted || locations.isEmpty) return;
+      _showEnvelopeUndoSnack('Conteúdo transferido.', locations);
+    } catch (error) {
+      debugPrint('Erro ao transferir conteúdo do envelope: $error');
+      if (mounted) _showSnack('Não foi possível transferir o conteúdo.');
+    }
+  }
+
+  Future<void> _emptyEnvelope(Message envelope) async {
+    try {
+      final childIds = await _repo.getMessageIds(
+        widget.conversationId,
+        envelopeId: envelope.id,
+      );
+      if (!mounted) return;
+      if (childIds.isEmpty) {
+        _showSnack('Este envelope já está vazio.');
+        return;
+      }
+
+      final moveToParent = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Esvaziar envelope?'),
+          content: Text(
+            '${childIds.length} '
+            '${childIds.length == 1 ? 'item será retirado' : 'itens serão retirados'}. '
+            'Escolha onde colocá-los.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Voltar à origem'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Como próximas mensagens'),
+            ),
+          ],
+        ),
+      );
+      if (moveToParent == null || !mounted) return;
+
+      final locations = moveToParent
+          ? await _repo.moveToEnvelopeEnd(childIds, envelope.envelopeId)
+          : await _repo.moveToEnvelope(childIds, null);
+      if (!mounted || locations.isEmpty) return;
+      _showEnvelopeUndoSnack('Envelope esvaziado.', locations);
+    } catch (error) {
+      debugPrint('Erro ao esvaziar o envelope: $error');
+      if (mounted) _showSnack('Não foi possível esvaziar o envelope.');
+    }
+  }
+
+  Future<void> _copySelectionToEnvelope() async {
+    if (_selectedIds.isEmpty) return;
+    try {
+      final selected = await _repo.getMessagesByIds(_selectedIds);
+      final copyableIds = selected
+          .where((message) => message.tipo != MessageType.envelope)
+          .map((message) => message.id)
+          .toList();
+      if (!mounted) return;
+      if (copyableIds.isEmpty) {
+        _showSnack('Envelopes ainda não podem ser copiados.');
+        return;
+      }
+      final skippedEnvelopes = selected.length - copyableIds.length;
+
+      final targetId = await _pickEnvelope();
+      if (targetId == null || !mounted) return;
+      final result = await _repo.forwardMessages(
+        destinationConversationId: widget.conversationId,
+        messageIds: copyableIds,
+        keepOriginalDate: true,
+        carryTag: true,
+        destinationEnvelopeId: targetId,
+      );
+      if (!mounted) return;
+      final skippedMessage = skippedEnvelopes == 0
+          ? ''
+          : ' $skippedEnvelopes envelopes ignorados.';
+      _showSnack(
+        result.skippedCount == 0
+            ? '${result.forwardedCount} cópias adicionadas ao envelope.'
+                  '$skippedMessage'
+            : '${result.forwardedCount} cópias adicionadas; '
+                  '${result.skippedCount} arquivos indisponíveis.'
+                  '$skippedMessage',
+      );
+    } catch (error) {
+      debugPrint('Erro ao adicionar cópias ao envelope: $error');
+      if (mounted) _showSnack('Não foi possível copiar os itens.');
+    }
+  }
+
+  Future<void> _duplicateSelection() async {
+    if (_selectedIds.isEmpty) return;
+    try {
+      final selected = await _repo.getMessagesByIds(_selectedIds);
+      final duplicateIds = selected
+          .where((message) => message.tipo != MessageType.envelope)
+          .map((message) => message.id)
+          .toList();
+      if (!mounted) return;
+      if (duplicateIds.isEmpty) {
+        _showSnack('Envelopes ainda não podem ser duplicados.');
+        return;
+      }
+      final skippedEnvelopes = selected.length - duplicateIds.length;
+
+      final result = await _repo.forwardMessages(
+        destinationConversationId: widget.conversationId,
+        messageIds: duplicateIds,
+        keepOriginalDate: true,
+        carryTag: true,
+        destinationEnvelopeId: widget.envelopeId,
+      );
+      if (!mounted) return;
+      final skippedMessage = skippedEnvelopes == 0
+          ? ''
+          : ' $skippedEnvelopes envelopes ignorados.';
+      _showSnack(
+        result.skippedCount == 0
+            ? '${result.forwardedCount} itens duplicados.$skippedMessage'
+            : '${result.forwardedCount} itens duplicados; '
+                  '${result.skippedCount} arquivos indisponíveis.'
+                  '$skippedMessage',
+      );
+    } catch (error) {
+      debugPrint('Erro ao duplicar itens: $error');
+      if (mounted) _showSnack('Não foi possível duplicar os itens.');
+    }
+  }
+
+  void _showEnvelopeUndoSnack(
+    String message,
+    List<EnvelopeLocation> locations,
+  ) {
+    _envelopeUndoLocations = locations;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: 'Desfazer',
+            onPressed: () async {
+              final undo = _envelopeUndoLocations;
+              _envelopeUndoLocations = null;
+              if (!mounted || undo == null) return;
+              try {
+                await _repo.restoreEnvelopeLocations(undo);
+                if (mounted) _showSnack('Operação desfeita.');
+              } catch (error) {
+                debugPrint('Erro ao desfazer operação de envelope: $error');
+                if (mounted) _showSnack('Não foi possível desfazer.');
+              }
+            },
+          ),
+        ),
+      );
+  }
+
   /// Sprint 7 (7.2a-fix) — itens do `⋮` durante a seleção.
   /// Regras:
   /// - Ações em lote (Copiar/Compartilhar/Encaminhar/Excluir/Tag/Data)
@@ -1104,6 +1432,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
       ),
       PopupMenuItem(
+        value: 'move_to_envelope',
+        enabled: n > 0,
+        child: const ListTile(
+          leading: Icon(Icons.drive_file_move_outline),
+          title: Text('Mover para envelope…'),
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
+      PopupMenuItem(
+        value: 'copy_to_envelope',
+        enabled: n > 0,
+        child: const ListTile(
+          leading: Icon(Icons.create_new_folder_outlined),
+          title: Text('Adicionar como cópia…'),
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
+      PopupMenuItem(
+        value: 'duplicate',
+        enabled: n > 0,
+        child: const ListTile(
+          leading: Icon(Icons.content_copy),
+          title: Text('Duplicar item'),
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
+      if (widget.envelopeId != null)
+        PopupMenuItem(
+          value: 'remove_from_envelope',
+          enabled: n > 0,
+          child: const ListTile(
+            leading: Icon(Icons.drive_file_move_outlined),
+            title: Text('Retirar do envelope…'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+      PopupMenuItem(
         value: 'tag',
         enabled: n > 0,
         child: const ListTile(
@@ -1136,10 +1501,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           value: 'rename_envelope',
           child: ListTile(
             leading: Icon(Icons.drive_file_rename_outline),
-            title: Text('Renomear envelope'),
+            title: Text('Editar informações'),
             contentPadding: EdgeInsets.zero,
           ),
         ),
+      if (onlyOne?.tipo == MessageType.envelope) ...[
+        const PopupMenuItem(
+          value: 'transfer_envelope',
+          child: ListTile(
+            leading: Icon(Icons.drive_file_move_outline),
+            title: Text('Transferir conteúdo…'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'empty_envelope',
+          child: ListTile(
+            leading: Icon(Icons.inbox_outlined),
+            title: Text('Esvaziar envelope…'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+      ],
       if (onlyOne != null &&
           onlyOne.tipo != MessageType.texto &&
           onlyOne.tipo != MessageType.envelope) ...[
@@ -1194,12 +1577,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         await _selectAll();
         return;
 
+      case 'move_to_envelope':
+        await _moveSelectionToEnvelope();
+      case 'remove_from_envelope':
+        await _removeSelectionFromEnvelope();
+      case 'copy_to_envelope':
+        await _copySelectionToEnvelope();
+      case 'duplicate':
+        await _duplicateSelection();
       case 'edit_text':
         final m = _selectedSingleMessage();
         if (m != null) await _editMessage(m);
       case 'rename_envelope':
         final m = _selectedSingleMessage();
         if (m != null) await _editMessage(m);
+      case 'transfer_envelope':
+        final m = _selectedSingleMessage();
+        if (m != null) await _transferEnvelopeContents(m);
+      case 'empty_envelope':
+        final m = _selectedSingleMessage();
+        if (m != null) await _emptyEnvelope(m);
       case 'rename_file':
         final m = _selectedSingleMessage();
         if (m != null) await _renameAttachment(m);
@@ -1947,6 +2344,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   void dispose() {
     _disposed = true;
+    _envelopeUndoLocations = null;
     _debounce?.cancel();
     _highlightTimer?.cancel();
     _autoScrollTimer?.cancel();
@@ -2199,29 +2597,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             final isSelected = _selectedIds.contains(
                               message.id,
                             );
+                            final canDrag = !_selecting || isSelected;
+                            final envelopeTargetKey =
+                                message.tipo == MessageType.envelope
+                                ? _envelopeTargetKeys.putIfAbsent(
+                                    message.id,
+                                    GlobalKey.new,
+                                  )
+                                : null;
                             return _ItemProbe(
                               index: index,
                               registry: _probes,
                               keepAlive: _moveActive && message.id == _moveId,
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
-                                // Sprint 7 (7.2a): em modo seleção, o long-press não inicia
-                                // reordenar; o toque alterna a seleção.
                                 onTap: _selecting
                                     ? () => _toggleSelected(message.id)
                                     : null,
-                                onLongPressStart: _selecting
-                                    ? null
-                                    : (_) => HapticFeedback.mediumImpact(),
-                                onLongPressMoveUpdate: _selecting
-                                    ? null
-                                    : (d) => _onMoveUpdate(message, d),
-                                onLongPressEnd: _selecting
-                                    ? null
-                                    : (_) => _onPressEnd(message),
-                                onLongPressCancel: _selecting
-                                    ? null
-                                    : _onPressCancel,
+                                onLongPressStart: canDrag
+                                    ? (_) => HapticFeedback.mediumImpact()
+                                    : null,
+                                onLongPressMoveUpdate: canDrag
+                                    ? (d) => _onMoveUpdate(message, d)
+                                    : null,
+                                onLongPressEnd: canDrag
+                                    ? (_) => _onPressEnd(message)
+                                    : null,
+                                onLongPressCancel: canDrag
+                                    ? _onPressCancel
+                                    : null,
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 300),
                                   decoration: BoxDecoration(
@@ -2292,6 +2696,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                                   : null),
                                         selectionMode: _selecting,
                                         selected: isSelected,
+                                        moveTarget:
+                                            _move.value?.envelopeTargetId ==
+                                            message.id,
+                                        hitTargetKey: envelopeTargetKey,
                                       ),
                                     ),
                                   ),
@@ -2466,20 +2874,25 @@ class _Composer extends StatelessWidget {
 }
 
 class _Drop {
-  final int index;
+  final int? index;
   final double? lineY; // Y global da linha de inserção
-  const _Drop({required this.index, this.lineY});
+  final String? envelopeTargetId;
+
+  const _Drop({this.index, this.lineY, this.envelopeTargetId});
 }
 
 /// O que o overlay desenha (já em coordenadas locais da lista).
 class _MoveVisual {
-  final int dropIndex;
+  final int? dropIndex;
+  final String? envelopeTargetId;
   final double previewTop;
   final double? lineY;
+
   const _MoveVisual({
     required this.dropIndex,
     required this.previewTop,
     this.lineY,
+    this.envelopeTargetId,
   });
 }
 

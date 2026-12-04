@@ -88,4 +88,226 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });
+
+  testWidgets('moves a selected message into an envelope and supports undo', (
+    tester,
+  ) async {
+    final conversation = await repo.create(titulo: 'Conversa');
+    final envelopeId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.envelope('Destino'),
+    ])).single;
+    final messageId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.texto('Nota'),
+    ])).single;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          conversationRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(home: ChatScreen(conversationId: conversation.id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('Nota'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ações (1)'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Mover para envelope…'));
+    await tester.tap(find.text('Mover para envelope…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Destino').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      (await repo.getMessagesByIds([messageId])).single.envelopeId,
+      envelopeId,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Desfazer'));
+    await tester.pumpAndSettle();
+    expect(
+      (await repo.getMessagesByIds([messageId])).single.envelopeId,
+      isNull,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('copies to an envelope and duplicates selected messages', (
+    tester,
+  ) async {
+    final conversation = await repo.create(titulo: 'Cópias');
+    final envelopeId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.envelope('Destino'),
+    ])).single;
+    final originalId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.texto('Original'),
+    ])).single;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          conversationRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(home: ChatScreen(conversationId: conversation.id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('Original'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ações (1)'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Adicionar como cópia…'));
+    await tester.tap(find.text('Adicionar como cópia…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Destino').last);
+    await tester.pumpAndSettle();
+
+    final copiedIds = await repo.getMessageIds(
+      conversation.id,
+      envelopeId: envelopeId,
+    );
+    expect(copiedIds, hasLength(1));
+    expect(copiedIds.single, isNot(originalId));
+
+    await tester.longPress(find.text('Original'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ações (1)'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Duplicar item'));
+    await tester.tap(find.text('Duplicar item'));
+    await tester.pumpAndSettle();
+
+    final rootIds = await repo.getMessageIds(conversation.id);
+    final rootMessages = await repo.getMessagesByIds(rootIds);
+    expect(
+      rootMessages.where((message) => message.conteudoTexto == 'Original'),
+      hasLength(2),
+    );
+    expect(
+      (await repo.getMessagesByIds([originalId])).single.envelopeId,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('dropping a message over an envelope moves it inside', (
+    tester,
+  ) async {
+    final conversation = await repo.create(titulo: 'Conversa');
+    final envelopeId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.envelope('Destino'),
+    ])).single;
+    final messageIds = await repo.appendMessages(conversation.id, [
+      const NewMessage.texto('Arrastar'),
+      const NewMessage.texto('Segundo'),
+    ]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          conversationRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(home: ChatScreen(conversationId: conversation.id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('Arrastar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Segundo'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('Arrastar')),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveTo(tester.getCenter(find.text('Destino')));
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      (await repo.getMessagesByIds(
+        messageIds,
+      )).every((message) => message.envelopeId == envelopeId),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('empties and transfers direct envelope contents', (tester) async {
+    final conversation = await repo.create(titulo: 'Conversa');
+    final sourceEnvelopeId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.envelope('Pai'),
+    ])).single;
+    final targetEnvelopeId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.envelope('Destino'),
+    ])).single;
+    final childId = (await repo.appendMessages(conversation.id, [
+      const NewMessage.texto('Conteúdo'),
+    ], envelopeId: sourceEnvelopeId)).single;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          conversationRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(home: ChatScreen(conversationId: conversation.id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> openSourceEnvelopeActions() async {
+      await tester.longPress(find.text('Pai'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Ações (1)'));
+      await tester.pumpAndSettle();
+    }
+
+    await openSourceEnvelopeActions();
+    await tester.ensureVisible(find.text('Esvaziar envelope…'));
+    await tester.tap(find.text('Esvaziar envelope…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Voltar à origem'));
+    await tester.pumpAndSettle();
+    expect((await repo.getMessagesByIds([childId])).single.envelopeId, isNull);
+
+    await tester.tap(find.text('Desfazer'));
+    await tester.pumpAndSettle();
+    expect(
+      (await repo.getMessagesByIds([childId])).single.envelopeId,
+      sourceEnvelopeId,
+    );
+
+    await openSourceEnvelopeActions();
+    await tester.ensureVisible(find.text('Transferir conteúdo…'));
+    await tester.tap(find.text('Transferir conteúdo…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Destino').last);
+    await tester.pumpAndSettle();
+    expect(
+      (await repo.getMessagesByIds([childId])).single.envelopeId,
+      targetEnvelopeId,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
 }

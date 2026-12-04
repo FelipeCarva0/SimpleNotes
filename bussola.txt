@@ -69,6 +69,22 @@ ENVELOPES (Sprint 13)
   `lib/repositories/conversation_repository.dart`,
   `lib/widgets/message_bubble.dart`, `lib/screens/search_results_screen.dart`.
 
+ENVELOPES (Sprint 14)
+- `moveToEnvelope` movimenta em lotes de até 500, valida ciclos e preserva
+  posição/metadados; ao retornar à raiz, resolve colisões de posição.
+- `moveToEnvelopeEnd` coloca os itens depois do último item do contêiner.
+- O seletor `lib/widgets/envelope_picker_sheet.dart` exibe árvore pesquisável,
+  exclui destinos que causariam ciclos e permite criar envelope raiz.
+- Seleção oferece mover, adicionar cópia, duplicar, retirar, transferir e
+  esvaziar; mover/retirar/transferir/esvaziar permitem desfazer em memória.
+- Arrastar para a zona central de um envelope move um item ou a seleção; as
+  bordas continuam reservadas à reordenação.
+- Cópia/duplicação aceita mensagens de texto e anexos, preservando data/tag e
+  criando arquivo físico independente. Envelopes selecionados são ignorados;
+  cópia recursiva de subárvore não faz parte desta implementação.
+- Encaminhar/compartilhar envelopes continua bloqueado; encaminhar subárvores
+  está pendente para evolução futura.
+
 BUSCA E FILTROS
 - lib/screens/chat_screen.dart para busca dentro da conversa
 - lib/screens/search_results_screen.dart para tela de resultados/seleção

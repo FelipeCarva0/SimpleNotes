@@ -10,6 +10,7 @@ import '../security/password_crypto.dart';
 import 'new_message.dart';
 import 'tag_repository.dart';
 import '../services/edit_draft_store.dart';
+import '../utils/envelope_tree.dart';
 
 class _DecryptedFields {
   final String? conteudoTexto;
@@ -456,13 +457,13 @@ class ConversationRepository {
     String? envelopeId,
   ) async {
     if (envelopeId == null) return const [];
-    final rows = await (db.select(db.messages)
-          ..where(
-            (m) =>
-                m.conversationId.equals(conversationId) &
-                m.tipo.equalsValue(MessageType.envelope),
-          ))
-        .get();
+    final rows =
+        await (db.select(db.messages)..where(
+              (m) =>
+                  m.conversationId.equals(conversationId) &
+                  m.tipo.equalsValue(MessageType.envelope),
+            ))
+            .get();
     final isProtected = await _isProtected(conversationId);
     final envelopes = await _decryptRows(
       rows,
@@ -489,10 +490,7 @@ class ConversationRepository {
 
   /// Contagem de mensagens da conversa, ao vivo. Reage a qualquer
   /// inserção ou exclusão, venha de onde vier.
-  Stream<int> watchMessageCount(
-    String conversationId, {
-    String? envelopeId,
-  }) {
+  Stream<int> watchMessageCount(String conversationId, {String? envelopeId}) {
     final count = db.messages.id.count();
     final query = db.selectOnly(db.messages)
       ..addColumns([count])
@@ -517,7 +515,10 @@ class ConversationRepository {
       ? table.envelopeId.isNull()
       : table.envelopeId.equals(envelopeId);
 
-  Future<void> _validateEnvelope(String conversationId, String? envelopeId) async {
+  Future<void> _validateEnvelope(
+    String conversationId,
+    String? envelopeId,
+  ) async {
     if (envelopeId == null) return;
     final parent = await (db.select(
       db.messages,
@@ -557,8 +558,7 @@ class ConversationRepository {
         }
 
         _DecryptedFields fields;
-        if (row.tipo == MessageType.texto ||
-            row.tipo == MessageType.envelope) {
+        if (row.tipo == MessageType.texto || row.tipo == MessageType.envelope) {
           final raw = row.conteudoTexto;
           fields = _DecryptedFields(
             conteudoTexto: raw == null
@@ -769,18 +769,14 @@ class ConversationRepository {
       tipo != MessageType.texto && tipo != MessageType.envelope,
       'Use sendDraft/NewMessage.envelope for non-attachment messages',
     );
-    await appendMessages(
-      conversationId,
-      [
-        NewMessage.arquivo(
-          tipo: tipo,
-          arquivo: file,
-          nomeOriginal: nomeOriginal,
-          envelopeId: envelopeId,
-        ),
-      ],
-      envelopeId: envelopeId,
-    );
+    await appendMessages(conversationId, [
+      NewMessage.arquivo(
+        tipo: tipo,
+        arquivo: file,
+        nomeOriginal: nomeOriginal,
+        envelopeId: envelopeId,
+      ),
+    ], envelopeId: envelopeId);
   }
 
   /// Sprint 7 (7.1a) — insere N mensagens de uma vez, em **duas fases**:
@@ -1043,6 +1039,7 @@ class ConversationRepository {
     bool keepOriginalDate = false,
     bool carryTag = false,
     bool Function()? isCancelled,
+    String? destinationEnvelopeId,
   }) async {
     final ids = messageIds.toSet().toList();
     if (ids.isEmpty) {
@@ -1162,6 +1159,7 @@ class ConversationRepository {
         destinationConversationId,
         chunk,
         isCancelled: isCancelled,
+        envelopeId: destinationEnvelopeId,
       );
       createdIds.addAll(created);
     }
@@ -1417,6 +1415,302 @@ class ConversationRepository {
     );
   }
 
+  /// Move itens para [envelopeId] sem alterar posição ou metadados.
+  /// Destino nulo representa a raiz da conversa.
+  Future<List<EnvelopeLocation>> moveToEnvelope(
+    Iterable<String> messageIds,
+    String? envelopeId,
+  ) => _moveMessages(
+    messageIds,
+    envelopeId,
+    appendAtEnd: false,
+    resolvePositionCollisions: envelopeId == null,
+  );
+
+  /// Move itens para o fim de [envelopeId], atribuindo posições consecutivas.
+  /// Usado pela opção "Como próxima mensagem".
+  Future<List<EnvelopeLocation>> moveToEnvelopeEnd(
+    Iterable<String> messageIds,
+    String? envelopeId,
+  ) => _moveMessages(
+    messageIds,
+    envelopeId,
+    appendAtEnd: true,
+    resolvePositionCollisions: false,
+  );
+
+  Future<List<EnvelopeLocation>> _moveMessages(
+    Iterable<String> messageIds,
+    String? envelopeId, {
+    required bool appendAtEnd,
+    required bool resolvePositionCollisions,
+  }) async {
+    final ids = messageIds.toSet().toList();
+    if (ids.isEmpty) return const [];
+
+    return db.transaction(() async {
+      final selected = <MessageRow>[];
+      for (var start = 0; start < ids.length; start += _sqlChunkSize) {
+        final end = (start + _sqlChunkSize) > ids.length
+            ? ids.length
+            : start + _sqlChunkSize;
+        selected.addAll(
+          await (db.select(
+            db.messages,
+          )..where((m) => m.id.isIn(ids.sublist(start, end)))).get(),
+        );
+      }
+      if (selected.isEmpty) return const [];
+
+      final conversationId = selected.first.conversationId;
+      if (selected.any((row) => row.conversationId != conversationId)) {
+        throw ArgumentError(
+          'As mensagens precisam pertencer à mesma conversa.',
+        );
+      }
+      await _validateEnvelope(conversationId, envelopeId);
+
+      final changed =
+          selected.where((row) => row.envelopeId != envelopeId).toList()
+            ..sort((a, b) {
+              final byPosition = a.position.compareTo(b.position);
+              return byPosition != 0 ? byPosition : a.id.compareTo(b.id);
+            });
+      if (changed.isEmpty) return const [];
+
+      final envelopeRows =
+          await (db.select(db.messages)..where(
+                (m) =>
+                    m.conversationId.equals(conversationId) &
+                    m.tipo.equalsValue(MessageType.envelope),
+              ))
+              .get();
+      final parentById = {
+        for (final row in envelopeRows) row.id: row.envelopeId,
+      };
+      for (final row in changed) {
+        if (row.tipo == MessageType.envelope &&
+            wouldCreateCycle(
+              movingEnvelopeId: row.id,
+              newParentId: envelopeId,
+              parentById: parentById,
+            )) {
+          throw StateError(
+            'Um envelope não pode ser movido para si mesmo ou para um descendente.',
+          );
+        }
+      }
+
+      final positions = <String, int>{};
+      if (appendAtEnd) {
+        var next = await _nextPosition(conversationId, envelopeId);
+        for (final row in changed) {
+          positions[row.id] = next;
+          next += _positionGap;
+        }
+      } else if (resolvePositionCollisions) {
+        final changedIds = changed.map((row) => row.id).toSet();
+        final destinationRows =
+            (await (db.select(db.messages)..where(
+                      (m) =>
+                          m.conversationId.equals(conversationId) &
+                          _envelopeCondition(m, envelopeId),
+                    ))
+                    .get())
+                .where((row) => !changedIds.contains(row.id))
+                .map((row) => (row.id, row.position))
+                .toList()
+              ..sort(_comparePositionEntries);
+
+        for (final row in changed) {
+          final entry = (row.id, row.position);
+          final index = _positionInsertIndex(destinationRows, entry);
+          if (destinationRows.any((other) => other.$2 == row.position)) {
+            final available = _positionBetween(destinationRows, index);
+            if (available == null) {
+              destinationRows.insert(index, entry);
+              for (var i = 0; i < destinationRows.length; i++) {
+                final position = (i + 1) * _positionGap;
+                positions[destinationRows[i].$1] = position;
+                destinationRows[i] = (destinationRows[i].$1, position);
+              }
+            } else {
+              positions[row.id] = available;
+              destinationRows.insert(index, (row.id, available));
+            }
+          } else {
+            destinationRows.insert(index, entry);
+          }
+        }
+      }
+
+      final locations = changed
+          .map(
+            (row) => EnvelopeLocation(
+              id: row.id,
+              conversationId: row.conversationId,
+              envelopeId: row.envelopeId,
+              position: row.position,
+            ),
+          )
+          .toList();
+
+      for (var start = 0; start < changed.length; start += _sqlChunkSize) {
+        final end = (start + _sqlChunkSize) > changed.length
+            ? changed.length
+            : start + _sqlChunkSize;
+        await db.batch((batch) {
+          for (final row in changed.sublist(start, end)) {
+            batch.update(
+              db.messages,
+              MessagesCompanion(
+                envelopeId: Value(envelopeId),
+                position: positions.containsKey(row.id)
+                    ? Value(positions[row.id]!)
+                    : const Value.absent(),
+              ),
+              where: (message) => message.id.equals(row.id),
+            );
+          }
+        });
+      }
+      final changedIds = changed.map((row) => row.id).toSet();
+      final reorderedIds = positions.keys
+          .where((id) => !changedIds.contains(id))
+          .toList();
+      for (var start = 0; start < reorderedIds.length; start += _sqlChunkSize) {
+        final end = (start + _sqlChunkSize) > reorderedIds.length
+            ? reorderedIds.length
+            : start + _sqlChunkSize;
+        await db.batch((batch) {
+          for (final id in reorderedIds.sublist(start, end)) {
+            batch.update(
+              db.messages,
+              MessagesCompanion(position: Value(positions[id]!)),
+              where: (message) => message.id.equals(id),
+            );
+          }
+        });
+      }
+      return locations;
+    });
+  }
+
+  /// Restaura contêineres e posições anteriores para desfazer em memória.
+  Future<void> restoreEnvelopeLocations(
+    Iterable<EnvelopeLocation> locations,
+  ) async {
+    final byId = {for (final location in locations) location.id: location};
+    if (byId.isEmpty) return;
+
+    await db.transaction(() async {
+      final rows = <MessageRow>[];
+      for (var start = 0; start < byId.length; start += _sqlChunkSize) {
+        final ids = byId.keys.toList();
+        final end = (start + _sqlChunkSize) > ids.length
+            ? ids.length
+            : start + _sqlChunkSize;
+        rows.addAll(
+          await (db.select(
+            db.messages,
+          )..where((m) => m.id.isIn(ids.sublist(start, end)))).get(),
+        );
+      }
+      if (rows.isEmpty) return;
+      final conversationId = rows.first.conversationId;
+      if (rows.any((row) => row.conversationId != conversationId) ||
+          byId.values.any(
+            (location) => location.conversationId != conversationId,
+          )) {
+        throw StateError('As mensagens precisam pertencer à mesma conversa.');
+      }
+      final envelopeRows =
+          await (db.select(db.messages)..where(
+                (m) =>
+                    m.conversationId.equals(conversationId) &
+                    m.tipo.equalsValue(MessageType.envelope),
+              ))
+              .get();
+      final parentById = {
+        for (final row in envelopeRows) row.id: row.envelopeId,
+      };
+      final destinationIds = byId.values
+          .map((location) => location.envelopeId)
+          .whereType<String>()
+          .toSet();
+      for (final destinationId in destinationIds) {
+        await _validateEnvelope(conversationId, destinationId);
+      }
+
+      for (final row in rows) {
+        final location = byId[row.id]!;
+        if (row.tipo == MessageType.envelope &&
+            wouldCreateCycle(
+              movingEnvelopeId: row.id,
+              newParentId: location.envelopeId,
+              parentById: parentById,
+            )) {
+          throw StateError(
+            'Não foi possível desfazer: a operação criaria um ciclo.',
+          );
+        }
+      }
+
+      for (var start = 0; start < rows.length; start += _sqlChunkSize) {
+        final end = (start + _sqlChunkSize) > rows.length
+            ? rows.length
+            : start + _sqlChunkSize;
+        await db.batch((batch) {
+          for (final row in rows.sublist(start, end)) {
+            final location = byId[row.id]!;
+            batch.update(
+              db.messages,
+              MessagesCompanion(
+                envelopeId: Value(location.envelopeId),
+                position: Value(location.position),
+              ),
+              where: (message) => message.id.equals(row.id),
+            );
+          }
+        });
+      }
+    });
+  }
+
+  int _comparePositionEntries((String, int) left, (String, int) right) {
+    final byPosition = left.$2.compareTo(right.$2);
+    return byPosition != 0 ? byPosition : left.$1.compareTo(right.$1);
+  }
+
+  int _positionInsertIndex(List<(String, int)> rows, (String, int) entry) {
+    var low = 0;
+    var high = rows.length;
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+      if (_comparePositionEntries(rows[middle], entry) < 0) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
+  }
+
+  int? _positionBetween(List<(String, int)> rows, int index) {
+    if (rows.isEmpty) return _positionGap;
+    if (index == 0) {
+      final first = rows.first.$2;
+      final position = first ~/ 2;
+      return position == first ? first - _positionGap : position;
+    }
+    if (index == rows.length) return rows.last.$2 + _positionGap;
+
+    final previous = rows[index - 1].$2;
+    final next = rows[index].$2;
+    if (next - previous <= 1) return null;
+    return previous + (next - previous) ~/ 2;
+  }
+
   /// Sprint 6: reordenar em conversa grande passa a ser **O(1)** no caso
   /// comum. A `position` vira uma chave esparsa (gaps de 1000); mover
   /// calcula a nova posição como a **média entre os vizinhos**. Só quando o
@@ -1629,15 +1923,17 @@ class ConversationRepository {
           : start + _sqlChunkSize;
       final chunk = rootIds.sublist(start, end);
       final placeholders = List.filled(chunk.length, '?').join(', ');
-      final rows = await db.customSelect(
-        'WITH RECURSIVE subtree(id) AS ('
-        'SELECT id FROM messages WHERE id IN ($placeholders) '
-        'UNION '
-        'SELECT m.id FROM messages m '
-        'JOIN subtree parent ON m.envelope_id = parent.id'
-        ') SELECT id FROM subtree',
-        variables: chunk.map((id) => Variable.withString(id)).toList(),
-      ).get();
+      final rows = await db
+          .customSelect(
+            'WITH RECURSIVE subtree(id) AS ('
+            'SELECT id FROM messages WHERE id IN ($placeholders) '
+            'UNION '
+            'SELECT m.id FROM messages m '
+            'JOIN subtree parent ON m.envelope_id = parent.id'
+            ') SELECT id FROM subtree',
+            variables: chunk.map((id) => Variable.withString(id)).toList(),
+          )
+          .get();
       result.addAll(rows.map((row) => row.read<String>('id')));
     }
     return result.toList();
@@ -2034,6 +2330,20 @@ class ConversationRepository {
 
     return PasswordCrypto.encryptField(plaintext, key);
   }
+}
+
+class EnvelopeLocation {
+  final String id;
+  final String conversationId;
+  final String? envelopeId;
+  final int position;
+
+  const EnvelopeLocation({
+    required this.id,
+    required this.conversationId,
+    required this.envelopeId,
+    required this.position,
+  });
 }
 
 /// Sprint 7 (7.1a) — saída da "fase 1" de [appendMessages]: já cifrado,

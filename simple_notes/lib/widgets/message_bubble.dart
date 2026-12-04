@@ -35,6 +35,8 @@ class MessageBubble extends ConsumerWidget {
   /// Sprint 7 (7.2a) — se a mensagem está marcada no modo seleção.
   /// Pinta o balão e desenha um ícone de check no canto.
   final bool selected;
+  final bool moveTarget;
+  final GlobalKey? hitTargetKey;
 
   const MessageBubble({
     super.key,
@@ -44,6 +46,8 @@ class MessageBubble extends ConsumerWidget {
     this.highlight,
     this.selectionMode = false,
     this.selected = false,
+    this.moveTarget = false,
+    this.hitTargetKey,
   });
 
   @override
@@ -71,6 +75,7 @@ class MessageBubble extends ConsumerWidget {
                 // repassamos o que veio de fora.
                 onTap: selectionMode ? onTap : onTap,
                 child: Container(
+                  key: hitTargetKey,
                   constraints: BoxConstraints(
                     maxWidth: constraints.maxWidth * maxFactor,
                   ),
@@ -88,6 +93,9 @@ class MessageBubble extends ConsumerWidget {
                       bottomLeft: Radius.circular(14),
                       bottomRight: Radius.circular(2),
                     ),
+                    border: moveTarget
+                        ? Border.all(color: scheme.primary, width: 3)
+                        : null,
                   ),
                   child: Stack(
                     children: [
@@ -225,10 +233,7 @@ class _EnvelopeContent extends ConsumerWidget {
               children: [
                 highlightedText(
                   message.conteudoTexto ?? 'Envelope',
-                  TextStyle(
-                    color: color,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  TextStyle(color: color, fontWeight: FontWeight.w600),
                   highlight,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
