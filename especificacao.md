@@ -1,4 +1,4 @@
-# Especificação da Aplicação — Arquivo
+# Especificação da Aplicação — Simple Notes
 
 **Versão:** 6.0
 **Plataforma:** Mobile (Flutter)

@@ -4,7 +4,7 @@ import 'package:simple_notes/search/message_filter.dart';
 import 'package:simple_notes/widgets/search_options_sheet.dart';
 
 void main() {
-  testWidgets('offers advanced search instead of a separate date-range mode', (
+  testWidgets('advanced search opens directly without asking for a query', (
     tester,
   ) async {
     late Future<SearchRequest?> request;
@@ -27,13 +27,10 @@ void main() {
     expect(find.text('Faixa de datas'), findsNothing);
     await tester.tap(find.text('Pesquisa avançada'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'relatório');
-    await tester.tap(find.text('Buscar'));
-    await tester.pumpAndSettle();
 
     final result = await request;
     expect(result?.mode, SearchMode.resultsList);
-    expect(result?.query, 'relatório');
+    expect(result?.query, isNull);
   });
 
   testWidgets('keeps date fields inside the advanced filter sheet', (

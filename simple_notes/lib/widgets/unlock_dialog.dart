@@ -26,8 +26,7 @@ class PasswordUnlockResultUseBiometric extends PasswordUnlockResult {
 }
 
 class PasswordUnlockResultSetupBiometric extends PasswordUnlockResult {
-  final String password;
-  const PasswordUnlockResultSetupBiometric(this.password);
+  const PasswordUnlockResultSetupBiometric();
 }
 
 Future<PasswordUnlockResult?> showPasswordUnlockDialog(
@@ -91,12 +90,7 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
   }
 
   void _setupBiometric() {
-    final value = _controller.text;
-    if (value.isEmpty) {
-      setState(() => _error = 'Digite a senha para ativar a biometria.');
-      return;
-    }
-    Navigator.pop(context, PasswordUnlockResultSetupBiometric(value));
+    Navigator.pop(context, const PasswordUnlockResultSetupBiometric());
   }
 
   bool get _showBiometricLink => widget.hasBiometricEnrollment;

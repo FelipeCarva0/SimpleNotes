@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../repositories/conversation_repository.dart';
+import '../widgets/biometric_setup_dialog.dart';
 import '../widgets/biometric_unlock_dialog.dart';
 import '../widgets/unlock_dialog.dart';
 import 'biometric_unlock.dart';
@@ -46,6 +47,7 @@ enum UnlockPurpose {
 enum UnlockOutcome {
   unlockedByBiometric,
   unlockedByPassword,
+  biometricConfigured,
   cancelled,
   wrongPassword, // já avisado por SnackBar interno; o chamador só descarta
 }
@@ -110,32 +112,16 @@ Future<UnlockOutcome> runUnlockFlow({
         }
 
         if (result is PasswordUnlockResultSetupBiometric) {
-          final key = await repo.verifyConversationPassword(
-            conversationId,
-            result.password,
-          );
-          if (!context.mounted) return UnlockOutcome.cancelled;
-          if (key == null) {
-            _snack(context, 'Senha incorreta.');
-            // Permanece no passo de senha (diálogo reabre vazio).
-            continue;
-          }
-          // Senha OK: tenta ativar biometria. Se o usuário cancelar a
-          // digital nativa, seguimos desbloqueados pela senha (já provou).
-          final enabled = await bio.enable(
+          final configured = await runBiometricSetupFlow(
+            context: context,
             conversationId: conversationId,
-            key: key,
+            conversationTitle: conversationTitle,
+            repo: repo,
+            bio: bio,
           );
-          if (!context.mounted) {
-            return UnlockOutcome.unlockedByPassword;
-          }
-          _snack(
-            context,
-            enabled
-                ? 'Biometria ativada nesta conversa.'
-                : 'Biometria não ativada. A senha continua valendo.',
-          );
-          return UnlockOutcome.unlockedByPassword;
+          return configured
+              ? UnlockOutcome.biometricConfigured
+              : UnlockOutcome.cancelled;
         }
 
         if (result is PasswordUnlockResultPassword) {
@@ -152,6 +138,40 @@ Future<UnlockOutcome> runUnlockFlow({
         }
     }
   }
+}
+
+Future<bool> runBiometricSetupFlow({
+  required BuildContext context,
+  required String conversationId,
+  required String conversationTitle,
+  required ConversationRepository repo,
+  required BiometricUnlock bio,
+}) async {
+  final configured = await showBiometricSetupDialog(
+    context,
+    conversationTitle: conversationTitle,
+    onSetup: (password) async {
+      try {
+        final key = await repo.verifyConversationPassword(
+          conversationId,
+          password,
+          cacheKey: false,
+        );
+        if (key == null) return 'Senha incorreta.';
+
+        final enabled = await bio.enable(
+          conversationId: conversationId,
+          key: key,
+        );
+        if (!enabled) return 'Biometria não ativada. Tente novamente.';
+        return null;
+      } on Exception catch (error) {
+        debugPrint('Erro ao configurar biometria: $error');
+        return 'Não foi possível configurar a biometria.';
+      }
+    },
+  );
+  return configured == true;
 }
 
 void _snack(BuildContext context, String text) {

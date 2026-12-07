@@ -290,6 +290,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return;
       }
 
+      final enrolled = await bio.hasEnrollment(conversation.id);
+      if (!mounted) return;
+
+      if (!enrolled) {
+        await runBiometricSetupFlow(
+          context: context,
+          conversationId: conversation.id,
+          conversationTitle: conversation.titulo,
+          repo: repo,
+          bio: bio,
+        );
+        return;
+      }
+
       // Garante que a chave está na sessão (senão o enable não pode ser
       // feito, e o isUnlocked dos outros fluxos fica inconsistente).
       var key = repo.unlockedKeyOrNull(conversation.id);
@@ -312,44 +326,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (key == null) return; // defensivo
       }
 
-      final enrolled = await bio.hasEnrollment(conversation.id);
-      if (!mounted) return;
-
-      if (enrolled) {
-        final confirm = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Desativar biometria?'),
-            content: const Text(
-              'A senha continuará funcionando para abrir esta conversa.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancelar'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Desativar'),
-              ),
-            ],
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Desativar biometria?'),
+          content: const Text(
+            'A senha continuará funcionando para abrir esta conversa.',
           ),
-        );
-        if (confirm != true || !mounted) return;
-        await bio.disable(conversation.id);
-        if (!mounted) return;
-        _showSnack('Biometria desativada.');
-        return;
-      }
-
-      // Ativar.
-      final ok = await bio.enable(conversationId: conversation.id, key: key);
-      if (!mounted) return;
-      _showSnack(
-        ok
-            ? 'Biometria ativada. Você pode desbloquear esta conversa com a digital.'
-            : 'Biometria não ativada.',
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Desativar'),
+            ),
+          ],
+        ),
       );
+      if (confirm != true || !mounted) return;
+      await bio.disable(conversation.id);
+      if (!mounted) return;
+      _showSnack('Biometria desativada.');
     } finally {
       _biometricBusy = false;
     }

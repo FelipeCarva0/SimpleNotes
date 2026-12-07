@@ -2316,13 +2316,14 @@ class ConversationRepository {
     _unlockedKeys[id] = newKey;
   }
 
-  /// Verifica a senha de uma conversa protegida. Se correta, guarda a chave
-  /// em cache na sessão e devolve a própria chave. Se errada (ou conversa
-  /// não protegida), devolve `null` e **não** mexe na sessão.
+  /// Verifica a senha de uma conversa protegida. Se correta, devolve a chave
+  /// e, por padrão, guarda-a em cache na sessão. [cacheKey] pode ser false
+  /// para fluxos que precisam da chave sem desbloquear a conversa.
   Future<List<int>?> verifyConversationPassword(
     String id,
-    String password,
-  ) async {
+    String password, {
+    bool cacheKey = true,
+  }) async {
     final row = await (db.select(
       db.conversations,
     )..where((c) => c.id.equals(id))).getSingleOrNull();
@@ -2341,7 +2342,7 @@ class ConversationRepository {
       return null;
     }
 
-    _unlockedKeys[id] = key;
+    if (cacheKey) _unlockedKeys[id] = key;
     return key;
   }
 

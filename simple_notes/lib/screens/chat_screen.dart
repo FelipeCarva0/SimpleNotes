@@ -2083,7 +2083,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       case SearchMode.wordInConversation:
         await _startWordSearch(request.query ?? '');
       case SearchMode.resultsList:
-        await _openResultsList(MessageFilter(text: request.query ?? ''));
+        final tags =
+            ref.read(tagsStreamProvider(widget.conversationId)).valueOrNull ??
+            const <Tag>[];
+        final filter = await showSearchFilterSheet(
+          context,
+          filter: MessageFilter.empty,
+          availableTags: tags,
+        );
+        if (filter != null && mounted) await _openResultsList(filter);
     }
   }
 

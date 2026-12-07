@@ -50,8 +50,7 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
     ));
   }
 
-  bool get _needsText =>
-      _mode == SearchMode.wordInConversation || _mode == SearchMode.resultsList;
+  bool get _needsText => _mode == SearchMode.wordInConversation;
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +87,10 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
                 title: const Text('Pesquisa avançada'),
                 subtitle: const Text('Filtre por data, texto, tipo ou tag'),
                 selected: _mode == SearchMode.resultsList,
-                onTap: () => setState(() => _mode = SearchMode.resultsList),
+                onTap: () => Navigator.pop<SearchRequest>(context, (
+                  mode: SearchMode.resultsList,
+                  query: null,
+                )),
               ),
               if (_needsText) ...[
                 const Divider(height: 1),
