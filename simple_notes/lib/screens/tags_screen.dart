@@ -4,6 +4,7 @@ import '../models/tag.dart';
 import '../providers/tag_providers.dart';
 import '../widgets/tag_chip.dart';
 import '../widgets/tag_editor_dialog.dart';
+import '../widgets/app_state_view.dart';
 
 /// RF04 — gerenciamento global de Tags: criar, renomear, trocar cor e
 /// excluir. Excluir só remove a Tag; as mensagens permanecem.
@@ -55,10 +56,34 @@ class TagsScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Tags')),
       body: tagsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Erro: $e')),
+        error: (error, _) {
+          debugPrint('Falha ao carregar tags: $error');
+          return AppStateView(
+            icon: Icons.cloud_off_outlined,
+            title: 'Não foi possível carregar as tags',
+            message: 'Tente novamente.',
+            isError: true,
+            action: FilledButton.tonalIcon(
+              onPressed: () =>
+                  ref.invalidate(tagsStreamProvider(conversationId)),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Tentar novamente'),
+            ),
+          );
+        },
         data: (tags) {
           if (tags.isEmpty) {
-            return const Center(child: Text('Nenhuma tag ainda.'));
+            return AppStateView(
+              icon: Icons.label_outline,
+              title: 'Nenhuma tag ainda',
+              message: 'Crie tags para organizar suas mensagens.',
+              action: FilledButton.icon(
+                onPressed: () =>
+                    showCreateTagDialog(context, ref, conversationId),
+                icon: const Icon(Icons.add),
+                label: const Text('Criar tag'),
+              ),
+            );
           }
           return ListView.separated(
             itemCount: tags.length,

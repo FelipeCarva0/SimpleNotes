@@ -8,9 +8,8 @@ import '../utils/format.dart';
 ///
 /// - [goToDate]:          vai para a primeira mensagem do dia escolhido (4.3).
 /// - [wordInConversation]: destaca as ocorrências e permite saltar entre elas (4.4).
-/// - [resultsList]:       lista única de resultados com filtros de texto/tipo/tag (4.5).
-/// - [dateRange]:         faixa de datas com seleção e ações em lote (4.6).
-enum SearchMode { goToDate, wordInConversation, resultsList, dateRange }
+/// - [resultsList]:       pesquisa avançada com filtros e lista de resultados (4.5/4.6).
+enum SearchMode { goToDate, wordInConversation, resultsList }
 
 /// Requisição devolvida pelo sheet. [query] só é preenchida em
 /// [SearchMode.wordInConversation] e [SearchMode.resultsList].
@@ -86,23 +85,10 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
               ),
               ListTile(
                 leading: const Icon(Icons.list_alt_outlined),
-                title: const Text('Lista de resultados'),
-                subtitle: const Text(
-                  'Filtros de texto, tipo e tag; abre cada ocorrência',
-                ),
+                title: const Text('Pesquisa avançada'),
+                subtitle: const Text('Filtre por data, texto, tipo ou tag'),
                 selected: _mode == SearchMode.resultsList,
                 onTap: () => setState(() => _mode = SearchMode.resultsList),
-              ),
-              ListTile(
-                leading: const Icon(Icons.date_range_outlined),
-                title: const Text('Faixa de datas'),
-                subtitle: const Text(
-                  'Lista as mensagens do período com seleção e ações em lote',
-                ),
-                onTap: () => Navigator.pop<SearchRequest>(context, (
-                  mode: SearchMode.dateRange,
-                  query: null,
-                )),
               ),
               if (_needsText) ...[
                 const Divider(height: 1),
@@ -150,7 +136,6 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
     );
   }
 }
-
 
 /// Abre o sheet para editar [filter] (texto, tipos, tags e faixa de datas).
 /// Devolve o [MessageFilter] atualizado, ou null se fechado sem salvar.

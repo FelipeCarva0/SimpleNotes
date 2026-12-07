@@ -12,6 +12,7 @@ import '../widgets/highlighted_text.dart';
 import '../widgets/tag_chip.dart';
 import '../widgets/tag_picker_many_sheet.dart';
 import '../widgets/search_options_sheet.dart';
+import '../widgets/app_state_view.dart';
 
 /// RF05/4.5/4.6 — lista de resultados de busca dentro de uma Conversa.
 ///
@@ -227,7 +228,13 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
+        ),
+      );
   }
 
   @override
@@ -267,34 +274,40 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
         appBar: _selecting ? _buildSelectionAppBar() : _buildNormalAppBar(),
         body: messagesAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(child: Text('Erro: $e')),
+          error: (error, _) {
+            debugPrint('Falha ao carregar resultados da busca: $error');
+            return AppStateView(
+              icon: Icons.cloud_off_outlined,
+              title: 'Não foi possível carregar as mensagens',
+              message: 'Tente novamente.',
+              isError: true,
+              action: FilledButton.tonalIcon(
+                onPressed: () => ref.invalidate(
+                  messagesStreamProvider(widget.conversationId),
+                ),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Tentar novamente'),
+              ),
+            );
+          },
           data: (messages) {
             final hits = _hits ?? const <SearchHit>[];
             if (_computing) {
               return const Center(child: CircularProgressIndicator());
             }
             if (hits.isEmpty) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.search_off, size: 48),
-                      const SizedBox(height: 12),
-                      Text(
-                        _filter.isEmpty
-                            ? 'Nenhuma mensagem nesta conversa.'
-                            : 'Nenhuma mensagem corresponde aos filtros.',
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.tonal(
-                        onPressed: _openFilters,
-                        child: const Text('Ajustar filtros'),
-                      ),
-                    ],
-                  ),
+              return AppStateView(
+                icon: Icons.search_off,
+                title: _filter.isEmpty
+                    ? 'Nenhuma mensagem nesta conversa'
+                    : 'Nenhuma mensagem corresponde aos filtros',
+                message: _filter.isEmpty
+                    ? 'As mensagens desta conversa aparecerão aqui.'
+                    : null,
+                action: FilledButton.tonalIcon(
+                  onPressed: _openFilters,
+                  icon: const Icon(Icons.filter_alt_outlined),
+                  label: const Text('Ajustar filtros'),
                 ),
               );
             }

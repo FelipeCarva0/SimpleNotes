@@ -12,6 +12,7 @@ import '../widgets/password_change_dialog.dart';
 import '../widgets/password_setup_dialog.dart';
 import '../widgets/unlock_dialog.dart';
 import '../services/backup_service.dart';
+import '../widgets/app_state_view.dart';
 import 'calendar_screen.dart';
 
 /// RF06 — tela inicial: lista de todas as Conversas, com busca por título
@@ -535,7 +536,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
+        ),
+      );
   }
 
   PreferredSizeWidget _buildAppBar() {
@@ -607,15 +614,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             appBar: _buildAppBar(),
             body: conversationsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(child: Text('Erro: $e')),
+              error: (error, _) {
+                debugPrint('Falha ao carregar conversas: $error');
+                return AppStateView(
+                  icon: Icons.cloud_off_outlined,
+                  title: 'Não foi possível carregar as conversas',
+                  message: 'Verifique e tente novamente.',
+                  isError: true,
+                  action: FilledButton.tonalIcon(
+                    onPressed: () =>
+                        ref.invalidate(conversationsStreamProvider),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Tentar novamente'),
+                  ),
+                );
+              },
               data: (all) {
                 if (all.isEmpty) {
-                  return const Center(child: Text('Nenhuma conversa ainda.'));
+                  return AppStateView(
+                    icon: Icons.forum_outlined,
+                    title: 'Ainda não há conversas',
+                    message:
+                        'Crie uma conversa para começar a guardar suas mensagens.',
+                    action: FilledButton.icon(
+                      onPressed: _createConversation,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Criar conversa'),
+                    ),
+                  );
                 }
                 final conversations = _filter(all);
                 if (conversations.isEmpty) {
-                  return const Center(
-                    child: Text('Nenhuma conversa encontrada.'),
+                  return AppStateView(
+                    icon: Icons.search_off,
+                    title: 'Nenhuma conversa encontrada',
+                    message: 'Tente buscar por outro título.',
+                    action: _query.isEmpty
+                        ? null
+                        : TextButton.icon(
+                            onPressed: _clearQuery,
+                            icon: const Icon(Icons.close),
+                            label: const Text('Limpar busca'),
+                          ),
                   );
                 }
                 return ListView.builder(

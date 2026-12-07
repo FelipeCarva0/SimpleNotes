@@ -15,6 +15,7 @@ import '../security/unlock_flow.dart';
 import 'calendar_mark_editor.dart';
 import 'chat_screen.dart';
 import 'calendar_settings_screen.dart';
+import '../widgets/app_state_view.dart';
 
 Future<void> createCalendarMarksForMessages(
   BuildContext context,
@@ -104,6 +105,8 @@ Future<void> createCalendarMarksForMessages(
                 ? 'Marcação criada.'
                 : '${created.length} marcações criadas.',
           ),
+          duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
         ),
       );
     }
@@ -111,7 +114,11 @@ Future<void> createCalendarMarksForMessages(
     debugPrint('Erro ao criar marcação de mensagem: $error');
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Não foi possível criar a marcação.')),
+        const SnackBar(
+          content: Text('Não foi possível criar a marcação.'),
+          duration: Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
+        ),
       );
     }
   }
@@ -396,7 +403,13 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
   void _showSnack(String text) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
+        ),
+      );
   }
 
   @override
@@ -424,6 +437,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
   @override
   Widget build(BuildContext context) {
     final marksAsync = ref.watch(calendarMarksProvider);
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Calendário'),
@@ -445,8 +459,20 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
       ),
       body: marksAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) =>
-            Center(child: Text('Erro ao carregar marcações: $error')),
+        error: (error, _) {
+          debugPrint('Falha ao carregar marcações: $error');
+          return AppStateView(
+            icon: Icons.event_busy_outlined,
+            title: 'Não foi possível carregar o calendário',
+            message: 'Tente novamente.',
+            isError: true,
+            action: FilledButton.tonalIcon(
+              onPressed: () => ref.invalidate(calendarMarksProvider),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Tentar novamente'),
+            ),
+          );
+        },
         data: (marks) {
           _openInitialMarkIfRequested(marks);
           return Column(
@@ -470,18 +496,26 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                   titleCentered: true,
                   formatButtonVisible: false,
                 ),
-                calendarStyle: const CalendarStyle(
+                calendarStyle: CalendarStyle(
                   markerDecoration: BoxDecoration(
-                    color: Colors.deepPurple,
+                    color: scheme.primary,
                     shape: BoxShape.circle,
                   ),
                   todayDecoration: BoxDecoration(
-                    color: Colors.deepPurpleAccent,
+                    color: scheme.tertiaryContainer,
                     shape: BoxShape.circle,
                   ),
                   selectedDecoration: BoxDecoration(
-                    color: Colors.deepPurple,
+                    color: scheme.primary,
                     shape: BoxShape.circle,
+                  ),
+                  todayTextStyle: TextStyle(
+                    color: scheme.onTertiaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  selectedTextStyle: TextStyle(
+                    color: scheme.onPrimary,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -540,7 +574,10 @@ class _DayMarkList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (occurrences.isEmpty) {
-      return const Center(child: Text('Nenhuma marcação neste dia.'));
+      return const AppStateView(
+        icon: Icons.event_note_outlined,
+        title: 'Nenhuma marcação neste dia',
+      );
     }
     return ListView.builder(
       itemCount: occurrences.length,

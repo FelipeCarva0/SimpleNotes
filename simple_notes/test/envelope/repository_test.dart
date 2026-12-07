@@ -76,6 +76,20 @@ void main() {
     expect(await storedFile.exists(), isFalse);
   });
 
+  test('reorders a message upward by one position', () async {
+    final conversation = await repo.create(titulo: 'Reordenar');
+    final ids = await repo.appendMessages(conversation.id, [
+      const NewMessage.texto('Primeira'),
+      const NewMessage.texto('Segunda'),
+      const NewMessage.texto('Terceira'),
+    ]);
+
+    final oldIndex = await repo.reorderMessage(ids[2], 1);
+
+    expect(oldIndex, 2);
+    expect(await repo.getMessageIds(conversation.id), [ids[0], ids[2], ids[1]]);
+  });
+
   test(
     'stores protected envelope names encrypted and returns plaintext',
     () async {
@@ -274,6 +288,9 @@ void main() {
     final rootIds = await repo.getMessageIds(conversation.id);
     final rootMessages = await repo.getMessagesByIds(rootIds);
     expect(moved.envelopeId, isNull);
-    expect(moved.position, rootMessages.map((m) => m.position).reduce((a, b) => a > b ? a : b));
+    expect(
+      moved.position,
+      rootMessages.map((m) => m.position).reduce((a, b) => a > b ? a : b),
+    );
   });
 }

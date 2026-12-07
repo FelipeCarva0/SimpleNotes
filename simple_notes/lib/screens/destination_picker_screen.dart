@@ -5,6 +5,7 @@ import '../providers/conversation_providers.dart';
 import '../providers/security_providers.dart';
 import '../security/unlock_flow.dart';
 import '../utils/text_normalize.dart';
+import '../widgets/app_state_view.dart';
 
 /// Sprint 7 (7.4) — escolha da Conversa de destino para encaminhar (e,
 /// no bloco 7.6, para receber compartilhamento externo).
@@ -171,22 +172,49 @@ class _DestinationPickerScreenState
             ),
           Expanded(
             child: conversationsAsync.when(
-              loading: () =>
-                  const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(child: Text('Erro: $e')),
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) {
+                debugPrint('Falha ao carregar conversas de destino: $error');
+                return AppStateView(
+                  icon: Icons.cloud_off_outlined,
+                  title: 'Não foi possível carregar as conversas',
+                  message: 'Tente novamente.',
+                  isError: true,
+                  action: FilledButton.tonalIcon(
+                    onPressed: () =>
+                        ref.invalidate(conversationsStreamProvider),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Tentar novamente'),
+                  ),
+                );
+              },
               data: (all) {
                 final list = _filter(all);
                 if (list.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        all.isEmpty
-                            ? 'Nenhuma conversa ainda. Crie uma nova.'
-                            : 'Nenhuma conversa encontrada.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
+                  return AppStateView(
+                    icon: all.isEmpty ? Icons.forum_outlined : Icons.search_off,
+                    title: all.isEmpty
+                        ? 'Nenhuma conversa disponível'
+                        : 'Nenhuma conversa encontrada',
+                    message: all.isEmpty
+                        ? 'Crie uma conversa para usá-la como destino.'
+                        : 'Tente buscar por outro título.',
+                    action: all.isEmpty
+                        ? FilledButton.icon(
+                            onPressed: _createAndPick,
+                            icon: const Icon(Icons.add),
+                            label: const Text('Criar conversa'),
+                          )
+                        : _query.isEmpty
+                        ? null
+                        : TextButton.icon(
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _query = '');
+                            },
+                            icon: const Icon(Icons.close),
+                            label: const Text('Limpar busca'),
+                          ),
                   );
                 }
                 return ListView.builder(

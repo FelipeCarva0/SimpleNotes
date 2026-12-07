@@ -1804,8 +1804,7 @@ class ConversationRepository {
       final target = newIndex < 0 ? 0 : (newIndex > last ? last : newIndex);
 
       // Se o índice final é o mesmo, nada a fazer.
-      final currentIndexInOthers = oldIndex > target ? oldIndex - 1 : oldIndex;
-      if (target == currentIndexInOthers) return null;
+      if (target == oldIndex) return null;
 
       // Calcula a nova `position` entre os vizinhos.
       int newPosition;

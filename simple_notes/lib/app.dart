@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'screens/home_screen.dart';
+import 'theme/app_theme.dart';
 import 'widgets/lock_on_background.dart';
 import 'widgets/lost_capture_gate.dart';
 import 'widgets/share_receiver_gate.dart';
@@ -17,7 +18,7 @@ class ArquivoApp extends StatelessWidget {
       locale: const Locale('pt', 'BR'),
       supportedLocales: const [Locale('pt', 'BR'), Locale('en', 'US')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      // ... seu theme, locale, etc. (mantenha como está)
+      theme: AppTheme.light,
       home: const LockOnBackground(
         child: CalendarNotificationGate(
           child: LostCaptureGate(

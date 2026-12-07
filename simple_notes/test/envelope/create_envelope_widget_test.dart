@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:simple_notes/database/app_database.dart';
 import 'package:simple_notes/providers/conversation_providers.dart';
 import 'package:simple_notes/repositories/conversation_repository.dart';
@@ -138,9 +139,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('copies to an envelope and duplicates selected messages', (
-    tester,
-  ) async {
+  testWidgets('copies selected messages into an envelope', (tester) async {
     final conversation = await repo.create(titulo: 'Cópias');
     final envelopeId = (await repo.appendMessages(conversation.id, [
       const NewMessage.envelope('Destino'),
@@ -181,20 +180,88 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Ações (1)'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Duplicar item'));
-    await tester.tap(find.text('Duplicar item'));
-    await tester.pumpAndSettle();
-
-    final rootIds = await repo.getMessageIds(conversation.id);
-    final rootMessages = await repo.getMessagesByIds(rootIds);
-    expect(
-      rootMessages.where((message) => message.conteudoTexto == 'Original'),
-      hasLength(2),
-    );
+    expect(find.text('Duplicar item'), findsNothing);
+    expect(find.text('Definir tag'), findsNothing);
+    expect(find.text('Encaminhar'), findsNothing);
     expect(
       (await repo.getMessagesByIds([originalId])).single.envelopeId,
       isNull,
     );
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('moves a message up by one position', (tester) async {
+    final conversation = await repo.create(titulo: 'Reordenar');
+    final ids = await repo.appendMessages(conversation.id, [
+      const NewMessage.texto('Primeira'),
+      const NewMessage.texto('Segunda'),
+      const NewMessage.texto('Terceira'),
+    ]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          conversationRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(home: ChatScreen(conversationId: conversation.id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('Terceira')),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveTo(tester.getCenter(find.text('Segunda')));
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(await repo.getMessageIds(conversation.id), [ids[0], ids[2], ids[1]]);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('shows a latest-message button after scrolling up', (
+    tester,
+  ) async {
+    final conversation = await repo.create(titulo: 'Rolar');
+    final messages = List.generate(
+      30,
+      (index) => NewMessage.texto('Mensagem $index'),
+    );
+    await repo.appendMessages(conversation.id, messages);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          conversationRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(home: ChatScreen(conversationId: conversation.id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mensagem 29'), findsOneWidget);
+    expect(find.byTooltip('Ir para a última mensagem'), findsNothing);
+
+    await tester.drag(
+      find.byType(ScrollablePositionedList),
+      const Offset(0, 360),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Ir para a última mensagem'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Ir para a última mensagem'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mensagem 29'), findsOneWidget);
+    expect(find.byTooltip('Ir para a última mensagem'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

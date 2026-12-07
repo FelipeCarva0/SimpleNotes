@@ -18,6 +18,7 @@ import '../search/message_search.dart';
 import '../utils/format.dart';
 import '../widgets/search_options_sheet.dart';
 import '../widgets/message_details_sheet.dart';
+import '../widgets/app_state_view.dart';
 import '../utils/tag_colors.dart';
 import '../widgets/highlighted_text.dart';
 import '../search/message_filter.dart';
@@ -92,6 +93,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   int _limit = _pageSize;
   int _totalCount = 0;
   bool _preloading = false;
+  bool _showScrollToLatest = false;
   bool _disposed = false;
   bool _paginationReady = false;
   Completer<void>? _pageSignal;
@@ -312,6 +314,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void _onPositionsChanged() {
     final positions = _positionsListener.itemPositions.value;
     if (positions.isEmpty) return;
+
+    final latestVisible = positions.any(
+      (position) =>
+          position.index == 0 &&
+          position.itemTrailingEdge > 0 &&
+          position.itemLeadingEdge < 1,
+    );
+    final shouldShowScrollToLatest = !latestVisible;
+    if (shouldShowScrollToLatest != _showScrollToLatest && mounted) {
+      setState(() => _showScrollToLatest = shouldShowScrollToLatest);
+    }
 
     // Lista invertida: índice 0 = mais nova; o MAIOR índice visível é a
     // mensagem mais antiga na tela. Quando ela chega perto do fim da janela
@@ -610,7 +623,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
+        ),
+      );
   }
 
   /// Todas as mensagens da conversa, esperando o carregamento terminar.
@@ -621,15 +640,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   void _scrollToBottomOnNextFrame() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_itemScrollController.isAttached) return;
-      // Lista invertida: o índice 0 é a mensagem mais recente.
-      _itemScrollController.scrollTo(
-        index: 0,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToLatest());
+  }
+
+  void _scrollToLatest() {
+    if (!_itemScrollController.isAttached) return;
+    // Lista invertida: o índice 0 é a mensagem mais recente.
+    _itemScrollController.scrollTo(
+      index: 0,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
   }
 
   /// Destaque temporário da mensagem, sem rolar a lista.
@@ -978,6 +999,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         SnackBar(
           content: const Text('Mensagem movida'),
           duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
           action: SnackBarAction(
             label: 'Desfazer',
             onPressed: () async {
@@ -1354,6 +1376,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         SnackBar(
           content: Text(message),
           duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
           action: SnackBarAction(
             label: 'Desfazer',
             onPressed: () async {
@@ -1375,7 +1398,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Sprint 7 (7.2a-fix) — itens do `⋮` durante a seleção.
   /// Regras:
-  /// - Ações em lote (Copiar/Compartilhar/Encaminhar/Excluir/Tag/Data)
+  /// - Ações em lote (Copiar/Compartilhar/Mover/Excluir/Data/Calendário)
   ///   só fazem sentido com pelo menos 1 mensagem selecionada.
   /// - Ações individuais (Editar texto/Renomear/Substituir) só com
   ///   exatamente 1 selecionada, e conforme o tipo dela.
@@ -1424,15 +1447,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
       ),
       PopupMenuItem(
-        value: 'forward',
-        enabled: n > 0,
-        child: const ListTile(
-          leading: Icon(Icons.forward_outlined),
-          title: Text('Encaminhar'),
-          contentPadding: EdgeInsets.zero,
-        ),
-      ),
-      PopupMenuItem(
         value: 'move_to_envelope',
         enabled: n > 0,
         child: const ListTile(
@@ -1450,15 +1464,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           contentPadding: EdgeInsets.zero,
         ),
       ),
-      PopupMenuItem(
-        value: 'duplicate',
-        enabled: n > 0,
-        child: const ListTile(
-          leading: Icon(Icons.content_copy),
-          title: Text('Duplicar item'),
-          contentPadding: EdgeInsets.zero,
-        ),
-      ),
       if (widget.envelopeId != null)
         PopupMenuItem(
           value: 'remove_from_envelope',
@@ -1469,15 +1474,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             contentPadding: EdgeInsets.zero,
           ),
         ),
-      PopupMenuItem(
-        value: 'tag',
-        enabled: n > 0,
-        child: const ListTile(
-          leading: Icon(Icons.label_outline),
-          title: Text('Definir tag'),
-          contentPadding: EdgeInsets.zero,
-        ),
-      ),
       PopupMenuItem(
         value: 'date',
         enabled: n > 0,
@@ -1937,7 +1933,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               );
             },
           ),
-          duration: const Duration(seconds: 6),
+          duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
         ),
       );
   }
@@ -2087,8 +2084,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         await _startWordSearch(request.query ?? '');
       case SearchMode.resultsList:
         await _openResultsList(MessageFilter(text: request.query ?? ''));
-      case SearchMode.dateRange:
-        await _openDateRangeResults();
     }
   }
 
@@ -2293,56 +2288,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // `hit.index` é cronológico; `_goToMessage` converte para o índice
     // invertido da lista. Usamos a contagem atual do stream.
-    final current =
-        ref.read(messagesStreamProvider(widget.conversationId)).valueOrNull ??
-        messages;
-    _goToMessage(
-      index: hit.index,
-      total: current.length,
-      messageId: hit.message.id,
-    );
-  }
-
-  Future<void> _openDateRangeResults() async {
-    final messages = await _loadAllMessages();
-    if (!mounted) return;
-    if (messages.isEmpty) {
-      _showSnack('Esta conversa ainda não tem mensagens.');
-      return;
-    }
-
-    // Período coberto pela conversa, calculado sem assumir ordem por data
-    // (a data pode ter sido editada manualmente e ficar fora de sequência).
-    DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
-    var first = dateOnly(messages.first.data);
-    var last = first;
-    for (final m in messages) {
-      final d = dateOnly(m.data);
-      if (d.isBefore(first)) first = d;
-      if (d.isAfter(last)) last = d;
-    }
-
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: first,
-      lastDate: last,
-      initialDateRange: DateTimeRange(start: first, end: last),
-      helpText: 'Faixa de datas',
-      saveText: 'Aplicar',
-    );
-    if (picked == null || !mounted) return;
-
-    final hit = await Navigator.push<SearchHit>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => SearchResultsScreen(
-          conversationId: widget.conversationId,
-          initialFilter: MessageFilter(from: picked.start, to: picked.end),
-        ),
-      ),
-    );
-    if (hit == null || !mounted) return;
-
     final current =
         ref.read(messagesStreamProvider(widget.conversationId)).valueOrNull ??
         messages;
@@ -2606,10 +2551,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               child: !_paginationReady
                   ? const Center(child: CircularProgressIndicator())
                   : _ordered.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'Nenhuma mensagem ainda. Escreva algo abaixo.',
-                      ),
+                  ? const AppStateView(
+                      icon: Icons.chat_bubble_outline,
+                      title: 'Ainda não há mensagens',
+                      message: 'Escreva abaixo para iniciar a conversa.',
                     )
                   : Stack(
                       key: _listAreaKey,
@@ -2747,6 +2692,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           },
                         ),
                         _buildMoveOverlay(_ordered, tagsById),
+                        if (_showScrollToLatest)
+                          Positioned(
+                            right: 16,
+                            bottom: 16,
+                            child: FloatingActionButton.small(
+                              heroTag: 'scroll_to_latest',
+                              tooltip: 'Ir para a última mensagem',
+                              onPressed: _scrollToLatest,
+                              child: const Icon(Icons.arrow_downward),
+                            ),
+                          ),
                       ],
                     ),
             ),

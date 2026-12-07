@@ -181,7 +181,13 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          duration: const Duration(seconds: 5),
+          dismissDirection: DismissDirection.horizontal,
+        ),
+      );
   }
 
   @override
