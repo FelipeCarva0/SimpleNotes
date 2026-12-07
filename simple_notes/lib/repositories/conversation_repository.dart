@@ -11,6 +11,7 @@ import 'new_message.dart';
 import 'tag_repository.dart';
 import '../services/edit_draft_store.dart';
 import '../utils/envelope_tree.dart';
+import '../utils/file_kind.dart' show createdTextDocumentMimeType;
 
 class _DecryptedFields {
   final String? conteudoTexto;
@@ -823,6 +824,7 @@ class ConversationRepository {
     required File file,
     required String nomeOriginal,
     String? envelopeId,
+    String? mimeTypeOverride,
   }) async {
     assert(
       tipo != MessageType.texto && tipo != MessageType.envelope,
@@ -833,6 +835,7 @@ class ConversationRepository {
         tipo: tipo,
         arquivo: file,
         nomeOriginal: nomeOriginal,
+        mimeTypeOverride: mimeTypeOverride,
         envelopeId: envelopeId,
       ),
     ], envelopeId: envelopeId);
@@ -961,11 +964,12 @@ class ConversationRepository {
         final storedExibicao = isProtected
             ? await PasswordCrypto.encryptField(nomeExibicao, key!)
             : nomeExibicao;
-        final storedMime = stored.mimeType == null
+        final mimeType = item.mimeTypeOverride ?? stored.mimeType;
+        final storedMime = mimeType == null
             ? null
             : (isProtected
-                  ? await PasswordCrypto.encryptField(stored.mimeType!, key!)
-                  : stored.mimeType!);
+                  ? await PasswordCrypto.encryptField(mimeType, key!)
+                  : mimeType);
 
         prepared.add(
           _PreparedAppend(
@@ -1188,6 +1192,10 @@ class ConversationRepository {
           arquivo: physical,
           nomeOriginal: m.arquivoNomeOriginal ?? 'arquivo',
           nomeExibicao: m.arquivoNomeExibicao,
+          mimeTypeOverride:
+              m.arquivoMimeType == createdTextDocumentMimeType
+                  ? createdTextDocumentMimeType
+                  : null,
           data: keepOriginalDate ? m.data : null,
           dataEditadaManualmente: keepOriginalDate
               ? m.dataEditadaManualmente

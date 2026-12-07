@@ -20,6 +20,7 @@ class NewMessage {
   final File? arquivo;
   final String? nomeOriginal;
   final String? nomeExibicao;
+  final String? mimeTypeOverride;
   final String? envelopeId;
 
   /// `null` = hoje (dia, sem hora).
@@ -36,6 +37,7 @@ class NewMessage {
     this.arquivo,
     this.nomeOriginal,
     this.nomeExibicao,
+    this.mimeTypeOverride,
     this.envelopeId,
     this.data,
     this.dataEditadaManualmente = false,
@@ -53,13 +55,15 @@ class NewMessage {
   })  : tipo = MessageType.texto,
         arquivo = null,
         nomeOriginal = null,
-        nomeExibicao = null;
+        nomeExibicao = null,
+        mimeTypeOverride = null;
 
   const NewMessage.arquivo({
     required this.tipo,
     required this.arquivo,
     required this.nomeOriginal,
     this.nomeExibicao,
+    this.mimeTypeOverride,
     this.data,
     this.dataEditadaManualmente = false,
     this.tagId,
@@ -67,7 +71,7 @@ class NewMessage {
   })  : texto = null,
         assert(
           tipo != MessageType.texto && tipo != MessageType.envelope,
-          'Use a constructor that matches the message type',
+          'Use the constructor that matches the message type',
         );
 
   const NewMessage.envelope(
@@ -79,7 +83,8 @@ class NewMessage {
   })  : tipo = MessageType.envelope,
         arquivo = null,
         nomeOriginal = null,
-        nomeExibicao = null;
+        nomeExibicao = null,
+        mimeTypeOverride = null;
 
   /// Validação de consistência — chamada por
   /// [ConversationRepository.appendMessages].

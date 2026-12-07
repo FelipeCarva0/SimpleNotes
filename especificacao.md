@@ -487,6 +487,19 @@ ser diárias, semanais, mensais ou anuais, com término e exceções.
 - Notificações de conversas protegidas são genéricas e privadas. Alterações
   e exclusões de marcações atualizam ou cancelam os lembretes.
 - Backup de conversa inclui as marcações e lembretes vinculados.
+
+### RF19 — Criação de documentos na conversa
+Na folha de anexos, o usuário pode criar um documento sem sair da conversa,
+informando nome, extensão livre e conteúdo inicial opcional.
+
+- O documento é criado como arquivo de texto UTF-8 no armazenamento local e
+  anexado como uma mensagem do tipo `documento`, inclusive dentro de
+  envelopes.
+- Documentos criados pelo app podem ser abertos e editados no editor interno,
+  mesmo quando usam uma extensão personalizada.
+- A extensão define o nome e a forma de visualização reconhecida pelo app; a
+  criação não converte texto em formatos binários (por exemplo, PDF ou
+  imagem).
 ---
 
 ## Requisitos não funcionais

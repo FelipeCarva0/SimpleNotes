@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 import '../database/tables.dart' show MessageType;
+import '../utils/file_kind.dart';
 
 /// Anexo escolhido/capturado, ainda não salvo no storage do app.
 class PickedAttachment {
@@ -18,12 +19,14 @@ class PickedAttachment {
   /// áudio) e pode ser apagado depois de copiado para o storage.
   /// Arquivos escolhidos no picker não são nossos temporários: não os apague.
   final bool isTemporary;
+  final String? mimeTypeOverride;
 
   const PickedAttachment({
     required this.file,
     required this.nomeOriginal,
     required this.tipo,
     this.isTemporary = false,
+    this.mimeTypeOverride,
   });
 }
 
@@ -102,6 +105,47 @@ class AttachmentService {
       pickMultipleFiles(FileType.audio);
   Future<List<PickedAttachment>> pickMultipleDocuments() =>
       pickMultipleFiles(FileType.any);
+
+  Future<PickedAttachment> createTextDocument({
+    required String name,
+    required String extension,
+    required String content,
+  }) async {
+    final safeName = name.trim();
+    final safeExtension = extension.trim();
+    if (safeName.isEmpty ||
+        safeName == '.' ||
+        safeName == '..' ||
+        safeName.endsWith('.') ||
+        safeName.endsWith(' ') ||
+        RegExp(r'[\\/:*?"<>|\x00-\x1f]').hasMatch(safeName)) {
+      throw ArgumentError.value(name, 'name', 'Nome de arquivo inválido.');
+    }
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9_+-]{0,15}$').hasMatch(safeExtension)) {
+      throw ArgumentError.value(
+        extension,
+        'extension',
+        'Extensão de arquivo inválida.',
+      );
+    }
+
+    final directory = await getTemporaryDirectory();
+    final file = File(p.join(directory.path, '${_uuid.v4()}.$safeExtension'));
+    try {
+      await file.writeAsString(content, flush: true);
+    } catch (_) {
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+
+    return PickedAttachment(
+      file: file,
+      nomeOriginal: '$safeName.$safeExtension',
+      tipo: MessageType.documento,
+      isTemporary: true,
+      mimeTypeOverride: createdTextDocumentMimeType,
+    );
+  }
 
   /// Abre o file picker nativo com múltipla seleção. Tipo inferido por
   /// MIME. Devolve `[]` se cancelar.

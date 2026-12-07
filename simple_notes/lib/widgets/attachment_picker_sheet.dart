@@ -11,6 +11,7 @@ enum AttachmentAction {
   audioFile,
   /// Documento, seleção múltipla.
   document,
+  createDocument,
 }
 
 /// Bottom sheet de escolha do tipo de anexo (RF02.3 / Sprint 7 — 7.3).
@@ -36,6 +37,8 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
                 'Áudio do dispositivo', AttachmentAction.audioFile),
             _tile(context, Icons.insert_drive_file_outlined,
                 'Documentos', AttachmentAction.document),
+            _tile(context, Icons.note_add_outlined, 'Criar documento',
+                AttachmentAction.createDocument),
           ],
         ),
       ),

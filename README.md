@@ -16,6 +16,8 @@ O nome do pacote Flutter e do diretório do aplicativo é `simple_notes`.
   compartilhar.
 - Importe vários arquivos, visualize anexos no aplicativo e edite arquivos de
   texto compatíveis.
+- Crie documentos de texto dentro da conversa com nome, extensão livre e
+  conteúdo inicial opcional.
 - Proteja conversas com senha e, em dispositivos compatíveis, configure
   desbloqueio biométrico.
 - Crie backups ZIP de conversas e restaure-os como novas conversas.

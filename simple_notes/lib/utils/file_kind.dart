@@ -2,6 +2,8 @@ import 'package:path/path.dart' as p;
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 
+const createdTextDocumentMimeType = 'text/x-simple-note-document';
+
 enum FileKind {
   image,
   svg,
@@ -40,10 +42,16 @@ const _codeLanguages = <String, String>{
 String _extOf(Message m) =>
     p.extension(m.arquivoPath ?? '').replaceFirst('.', '').toLowerCase();
 
-/// Decide o visualizador pela extensão do arquivo FÍSICO (sempre em claro);
-/// se não houver extensão conhecida, cai no `tipo` da mensagem.
+/// Decide o visualizador pela extensão do arquivo físico; documentos de texto
+/// criados no app mantêm o tipo textual mesmo com extensão personalizada.
 FileKind fileKindOf(Message m) {
   final ext = _extOf(m);
+  if (m.arquivoMimeType == createdTextDocumentMimeType) {
+    if (ext == 'md' || ext == 'markdown') return FileKind.markdown;
+    if (ext == 'csv' || ext == 'tsv') return FileKind.csv;
+    if (_codeLanguages.containsKey(ext)) return FileKind.code;
+    return FileKind.text;
+  }
   if (_image.contains(ext)) return FileKind.image;
   if (ext == 'svg') return FileKind.svg;
   if (_video.contains(ext)) return FileKind.video;
@@ -72,9 +80,10 @@ String? codeLanguageOf(Message m) => _codeLanguages[_extOf(m)];
 /// True se o arquivo é `.tsv` (delimitador fixo: tab).
 bool isTsv(Message m) => _extOf(m) == 'tsv';
 
-/// Sprint 11 (RF15): editável = texto (exceto .rtf), Markdown e código.
-/// Ficam fora: rtf, csv/tsv, pdf e mídia.
+/// Sprint 11 (RF15): arquivos de texto, Markdown e código são editáveis.
+/// Documentos de texto criados no app também aceitam extensão personalizada.
 bool isEditable(Message m) {
+  if (m.arquivoMimeType == createdTextDocumentMimeType) return true;
   if (_extOf(m) == 'rtf') return false;
   final k = fileKindOf(m);
   return k == FileKind.text || k == FileKind.markdown || k == FileKind.code;

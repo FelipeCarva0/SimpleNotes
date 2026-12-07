@@ -7,6 +7,7 @@ import '../providers/conversation_providers.dart';
 import '../widgets/message_bubble.dart';
 import '../services/attachment_service.dart';
 import '../widgets/attachment_picker_sheet.dart';
+import '../widgets/create_document_dialog.dart';
 import '../widgets/audio_recorder_dialog.dart';
 import '../database/tables.dart' show MessageType;
 import '../widgets/tag_picker_sheet.dart';
@@ -414,6 +415,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         final picked = await shield.run(service.pickMultipleDocuments);
         if (picked.isEmpty || !mounted) return;
         await _sendPickedMany(picked);
+      } else if (action == AttachmentAction.createDocument) {
+        if (!mounted) return;
+        final request = await showCreateDocumentDialog(context);
+        if (request == null || !mounted) return;
+        final picked = await service.createTextDocument(
+          name: request.name,
+          extension: request.extension,
+          content: request.content,
+        );
+        if (!mounted) {
+          if (await picked.file.exists()) await picked.file.delete();
+          return;
+        }
+        await _sendPicked(picked);
       }
     } on AttachmentPermissionException catch (e) {
       _showSnack(e.message);
@@ -505,6 +520,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             file: picked.file,
             nomeOriginal: picked.nomeOriginal,
             envelopeId: widget.envelopeId,
+            mimeTypeOverride: picked.mimeTypeOverride,
           );
       _totalCount = await ref
           .read(conversationRepositoryProvider)
