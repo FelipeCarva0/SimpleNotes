@@ -456,6 +456,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: _createStandalone,
         icon: const Icon(Icons.add),
         label: const Text('Nova marcação'),

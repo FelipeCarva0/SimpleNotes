@@ -37,6 +37,7 @@ import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
 import 'calendar_screen.dart';
 import 'message_editor_screen.dart';
 import '../utils/text_lists.dart';
+import '../widgets/text_input_dialog.dart';
 
 /// Tela de chat de uma Conversa (RF01, RF02, RF03) — Sprint 1: só mensagens
 /// de texto. Anexos de arquivo (RF02.3) entram na Sprint 2 e o gesto de
@@ -1090,35 +1091,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _renameConversation() async {
-    final conversation = await _repo.getById(widget.conversationId);
-    if (!mounted || conversation == null) return;
-    final controller = TextEditingController(text: conversation.titulo);
-    final title = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Renomear conversa'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'Nome da conversa'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Salvar'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (title == null || title.isEmpty || !mounted) return;
-    await _repo.renameAndRemoveAutomaticTitle(widget.conversationId, title);
-    if (mounted) setState(() => _automaticTitle = false);
-  }
+  final conversation = await _repo.getById(widget.conversationId);
+  if (!mounted || conversation == null) return;
+  final title = await showTextInputDialog(
+    context,
+    title: 'Renomear conversa',
+    initialText: conversation.titulo,
+    hint: 'Nome da conversa',
+  );
+  if (title == null || title.isEmpty || !mounted) return;
+  await _repo.renameAndRemoveAutomaticTitle(widget.conversationId, title);
+  if (mounted) setState(() => _automaticTitle = false);
+}
 
   void _onMenuSelected(String value) {
     switch (value) {

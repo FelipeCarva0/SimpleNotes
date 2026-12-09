@@ -15,6 +15,7 @@ import '../services/backup_service.dart';
 import '../widgets/app_state_view.dart';
 import '../providers/settings_provider.dart';
 import '../repositories/settings_repository.dart';
+import '../widgets/text_input_dialog.dart';
 
 /// RF06 — tela inicial: lista de todas as Conversas, com busca por título
 /// (RF06.1) e o CRUD de Conversa (RF01).
@@ -41,6 +42,86 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _backupTotal = 0;
   bool _backupCancelled = false;
   bool _backupDialogShown = false;
+
+  List<({String value, String label, IconData icon})> _actionsFor(
+    Conversation c,
+  ) {
+    final protected = c.protegidoPorSenha;
+    final pinned = c.fixadaEm != null;
+    return [
+      (value: 'rename', label: 'Renomear', icon: Icons.edit_outlined),
+      (
+        value: 'pin',
+        label: pinned ? 'Desafixar' : 'Fixar',
+        icon: pinned ? Icons.push_pin : Icons.push_pin_outlined,
+      ),
+      (value: 'backup', label: 'Fazer backup', icon: Icons.backup_outlined),
+      if (!protected)
+        (value: 'protect', label: 'Definir senha', icon: Icons.lock_outline),
+      if (protected) ...[
+        (value: 'change', label: 'Trocar senha', icon: Icons.password),
+        (value: 'unprotect', label: 'Remover senha', icon: Icons.lock_open),
+        (value: 'biometric', label: 'Biometria', icon: Icons.fingerprint),
+      ],
+      (value: 'delete', label: 'Excluir', icon: Icons.delete_outline),
+    ];
+  }
+
+  Future<void> _runAction(String value, Conversation c) async {
+    switch (value) {
+      case 'rename':
+        await _renameConversation(c.id, c.titulo);
+      case 'pin':
+        await ref
+            .read(conversationRepositoryProvider)
+            .togglePinned(c.id, c.fixadaEm == null);
+      case 'backup':
+        await _backupConversation(c);
+      case 'protect':
+        await _protectConversation(c);
+      case 'change':
+        await _changeConversationPassword(c);
+      case 'unprotect':
+        await _unprotectConversation(c);
+      case 'biometric':
+        await _onBiometricPressed(c);
+      case 'delete':
+        await _deleteConversation(c.id, c.titulo);
+    }
+  }
+
+  Future<void> _showActionsSheet(Conversation c) async {
+    final value = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  c.titulo,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+              ),
+              for (final a in _actionsFor(c))
+                ListTile(
+                  leading: Icon(a.icon),
+                  title: Text(a.label),
+                  onTap: () => Navigator.pop(ctx, a.value),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (value == null || !mounted) return;
+    await _runAction(value, c);
+  }
 
   @override
   void dispose() {
@@ -90,25 +171,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _renameConversation(String id, String currentTitle) async {
-    final controller = TextEditingController(text: currentTitle);
-    final newTitle = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Renomear conversa'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Salvar'),
-          ),
-        ],
-      ),
+    final newTitle = await showTextInputDialog(
+      context,
+      title: 'Renomear conversa',
+      initialText: currentTitle,
     );
-
     if (newTitle == null ||
         newTitle.isEmpty ||
         newTitle == currentTitle ||
@@ -723,20 +790,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     itemCount: conversations.length,
                     itemBuilder: (context, index) {
                       final summary = conversations[index];
+                      final c = summary.conversation;
                       return Card(
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
-                          onTap: () => _openConversation(summary.conversation),
+                          onTap: () => _openConversation(c),
+                          onLongPress: () => _showActionsSheet(c),
                           child: Padding(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.fromLTRB(12, 4, 4, 12),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
                                   children: [
+                                    if (c.protegidoPorSenha)
+                                      const Padding(
+                                        padding: EdgeInsets.only(right: 4),
+                                        child: Icon(
+                                          Icons.lock_outline,
+                                          size: 18,
+                                        ),
+                                      ),
                                     Expanded(
                                       child: Text(
-                                        summary.conversation.titulo,
+                                        c.titulo,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: Theme.of(
@@ -744,19 +821,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                         ).textTheme.titleMedium,
                                       ),
                                     ),
-                                    if (summary.conversation.fixadaEm != null)
+                                    if (c.fixadaEm != null)
                                       const Icon(Icons.push_pin, size: 18),
+                                    PopupMenuButton<String>(
+                                      tooltip: 'Opções',
+                                      icon: const Icon(
+                                        Icons.more_vert,
+                                        size: 20,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      onSelected: (v) => _runAction(v, c),
+                                      itemBuilder: (_) => [
+                                        for (final a in _actionsFor(c))
+                                          PopupMenuItem(
+                                            value: a.value,
+                                            child: ListTile(
+                                              leading: Icon(a.icon),
+                                              title: Text(a.label),
+                                              contentPadding: EdgeInsets.zero,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                                 const Spacer(),
-                                Text(
-                                  summary.conversation.protegidoPorSenha
-                                      ? 'Conteúdo protegido'
-                                      : summary.lastPreview?.isNotEmpty == true
-                                      ? summary.lastPreview!
-                                      : '${summary.messageCount} mensagens',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: Text(
+                                    c.protegidoPorSenha
+                                        ? 'Conteúdo protegido'
+                                        : summary.lastPreview?.isNotEmpty ==
+                                              true
+                                        ? summary.lastPreview!
+                                        : '${summary.messageCount} mensagens',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                               ],
                             ),
@@ -778,6 +879,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           settings.conversationListMode ==
                           ConversationListMode.details,
                       onOpen: _openConversation,
+                      onLongPress: () => _showActionsSheet(c),
                       onRename: _renameConversation,
                       onDelete: _deleteConversation,
                       onProtect: _protectConversation,
@@ -801,6 +903,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             floatingActionButton: _searching
                 ? null
                 : FloatingActionButton(
+                    heroTag: null,
                     onPressed: _createConversation,
                     tooltip: 'Nova conversa',
                     child: const Icon(Icons.add),
@@ -817,6 +920,7 @@ class _ConversationTile extends StatelessWidget {
   final ConversationSummary summary;
   final bool detailsMode;
   final Future<void> Function(Conversation) onOpen;
+  final VoidCallback onLongPress;
   final void Function(String id, String titulo) onRename;
   final void Function(String id, String titulo) onDelete;
   final Future<void> Function(Conversation) onProtect;
@@ -831,6 +935,7 @@ class _ConversationTile extends StatelessWidget {
     required this.summary,
     required this.detailsMode,
     required this.onOpen,
+    required this.onLongPress,
     required this.onRename,
     required this.onDelete,
     required this.onProtect,
@@ -873,6 +978,7 @@ class _ConversationTile extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
       ),
       onTap: () => onOpen(conversation),
+      onLongPress: onLongPress,
       trailing: PopupMenuButton<String>(
         onSelected: (value) {
           switch (value) {

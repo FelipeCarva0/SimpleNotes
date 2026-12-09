@@ -25,8 +25,8 @@ class TagsScreen extends ConsumerWidget {
           count == 0
               ? 'A tag "${tag.nome}" não está em nenhuma mensagem.'
               : 'A tag "${tag.nome}" será removida de $count '
-                  '${count == 1 ? 'mensagem' : 'mensagens'}. '
-                  'As mensagens permanecem, apenas perdem a tag.',
+                    '${count == 1 ? 'mensagem' : 'mensagens'}. '
+                    'As mensagens permanecem, apenas perdem a tag.',
         ),
         actions: [
           TextButton(
@@ -47,10 +47,9 @@ class TagsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tagsAsync = ref.watch(tagsStreamProvider(conversationId));
-    final counts = ref.watch(tagUsageCountsProvider).maybeWhen(
-          data: (m) => m,
-          orElse: () => const <String, int>{},
-        );
+    final counts = ref
+        .watch(tagUsageCountsProvider)
+        .maybeWhen(data: (m) => m, orElse: () => const <String, int>{});
 
     return Scaffold(
       appBar: AppBar(title: const Text('Tags')),
@@ -123,6 +122,7 @@ class TagsScreen extends ConsumerWidget {
         },
       ),
       floatingActionButton: FloatingActionButton(
+        heroTag: null,
         onPressed: () => showCreateTagDialog(context, ref, conversationId),
         tooltip: 'Nova tag',
         child: const Icon(Icons.add),
