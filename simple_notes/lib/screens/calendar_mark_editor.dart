@@ -89,8 +89,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     );
     _timeMinutes = mark?.timeMinutes;
     _recurrenceType = mark?.recurrenceType ?? RecurrenceType.none;
-    _recurrenceDays =
-        mark?.recurrenceDays ?? (1 << (_date.weekday - 1));
+    _recurrenceDays = mark?.recurrenceDays ?? (1 << (_date.weekday - 1));
     _recurrenceUntil = mark?.recurrenceUntil;
     _recurrenceEndMode = mark?.recurrenceCount != null
         ? 2
@@ -122,10 +121,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
   Future<void> _chooseTime() async {
     final initial = _timeMinutes == null
         ? TimeOfDay.now()
-        : TimeOfDay(
-            hour: _timeMinutes! ~/ 60,
-            minute: _timeMinutes! % 60,
-          );
+        : TimeOfDay(hour: _timeMinutes! ~/ 60, minute: _timeMinutes! % 60);
     final time = await showTimePicker(context: context, initialTime: initial);
     if (time != null) {
       setState(() => _timeMinutes = time.hour * 60 + time.minute);
@@ -202,8 +198,8 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
       setState(() => _error = 'O intervalo deve ser maior que zero.');
       return;
     }
-    final count = _recurrenceType != RecurrenceType.none &&
-            _recurrenceEndMode == 2
+    final count =
+        _recurrenceType != RecurrenceType.none && _recurrenceEndMode == 2
         ? int.tryParse(_countController.text.trim())
         : null;
     if (_recurrenceType != RecurrenceType.none &&
@@ -225,8 +221,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
       conversationId: widget.conversationId,
       messageId: widget.messageId,
       recurrenceType: _recurrenceType,
-      recurrenceInterval:
-          _recurrenceType == RecurrenceType.none ? 1 : interval,
+      recurrenceInterval: _recurrenceType == RecurrenceType.none ? 1 : interval,
       recurrenceDays: _recurrenceType == RecurrenceType.weekly
           ? _recurrenceDays
           : 0,
@@ -255,11 +250,17 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
   @override
   Widget build(BuildContext context) {
     final linked = _isLinked;
+    final screenSize = MediaQuery.sizeOf(context);
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      scrollable: true,
+      actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      actionsOverflowButtonSpacing: 8,
       title: Text(widget.mark == null ? 'Nova marcação' : 'Editar marcação'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SizedBox(
+          width: screenSize.width > 452 ? 420 : screenSize.width - 64,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -268,15 +269,19 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                 TextField(
                   controller: _titleController,
                   autofocus: true,
+                  scrollPadding: const EdgeInsets.only(bottom: 260),
                   decoration: const InputDecoration(labelText: 'Título'),
                   textCapitalization: TextCapitalization.sentences,
                 ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: _descriptionController,
+                  scrollPadding: const EdgeInsets.only(bottom: 260),
                   decoration: const InputDecoration(labelText: 'Descrição'),
                   minLines: 2,
                   maxLines: 4,
                 ),
+                const SizedBox(height: 12),
               ] else
                 const Text(
                   'Esta marcação mostrará o conteúdo atual da mensagem.',
@@ -347,6 +352,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                 },
               ),
               if (_recurrenceType != RecurrenceType.none) ...[
+                const SizedBox(height: 16),
                 TextField(
                   controller: _intervalController,
                   keyboardType: TextInputType.number,
@@ -356,64 +362,82 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                   ),
                 ),
                 if (_recurrenceType == RecurrenceType.weekly)
-                  Wrap(
-                    spacing: 4,
-                    children: [
-                      for (var weekday = 1; weekday <= 7; weekday++)
-                        FilterChip(
-                          label: Text(
-                            const ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'][
-                              weekday - 1
-                            ],
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 12),
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 6,
+                      children: [
+                        for (var weekday = 1; weekday <= 7; weekday++)
+                          FilterChip(
+                            label: Text(
+                              const [
+                                'S',
+                                'T',
+                                'Q',
+                                'Q',
+                                'S',
+                                'S',
+                                'D',
+                              ][weekday - 1],
+                            ),
+                            selected:
+                                (_recurrenceDays & (1 << (weekday - 1))) != 0,
+                            onSelected: (selected) => setState(() {
+                              final bit = 1 << (weekday - 1);
+                              _recurrenceDays = selected
+                                  ? _recurrenceDays | bit
+                                  : _recurrenceDays & ~bit;
+                            }),
                           ),
-                          selected:
-                              (_recurrenceDays & (1 << (weekday - 1))) != 0,
-                          onSelected: (selected) => setState(() {
-                            final bit = 1 << (weekday - 1);
-                            _recurrenceDays = selected
-                                ? _recurrenceDays | bit
-                                : _recurrenceDays & ~bit;
-                          }),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
-                DropdownButtonFormField<int>(
-                  initialValue: _recurrenceEndMode,
-                  decoration: const InputDecoration(labelText: 'Termina'),
-                  items: const [
-                    DropdownMenuItem(value: 0, child: Text('Nunca')),
-                    DropdownMenuItem(value: 1, child: Text('Em uma data')),
-                    DropdownMenuItem(value: 2, child: Text('Após N vezes')),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() {
-                      _recurrenceEndMode = value;
-                      _recurrenceUntil = value == 1
-                          ? (_recurrenceUntil ?? _date)
-                          : null;
-                      if (value == 2 && _countController.text.isEmpty) {
-                        _countController.text = '1';
-                      }
-                      if (value != 2) _countController.clear();
-                    });
-                  },
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: DropdownButtonFormField<int>(
+                    initialValue: _recurrenceEndMode,
+                    decoration: const InputDecoration(labelText: 'Termina'),
+                    items: const [
+                      DropdownMenuItem(value: 0, child: Text('Nunca')),
+                      DropdownMenuItem(value: 1, child: Text('Em uma data')),
+                      DropdownMenuItem(value: 2, child: Text('Após N vezes')),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() {
+                        _recurrenceEndMode = value;
+                        _recurrenceUntil = value == 1
+                            ? (_recurrenceUntil ?? _date)
+                            : null;
+                        if (value == 2 && _countController.text.isEmpty) {
+                          _countController.text = '1';
+                        }
+                        if (value != 2) _countController.clear();
+                      });
+                    },
+                  ),
                 ),
                 if (_recurrenceUntil != null)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Data final'),
-                    subtitle: Text(
-                      _dateLabel(context, _recurrenceUntil!),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Data final'),
+                      subtitle: Text(_dateLabel(context, _recurrenceUntil!)),
+                      onTap: _chooseUntil,
                     ),
-                    onTap: _chooseUntil,
                   ),
                 if (_recurrenceEndMode == 2)
-                  TextField(
-                    controller: _countController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Número de ocorrências',
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: TextField(
+                      controller: _countController,
+                      keyboardType: TextInputType.number,
+                      scrollPadding: const EdgeInsets.only(bottom: 260),
+                      decoration: const InputDecoration(
+                        labelText: 'Número de ocorrências',
+                      ),
                     ),
                   ),
               ],
@@ -421,6 +445,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
               Text('Lembretes', style: Theme.of(context).textTheme.titleSmall),
               Wrap(
                 spacing: 4,
+                runSpacing: 6,
                 children: [
                   for (final offset in const [0, 10, 60, 1440, 10080])
                     FilterChip(

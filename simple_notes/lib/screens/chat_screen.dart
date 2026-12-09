@@ -2884,105 +2884,45 @@ class _Composer extends StatefulWidget {
 }
 
 class _ComposerState extends State<_Composer> {
-  bool _showLists = false;
-
-  void _applyPrefix(String prefix) {
-    setState(() {
-      if (prefix == 'remove') {
-        widget.controller.value = TextLists.removePrefix(
-          widget.controller.value,
-        );
-      } else if (prefix == 'renumber') {
-        widget.controller.value = TextLists.renumber(widget.controller.value);
-      } else {
-        widget.controller.value = TextLists.applyPrefix(
-          widget.controller.value,
-          prefix,
-        );
-      }
-      widget.onChanged(widget.controller.text);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (_showLists)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    TextButton(
-                      onPressed: () => _applyPrefix('-'),
-                      child: const Text('-'),
-                    ),
-                    TextButton(
-                      onPressed: () => _applyPrefix('•'),
-                      child: const Text('•'),
-                    ),
-                    TextButton(
-                      onPressed: () => _applyPrefix('1.'),
-                      child: const Text('1.'),
-                    ),
-                    TextButton(
-                      onPressed: () => _applyPrefix('remove'),
-                      child: const Text('Remover'),
-                    ),
-                    TextButton(
-                      onPressed: () => _applyPrefix('renumber'),
-                      child: const Text('Renumerar'),
-                    ),
-                  ],
-                ),
-              ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                IconButton(
-                  onPressed: widget.enabled ? widget.onAttach : null,
-                  icon: const Icon(Icons.attach_file),
-                  tooltip: 'Anexar',
-                ),
-                IconButton(
-                  onPressed: widget.enabled
-                      ? () => setState(() => _showLists = !_showLists)
-                      : null,
-                  icon: const Text('Aa'),
-                  tooltip: 'Formatar listas',
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: widget.controller,
-                    undoController: widget.undoController,
-                    enabled: widget.enabled,
-                    minLines: 1,
-                    maxLines: 6,
-                    textInputAction: TextInputAction.newline,
-                    inputFormatters: [ListContinuationFormatter()],
-                    decoration: const InputDecoration(
-                      hintText: 'Escreva algo...',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.all(Radius.circular(20)),
-                      ),
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                    ),
-                    onChanged: widget.onChanged,
+            IconButton(
+              onPressed: widget.enabled ? widget.onAttach : null,
+              icon: const Icon(Icons.attach_file),
+              tooltip: 'Anexar',
+            ),
+            Expanded(
+              child: TextField(
+                controller: widget.controller,
+                undoController: widget.undoController,
+                enabled: widget.enabled,
+                minLines: 1,
+                maxLines: 6,
+                textInputAction: TextInputAction.newline,
+                inputFormatters: [ListContinuationFormatter()],
+                decoration: const InputDecoration(
+                  hintText: 'Escreva algo...',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(20)),
+                  ),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  onPressed: widget.enabled ? widget.onSend : null,
-                  icon: const Icon(Icons.send),
-                ),
-              ],
+                onChanged: widget.onChanged,
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              onPressed: widget.enabled ? widget.onSend : null,
+              icon: const Icon(Icons.send),
             ),
           ],
         ),

@@ -137,11 +137,13 @@ class _MessageMarkDateChoice {
 class CalendarScreen extends ConsumerStatefulWidget {
   final String? initialMarkId;
   final DateTime? initialOccurrenceDate;
+  final bool isTab;
 
   const CalendarScreen({
     super.key,
     this.initialMarkId,
     this.initialOccurrenceDate,
+    this.isTab = false,
   });
 
   @override
@@ -440,6 +442,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: !widget.isTab,
         title: const Text('Calendário'),
         actions: [
           IconButton(

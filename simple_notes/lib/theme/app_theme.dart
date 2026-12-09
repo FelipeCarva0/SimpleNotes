@@ -1,9 +1,19 @@
 import 'package:flutter/material.dart';
 
 abstract final class AppTheme {
-  static ThemeData get light {
+  static const palettes = <Color>[
+    Color(0xFF6750A4),
+    Color(0xFF2563EB),
+    Color(0xFF00897B),
+    Color(0xFFB45309),
+    Color(0xFFBE123C),
+  ];
+
+  static ThemeData get light => lightWithPalette(const Color(0xFF6750A4));
+
+  static ThemeData lightWithPalette([Color palette = const Color(0xFF6750A4)]) {
     final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF6750A4),
+      seedColor: palette,
       brightness: Brightness.light,
     );
     final outline = OutlineInputBorder(
@@ -89,6 +99,33 @@ abstract final class AppTheme {
       listTileTheme: const ListTileThemeData(
         contentPadding: EdgeInsets.symmetric(horizontal: 16),
         minVerticalPadding: 8,
+      ),
+    );
+  }
+
+  static ThemeData dark({
+    Color palette = const Color(0xFF6750A4),
+    bool amoled = false,
+  }) {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: palette,
+      brightness: Brightness.dark,
+      surface: amoled ? const Color(0xFF000000) : null,
+    );
+    final lightTheme = lightWithPalette(palette);
+    return lightTheme.copyWith(
+      colorScheme: scheme,
+      scaffoldBackgroundColor: scheme.surface,
+      appBarTheme: lightTheme.appBarTheme.copyWith(
+        backgroundColor: scheme.surface,
+        foregroundColor: scheme.onSurface,
+      ),
+      canvasColor: scheme.surface,
+      dialogTheme: lightTheme.dialogTheme.copyWith(
+        backgroundColor: scheme.surfaceContainerHigh,
+      ),
+      bottomSheetTheme: lightTheme.bottomSheetTheme.copyWith(
+        backgroundColor: scheme.surface,
       ),
     );
   }
