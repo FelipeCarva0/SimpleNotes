@@ -13,6 +13,8 @@ import '../widgets/password_setup_dialog.dart';
 import '../widgets/unlock_dialog.dart';
 import '../services/backup_service.dart';
 import '../widgets/app_state_view.dart';
+import '../providers/settings_provider.dart';
+import '../repositories/settings_repository.dart';
 
 /// RF06 — tela inicial: lista de todas as Conversas, com busca por título
 /// (RF06.1) e o CRUD de Conversa (RF01).
@@ -62,49 +64,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   /// RF06.1 — filtra por título, ignorando maiúsculas e acentos.
-  List<Conversation> _filter(List<Conversation> all) {
+  List<ConversationSummary> _filter(List<ConversationSummary> all) {
     final q = normalizeText(_query.trim());
     if (q.isEmpty) return all;
-    return all.where((c) => normalizeText(c.titulo).contains(q)).toList();
+    return all
+        .where((s) => normalizeText(s.conversation.titulo).contains(q))
+        .toList();
   }
 
   Future<void> _createConversation() async {
-    final controller = TextEditingController();
-    final titulo = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Nova conversa'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'Título'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Criar'),
-          ),
-        ],
-      ),
-    );
-
-    if (titulo == null || titulo.isEmpty || !mounted) return;
-
     final conversation = await ref
         .read(conversationRepositoryProvider)
-        .create(titulo: titulo);
+        .create(titulo: 'Sem título', tituloAutomatico: true);
     if (!mounted) return;
-
-    Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ChatScreen(conversationId: conversation.id),
       ),
     );
+    if (!mounted) return;
+    await ref
+        .read(conversationRepositoryProvider)
+        .discardIfEmptyAutoTitled(conversation.id);
   }
 
   Future<void> _renameConversation(String id, String currentTitle) async {
@@ -185,12 +167,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     if (!mounted) return;
-    Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ChatScreen(conversationId: conversation.id),
       ),
     );
+    if (!mounted) return;
+    await ref
+        .read(conversationRepositoryProvider)
+        .discardIfEmptyAutoTitled(conversation.id);
   }
 
   Future<void> _protectConversation(Conversation conversation) async {
@@ -545,9 +531,59 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   PreferredSizeWidget _buildAppBar() {
     if (!_searching) {
+      final settings = ref.watch(settingsProvider);
+      final settingsNotifier = ref.read(settingsProvider.notifier);
       return AppBar(
         title: const Text('Arquivo'),
         actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Visualizar e ordenar',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (value) {
+              if (value.startsWith('sort:')) {
+                final sort = ConversationSort
+                    .values[int.parse(value.substring('sort:'.length))];
+                settingsNotifier.update(
+                  settings.copyWith(conversationSort: sort),
+                );
+              } else if (value.startsWith('mode:')) {
+                final mode = ConversationListMode
+                    .values[int.parse(value.substring('mode:'.length))];
+                settingsNotifier.update(
+                  settings.copyWith(conversationListMode: mode),
+                );
+              }
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(enabled: false, child: Text('Ordenar')),
+              PopupMenuItem(
+                value: 'sort:${ConversationSort.activity.index}',
+                child: const Text('Por atividade'),
+              ),
+              PopupMenuItem(
+                value: 'sort:${ConversationSort.title.index}',
+                child: const Text('Por título'),
+              ),
+              PopupMenuItem(
+                value: 'sort:${ConversationSort.created.index}',
+                child: const Text('Por criação'),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(enabled: false, child: Text('Exibição')),
+              PopupMenuItem(
+                value: 'mode:${ConversationListMode.list.index}',
+                child: const Text('Lista'),
+              ),
+              PopupMenuItem(
+                value: 'mode:${ConversationListMode.grid.index}',
+                child: const Text('Grade'),
+              ),
+              PopupMenuItem(
+                value: 'mode:${ConversationListMode.details.index}',
+                child: const Text('Detalhes'),
+              ),
+            ],
+          ),
           IconButton(
             icon: const Icon(Icons.restore),
             tooltip: 'Restaurar backup',
@@ -591,7 +627,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final conversationsAsync = ref.watch(conversationsStreamProvider);
+    final summariesAsync = ref.watch(conversationSummariesProvider);
+    final settings = ref.watch(settingsProvider);
 
     return PopScope(
       canPop: !_searching,
@@ -602,7 +639,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         children: [
           Scaffold(
             appBar: _buildAppBar(),
-            body: conversationsAsync.when(
+            body: summariesAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (error, _) {
                 debugPrint('Falha ao carregar conversas: $error');
@@ -613,7 +650,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   isError: true,
                   action: FilledButton.tonalIcon(
                     onPressed: () =>
-                        ref.invalidate(conversationsStreamProvider),
+                        ref.invalidate(conversationSummariesProvider),
                     icon: const Icon(Icons.refresh),
                     label: const Text('Tentar novamente'),
                   ),
@@ -634,6 +671,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   );
                 }
                 final conversations = _filter(all);
+                conversations.sort((a, b) {
+                  final ap = a.conversation.fixadaEm;
+                  final bp = b.conversation.fixadaEm;
+                  if (ap != null && bp == null) return -1;
+                  if (ap == null && bp != null) return 1;
+                  if (ap != null && bp != null) {
+                    final pinned = bp.compareTo(ap);
+                    if (pinned != 0) return pinned;
+                  }
+                  switch (settings.conversationSort) {
+                    case ConversationSort.title:
+                      return a.conversation.titulo.toLowerCase().compareTo(
+                        b.conversation.titulo.toLowerCase(),
+                      );
+                    case ConversationSort.created:
+                      return b.conversation.criadoEm.compareTo(
+                        a.conversation.criadoEm,
+                      );
+                    case ConversationSort.activity:
+                      return b.conversation.atualizadoEm.compareTo(
+                        a.conversation.atualizadoEm,
+                      );
+                  }
+                });
                 if (conversations.isEmpty) {
                   return AppStateView(
                     icon: Icons.search_off,
@@ -648,12 +709,74 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                   );
                 }
+                if (settings.conversationListMode ==
+                    ConversationListMode.grid) {
+                  return GridView.builder(
+                    padding: const EdgeInsets.all(12),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          childAspectRatio: 1.35,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                        ),
+                    itemCount: conversations.length,
+                    itemBuilder: (context, index) {
+                      final summary = conversations[index];
+                      return Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => _openConversation(summary.conversation),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        summary.conversation.titulo,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleMedium,
+                                      ),
+                                    ),
+                                    if (summary.conversation.fixadaEm != null)
+                                      const Icon(Icons.push_pin, size: 18),
+                                  ],
+                                ),
+                                const Spacer(),
+                                Text(
+                                  summary.conversation.protegidoPorSenha
+                                      ? 'Conteúdo protegido'
+                                      : summary.lastPreview?.isNotEmpty == true
+                                      ? summary.lastPreview!
+                                      : '${summary.messageCount} mensagens',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                }
                 return ListView.builder(
                   itemCount: conversations.length,
                   itemBuilder: (context, index) {
-                    final c = conversations[index];
+                    final summary = conversations[index];
+                    final c = summary.conversation;
                     return _ConversationTile(
                       conversation: c,
+                      summary: summary,
+                      detailsMode:
+                          settings.conversationListMode ==
+                          ConversationListMode.details,
                       onOpen: _openConversation,
                       onRename: _renameConversation,
                       onDelete: _deleteConversation,
@@ -662,6 +785,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       onUnprotect: _unprotectConversation,
                       onBiometric: _onBiometricPressed,
                       onBackup: _backupConversation,
+                      onTogglePin: (conversation) async {
+                        await ref
+                            .read(conversationRepositoryProvider)
+                            .togglePinned(
+                              conversation.id,
+                              conversation.fixadaEm == null,
+                            );
+                      },
                     );
                   },
                 );
@@ -683,6 +814,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
 class _ConversationTile extends StatelessWidget {
   final Conversation conversation;
+  final ConversationSummary summary;
+  final bool detailsMode;
   final Future<void> Function(Conversation) onOpen;
   final void Function(String id, String titulo) onRename;
   final void Function(String id, String titulo) onDelete;
@@ -691,9 +824,12 @@ class _ConversationTile extends StatelessWidget {
   final Future<void> Function(Conversation) onUnprotect;
   final Future<void> Function(Conversation) onBiometric;
   final Future<void> Function(Conversation) onBackup;
+  final Future<void> Function(Conversation) onTogglePin;
 
   const _ConversationTile({
     required this.conversation,
+    required this.summary,
+    required this.detailsMode,
     required this.onOpen,
     required this.onRename,
     required this.onDelete,
@@ -702,16 +838,40 @@ class _ConversationTile extends StatelessWidget {
     required this.onUnprotect,
     required this.onBiometric,
     required this.onBackup,
+    required this.onTogglePin,
   });
 
   @override
   Widget build(BuildContext context) {
     final protected = conversation.protegidoPorSenha;
+    final subtitle = protected
+        ? 'Conteúdo protegido'
+        : detailsMode
+        ? '${summary.lastPreview?.isNotEmpty == true ? summary.lastPreview : 'Sem mensagens'} · ${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
+        : _formatDate(conversation.atualizadoEm);
 
     return ListTile(
-      leading: Icon(protected ? Icons.lock_outline : Icons.chat_bubble_outline),
+      leading: SizedBox(
+        width: 44,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Icon(protected ? Icons.lock_outline : Icons.chat_bubble_outline),
+            if (conversation.fixadaEm != null)
+              const Positioned(
+                right: 0,
+                top: 2,
+                child: Icon(Icons.push_pin, size: 16),
+              ),
+          ],
+        ),
+      ),
       title: Text(conversation.titulo),
-      subtitle: Text(_formatDate(conversation.atualizadoEm)),
+      subtitle: Text(
+        subtitle,
+        maxLines: detailsMode ? 2 : 1,
+        overflow: TextOverflow.ellipsis,
+      ),
       onTap: () => onOpen(conversation),
       trailing: PopupMenuButton<String>(
         onSelected: (value) {
@@ -733,10 +893,16 @@ class _ConversationTile extends StatelessWidget {
               onUnprotect(conversation);
             case 'backup':
               onBackup(conversation);
+            case 'pin':
+              onTogglePin(conversation);
           }
         },
         itemBuilder: (context) => [
           const PopupMenuItem(value: 'rename', child: Text('Renomear')),
+          PopupMenuItem(
+            value: 'pin',
+            child: Text(conversation.fixadaEm == null ? 'Fixar' : 'Desafixar'),
+          ),
           const PopupMenuItem(value: 'backup', child: Text('Fazer backup')),
           if (!protected)
             const PopupMenuItem(value: 'protect', child: Text('Definir senha')),

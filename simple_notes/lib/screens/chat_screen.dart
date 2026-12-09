@@ -104,6 +104,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   StreamSubscription<List<Message>>? _pageSub;
   StreamSubscription<int>? _countSub;
   bool _protected = false;
+  bool _automaticTitle = false;
   bool _locked = false;
   List<Message> _envelopePath = const [];
   bool _initialNavigationStarted = false;
@@ -225,6 +226,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     setState(() {
       _controller.text = conversation?.rascunho ?? '';
       _protected = conversation?.protegidoPorSenha ?? false;
+      _automaticTitle = conversation?.tituloAutomatico ?? false;
       _draftLoaded = true;
     });
     _composerUndo.value = UndoHistoryValue.empty;
@@ -1087,6 +1089,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  Future<void> _renameConversation() async {
+    final conversation = await _repo.getById(widget.conversationId);
+    if (!mounted || conversation == null) return;
+    final controller = TextEditingController(text: conversation.titulo);
+    final title = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Renomear conversa'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Nome da conversa'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('Salvar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (title == null || title.isEmpty || !mounted) return;
+    await _repo.renameAndRemoveAutomaticTitle(widget.conversationId, title);
+    if (mounted) setState(() => _automaticTitle = false);
+  }
+
   void _onMenuSelected(String value) {
     switch (value) {
       case 'search':
@@ -1100,6 +1133,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       case 'new_envelope':
         _createEnvelope();
+      case 'rename_conversation':
+        _renameConversation();
     }
   }
 
@@ -2464,7 +2499,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             for (var index = 0; index < crumbs.length; index++) ...[
               if (index > 0) const Icon(Icons.chevron_right, size: 18),
               if (index == crumbs.length - 1)
-                Text(crumbs[index].$1, overflow: TextOverflow.ellipsis)
+                InkWell(
+                  onTap: index == 0 ? _renameConversation : null,
+                  child: Text(
+                    crumbs[index].$1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                )
               else
                 TextButton(
                   onPressed: () => _openContainer(crumbs[index].$2),
@@ -2488,6 +2529,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             PopupMenuItem(value: 'search', child: Text('Pesquisar')),
             PopupMenuItem(value: 'tags', child: Text('Gerenciar tags')),
             PopupMenuItem(value: 'new_envelope', child: Text('Novo envelope')),
+            PopupMenuItem(
+              value: 'rename_conversation',
+              child: Text('Renomear conversa'),
+            ),
           ],
           onNormalSelected: _onMenuSelected,
           // Menu de seleção
@@ -2586,13 +2631,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     };
 
     return PopScope(
-      canPop: !_searchActive && !_selecting,
-      onPopInvokedWithResult: (didPop, _) {
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         if (_selecting) {
           _exitSelection();
         } else if (_searchActive) {
           _closeWordSearch();
+        } else {
+          _debounce?.cancel();
+          final navigator = Navigator.of(context);
+          if (_draftLoaded && !_protected) {
+            await _repo.saveDraft(widget.conversationId, _controller.text);
+          }
+          if (mounted) navigator.pop();
         }
       },
       child: Scaffold(
@@ -2603,6 +2655,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             : _buildNormalAppBar(conversationAsync),
         body: Column(
           children: [
+            if (_automaticTitle)
+              MaterialBanner(
+                content: const Text(
+                  'Esta conversa está sem título. Toque no título para nomear.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: _renameConversation,
+                    child: const Text('Nomear'),
+                  ),
+                ],
+              ),
             Expanded(
               child: !_paginationReady
                   ? const Center(child: CircularProgressIndicator())

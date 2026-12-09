@@ -56,6 +56,10 @@ final conversationsStreamProvider = StreamProvider<List<Conversation>>(
   (ref) => ref.watch(conversationRepositoryProvider).watchAll(),
 );
 
+final conversationSummariesProvider = StreamProvider<List<ConversationSummary>>(
+  (ref) => ref.watch(conversationRepositoryProvider).watchSummaries(),
+);
+
 /// autoDispose: descarta o cache ao sair da tela de chat, garantindo que
 /// reabrir a Conversa sempre busca o estado mais recente do banco.
 final conversationByIdProvider = FutureProvider.autoDispose

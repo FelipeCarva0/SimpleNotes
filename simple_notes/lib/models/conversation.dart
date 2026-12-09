@@ -1,4 +1,3 @@
-
 class Conversation {
   final String id;
   final String titulo;
@@ -6,6 +5,10 @@ class Conversation {
   final DateTime atualizadoEm;
   final bool protegidoPorSenha;
   final String rascunho;
+  final DateTime? fixadaEm;
+  final int? modoVisualizacao;
+  final int? ocultarNomesMidia;
+  final bool tituloAutomatico;
 
   const Conversation({
     required this.id,
@@ -14,5 +17,21 @@ class Conversation {
     required this.atualizadoEm,
     this.protegidoPorSenha = false,
     this.rascunho = '',
+    this.fixadaEm,
+    this.modoVisualizacao,
+    this.ocultarNomesMidia,
+    this.tituloAutomatico = false,
+  });
+}
+
+class ConversationSummary {
+  final Conversation conversation;
+  final int messageCount;
+  final String? lastPreview;
+
+  const ConversationSummary({
+    required this.conversation,
+    required this.messageCount,
+    this.lastPreview,
   });
 }

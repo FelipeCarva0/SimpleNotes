@@ -96,6 +96,54 @@ class $ConversationsTable extends Conversations
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _fixadaEmMeta = const VerificationMeta(
+    'fixadaEm',
+  );
+  @override
+  late final GeneratedColumn<DateTime> fixadaEm = GeneratedColumn<DateTime>(
+    'fixada_em',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _modoVisualizacaoMeta = const VerificationMeta(
+    'modoVisualizacao',
+  );
+  @override
+  late final GeneratedColumn<int> modoVisualizacao = GeneratedColumn<int>(
+    'modo_visualizacao',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _ocultarNomesMidiaMeta = const VerificationMeta(
+    'ocultarNomesMidia',
+  );
+  @override
+  late final GeneratedColumn<int> ocultarNomesMidia = GeneratedColumn<int>(
+    'ocultar_nomes_midia',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _tituloAutomaticoMeta = const VerificationMeta(
+    'tituloAutomatico',
+  );
+  @override
+  late final GeneratedColumn<bool> tituloAutomatico = GeneratedColumn<bool>(
+    'titulo_automatico',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("titulo_automatico" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -106,6 +154,10 @@ class $ConversationsTable extends Conversations
     senhaHash,
     salt,
     rascunho,
+    fixadaEm,
+    modoVisualizacao,
+    ocultarNomesMidia,
+    tituloAutomatico,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -178,6 +230,39 @@ class $ConversationsTable extends Conversations
         rascunho.isAcceptableOrUnknown(data['rascunho']!, _rascunhoMeta),
       );
     }
+    if (data.containsKey('fixada_em')) {
+      context.handle(
+        _fixadaEmMeta,
+        fixadaEm.isAcceptableOrUnknown(data['fixada_em']!, _fixadaEmMeta),
+      );
+    }
+    if (data.containsKey('modo_visualizacao')) {
+      context.handle(
+        _modoVisualizacaoMeta,
+        modoVisualizacao.isAcceptableOrUnknown(
+          data['modo_visualizacao']!,
+          _modoVisualizacaoMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ocultar_nomes_midia')) {
+      context.handle(
+        _ocultarNomesMidiaMeta,
+        ocultarNomesMidia.isAcceptableOrUnknown(
+          data['ocultar_nomes_midia']!,
+          _ocultarNomesMidiaMeta,
+        ),
+      );
+    }
+    if (data.containsKey('titulo_automatico')) {
+      context.handle(
+        _tituloAutomaticoMeta,
+        tituloAutomatico.isAcceptableOrUnknown(
+          data['titulo_automatico']!,
+          _tituloAutomaticoMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -219,6 +304,22 @@ class $ConversationsTable extends Conversations
         DriftSqlType.string,
         data['${effectivePrefix}rascunho'],
       )!,
+      fixadaEm: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}fixada_em'],
+      ),
+      modoVisualizacao: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}modo_visualizacao'],
+      ),
+      ocultarNomesMidia: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ocultar_nomes_midia'],
+      ),
+      tituloAutomatico: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}titulo_automatico'],
+      )!,
     );
   }
 
@@ -243,6 +344,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
 
   /// RF02.1 — texto ainda não enviado, sem data associada.
   final String rascunho;
+  final DateTime? fixadaEm;
+  final int? modoVisualizacao;
+  final int? ocultarNomesMidia;
+  final bool tituloAutomatico;
   const ConversationRow({
     required this.id,
     required this.titulo,
@@ -252,6 +357,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     this.senhaHash,
     this.salt,
     required this.rascunho,
+    this.fixadaEm,
+    this.modoVisualizacao,
+    this.ocultarNomesMidia,
+    required this.tituloAutomatico,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -268,6 +377,16 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       map['salt'] = Variable<String>(salt);
     }
     map['rascunho'] = Variable<String>(rascunho);
+    if (!nullToAbsent || fixadaEm != null) {
+      map['fixada_em'] = Variable<DateTime>(fixadaEm);
+    }
+    if (!nullToAbsent || modoVisualizacao != null) {
+      map['modo_visualizacao'] = Variable<int>(modoVisualizacao);
+    }
+    if (!nullToAbsent || ocultarNomesMidia != null) {
+      map['ocultar_nomes_midia'] = Variable<int>(ocultarNomesMidia);
+    }
+    map['titulo_automatico'] = Variable<bool>(tituloAutomatico);
     return map;
   }
 
@@ -283,6 +402,16 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           : Value(senhaHash),
       salt: salt == null && nullToAbsent ? const Value.absent() : Value(salt),
       rascunho: Value(rascunho),
+      fixadaEm: fixadaEm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fixadaEm),
+      modoVisualizacao: modoVisualizacao == null && nullToAbsent
+          ? const Value.absent()
+          : Value(modoVisualizacao),
+      ocultarNomesMidia: ocultarNomesMidia == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ocultarNomesMidia),
+      tituloAutomatico: Value(tituloAutomatico),
     );
   }
 
@@ -300,6 +429,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       senhaHash: serializer.fromJson<String?>(json['senhaHash']),
       salt: serializer.fromJson<String?>(json['salt']),
       rascunho: serializer.fromJson<String>(json['rascunho']),
+      fixadaEm: serializer.fromJson<DateTime?>(json['fixadaEm']),
+      modoVisualizacao: serializer.fromJson<int?>(json['modoVisualizacao']),
+      ocultarNomesMidia: serializer.fromJson<int?>(json['ocultarNomesMidia']),
+      tituloAutomatico: serializer.fromJson<bool>(json['tituloAutomatico']),
     );
   }
   @override
@@ -314,6 +447,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       'senhaHash': serializer.toJson<String?>(senhaHash),
       'salt': serializer.toJson<String?>(salt),
       'rascunho': serializer.toJson<String>(rascunho),
+      'fixadaEm': serializer.toJson<DateTime?>(fixadaEm),
+      'modoVisualizacao': serializer.toJson<int?>(modoVisualizacao),
+      'ocultarNomesMidia': serializer.toJson<int?>(ocultarNomesMidia),
+      'tituloAutomatico': serializer.toJson<bool>(tituloAutomatico),
     };
   }
 
@@ -326,6 +463,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     Value<String?> senhaHash = const Value.absent(),
     Value<String?> salt = const Value.absent(),
     String? rascunho,
+    Value<DateTime?> fixadaEm = const Value.absent(),
+    Value<int?> modoVisualizacao = const Value.absent(),
+    Value<int?> ocultarNomesMidia = const Value.absent(),
+    bool? tituloAutomatico,
   }) => ConversationRow(
     id: id ?? this.id,
     titulo: titulo ?? this.titulo,
@@ -335,6 +476,14 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     senhaHash: senhaHash.present ? senhaHash.value : this.senhaHash,
     salt: salt.present ? salt.value : this.salt,
     rascunho: rascunho ?? this.rascunho,
+    fixadaEm: fixadaEm.present ? fixadaEm.value : this.fixadaEm,
+    modoVisualizacao: modoVisualizacao.present
+        ? modoVisualizacao.value
+        : this.modoVisualizacao,
+    ocultarNomesMidia: ocultarNomesMidia.present
+        ? ocultarNomesMidia.value
+        : this.ocultarNomesMidia,
+    tituloAutomatico: tituloAutomatico ?? this.tituloAutomatico,
   );
   ConversationRow copyWithCompanion(ConversationsCompanion data) {
     return ConversationRow(
@@ -350,6 +499,16 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       senhaHash: data.senhaHash.present ? data.senhaHash.value : this.senhaHash,
       salt: data.salt.present ? data.salt.value : this.salt,
       rascunho: data.rascunho.present ? data.rascunho.value : this.rascunho,
+      fixadaEm: data.fixadaEm.present ? data.fixadaEm.value : this.fixadaEm,
+      modoVisualizacao: data.modoVisualizacao.present
+          ? data.modoVisualizacao.value
+          : this.modoVisualizacao,
+      ocultarNomesMidia: data.ocultarNomesMidia.present
+          ? data.ocultarNomesMidia.value
+          : this.ocultarNomesMidia,
+      tituloAutomatico: data.tituloAutomatico.present
+          ? data.tituloAutomatico.value
+          : this.tituloAutomatico,
     );
   }
 
@@ -363,7 +522,11 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           ..write('protegidoPorSenha: $protegidoPorSenha, ')
           ..write('senhaHash: $senhaHash, ')
           ..write('salt: $salt, ')
-          ..write('rascunho: $rascunho')
+          ..write('rascunho: $rascunho, ')
+          ..write('fixadaEm: $fixadaEm, ')
+          ..write('modoVisualizacao: $modoVisualizacao, ')
+          ..write('ocultarNomesMidia: $ocultarNomesMidia, ')
+          ..write('tituloAutomatico: $tituloAutomatico')
           ..write(')'))
         .toString();
   }
@@ -378,6 +541,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     senhaHash,
     salt,
     rascunho,
+    fixadaEm,
+    modoVisualizacao,
+    ocultarNomesMidia,
+    tituloAutomatico,
   );
   @override
   bool operator ==(Object other) =>
@@ -390,7 +557,11 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           other.protegidoPorSenha == this.protegidoPorSenha &&
           other.senhaHash == this.senhaHash &&
           other.salt == this.salt &&
-          other.rascunho == this.rascunho);
+          other.rascunho == this.rascunho &&
+          other.fixadaEm == this.fixadaEm &&
+          other.modoVisualizacao == this.modoVisualizacao &&
+          other.ocultarNomesMidia == this.ocultarNomesMidia &&
+          other.tituloAutomatico == this.tituloAutomatico);
 }
 
 class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
@@ -402,6 +573,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<String?> senhaHash;
   final Value<String?> salt;
   final Value<String> rascunho;
+  final Value<DateTime?> fixadaEm;
+  final Value<int?> modoVisualizacao;
+  final Value<int?> ocultarNomesMidia;
+  final Value<bool> tituloAutomatico;
   final Value<int> rowid;
   const ConversationsCompanion({
     this.id = const Value.absent(),
@@ -412,6 +587,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.senhaHash = const Value.absent(),
     this.salt = const Value.absent(),
     this.rascunho = const Value.absent(),
+    this.fixadaEm = const Value.absent(),
+    this.modoVisualizacao = const Value.absent(),
+    this.ocultarNomesMidia = const Value.absent(),
+    this.tituloAutomatico = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ConversationsCompanion.insert({
@@ -423,6 +602,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.senhaHash = const Value.absent(),
     this.salt = const Value.absent(),
     this.rascunho = const Value.absent(),
+    this.fixadaEm = const Value.absent(),
+    this.modoVisualizacao = const Value.absent(),
+    this.ocultarNomesMidia = const Value.absent(),
+    this.tituloAutomatico = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        titulo = Value(titulo),
@@ -437,6 +620,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Expression<String>? senhaHash,
     Expression<String>? salt,
     Expression<String>? rascunho,
+    Expression<DateTime>? fixadaEm,
+    Expression<int>? modoVisualizacao,
+    Expression<int>? ocultarNomesMidia,
+    Expression<bool>? tituloAutomatico,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -448,6 +635,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       if (senhaHash != null) 'senha_hash': senhaHash,
       if (salt != null) 'salt': salt,
       if (rascunho != null) 'rascunho': rascunho,
+      if (fixadaEm != null) 'fixada_em': fixadaEm,
+      if (modoVisualizacao != null) 'modo_visualizacao': modoVisualizacao,
+      if (ocultarNomesMidia != null) 'ocultar_nomes_midia': ocultarNomesMidia,
+      if (tituloAutomatico != null) 'titulo_automatico': tituloAutomatico,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -461,6 +652,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Value<String?>? senhaHash,
     Value<String?>? salt,
     Value<String>? rascunho,
+    Value<DateTime?>? fixadaEm,
+    Value<int?>? modoVisualizacao,
+    Value<int?>? ocultarNomesMidia,
+    Value<bool>? tituloAutomatico,
     Value<int>? rowid,
   }) {
     return ConversationsCompanion(
@@ -472,6 +667,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       senhaHash: senhaHash ?? this.senhaHash,
       salt: salt ?? this.salt,
       rascunho: rascunho ?? this.rascunho,
+      fixadaEm: fixadaEm ?? this.fixadaEm,
+      modoVisualizacao: modoVisualizacao ?? this.modoVisualizacao,
+      ocultarNomesMidia: ocultarNomesMidia ?? this.ocultarNomesMidia,
+      tituloAutomatico: tituloAutomatico ?? this.tituloAutomatico,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -503,6 +702,18 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     if (rascunho.present) {
       map['rascunho'] = Variable<String>(rascunho.value);
     }
+    if (fixadaEm.present) {
+      map['fixada_em'] = Variable<DateTime>(fixadaEm.value);
+    }
+    if (modoVisualizacao.present) {
+      map['modo_visualizacao'] = Variable<int>(modoVisualizacao.value);
+    }
+    if (ocultarNomesMidia.present) {
+      map['ocultar_nomes_midia'] = Variable<int>(ocultarNomesMidia.value);
+    }
+    if (tituloAutomatico.present) {
+      map['titulo_automatico'] = Variable<bool>(tituloAutomatico.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -520,6 +731,10 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
           ..write('senhaHash: $senhaHash, ')
           ..write('salt: $salt, ')
           ..write('rascunho: $rascunho, ')
+          ..write('fixadaEm: $fixadaEm, ')
+          ..write('modoVisualizacao: $modoVisualizacao, ')
+          ..write('ocultarNomesMidia: $ocultarNomesMidia, ')
+          ..write('tituloAutomatico: $tituloAutomatico, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2914,6 +3129,10 @@ typedef $$ConversationsTableCreateCompanionBuilder =
       Value<String?> senhaHash,
       Value<String?> salt,
       Value<String> rascunho,
+      Value<DateTime?> fixadaEm,
+      Value<int?> modoVisualizacao,
+      Value<int?> ocultarNomesMidia,
+      Value<bool> tituloAutomatico,
       Value<int> rowid,
     });
 typedef $$ConversationsTableUpdateCompanionBuilder =
@@ -2926,6 +3145,10 @@ typedef $$ConversationsTableUpdateCompanionBuilder =
       Value<String?> senhaHash,
       Value<String?> salt,
       Value<String> rascunho,
+      Value<DateTime?> fixadaEm,
+      Value<int?> modoVisualizacao,
+      Value<int?> ocultarNomesMidia,
+      Value<bool> tituloAutomatico,
       Value<int> rowid,
     });
 
@@ -3040,6 +3263,26 @@ class $$ConversationsTableFilterComposer
 
   ColumnFilters<String> get rascunho => $composableBuilder(
     column: $table.rascunho,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get fixadaEm => $composableBuilder(
+    column: $table.fixadaEm,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get modoVisualizacao => $composableBuilder(
+    column: $table.modoVisualizacao,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get ocultarNomesMidia => $composableBuilder(
+    column: $table.ocultarNomesMidia,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get tituloAutomatico => $composableBuilder(
+    column: $table.tituloAutomatico,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3167,6 +3410,26 @@ class $$ConversationsTableOrderingComposer
     column: $table.rascunho,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<DateTime> get fixadaEm => $composableBuilder(
+    column: $table.fixadaEm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get modoVisualizacao => $composableBuilder(
+    column: $table.modoVisualizacao,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get ocultarNomesMidia => $composableBuilder(
+    column: $table.ocultarNomesMidia,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get tituloAutomatico => $composableBuilder(
+    column: $table.tituloAutomatico,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ConversationsTableAnnotationComposer
@@ -3205,6 +3468,24 @@ class $$ConversationsTableAnnotationComposer
 
   GeneratedColumn<String> get rascunho =>
       $composableBuilder(column: $table.rascunho, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get fixadaEm =>
+      $composableBuilder(column: $table.fixadaEm, builder: (column) => column);
+
+  GeneratedColumn<int> get modoVisualizacao => $composableBuilder(
+    column: $table.modoVisualizacao,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get ocultarNomesMidia => $composableBuilder(
+    column: $table.ocultarNomesMidia,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get tituloAutomatico => $composableBuilder(
+    column: $table.tituloAutomatico,
+    builder: (column) => column,
+  );
 
   Expression<T> tagsRefs<T extends Object>(
     Expression<T> Function($$TagsTableAnnotationComposer a) f,
@@ -3322,6 +3603,10 @@ class $$ConversationsTableTableManager
                 Value<String?> senhaHash = const Value.absent(),
                 Value<String?> salt = const Value.absent(),
                 Value<String> rascunho = const Value.absent(),
+                Value<DateTime?> fixadaEm = const Value.absent(),
+                Value<int?> modoVisualizacao = const Value.absent(),
+                Value<int?> ocultarNomesMidia = const Value.absent(),
+                Value<bool> tituloAutomatico = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ConversationsCompanion(
                 id: id,
@@ -3332,6 +3617,10 @@ class $$ConversationsTableTableManager
                 senhaHash: senhaHash,
                 salt: salt,
                 rascunho: rascunho,
+                fixadaEm: fixadaEm,
+                modoVisualizacao: modoVisualizacao,
+                ocultarNomesMidia: ocultarNomesMidia,
+                tituloAutomatico: tituloAutomatico,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3344,6 +3633,10 @@ class $$ConversationsTableTableManager
                 Value<String?> senhaHash = const Value.absent(),
                 Value<String?> salt = const Value.absent(),
                 Value<String> rascunho = const Value.absent(),
+                Value<DateTime?> fixadaEm = const Value.absent(),
+                Value<int?> modoVisualizacao = const Value.absent(),
+                Value<int?> ocultarNomesMidia = const Value.absent(),
+                Value<bool> tituloAutomatico = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ConversationsCompanion.insert(
                 id: id,
@@ -3354,6 +3647,10 @@ class $$ConversationsTableTableManager
                 senhaHash: senhaHash,
                 salt: salt,
                 rascunho: rascunho,
+                fixadaEm: fixadaEm,
+                modoVisualizacao: modoVisualizacao,
+                ocultarNomesMidia: ocultarNomesMidia,
+                tituloAutomatico: tituloAutomatico,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

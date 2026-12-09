@@ -61,6 +61,91 @@ class ConversationRepository {
     return query.watch().map((rows) => rows.map(_toModel).toList());
   }
 
+  Stream<List<ConversationSummary>> watchSummaries() {
+    return db
+        .customSelect(
+          'SELECT c.*, '
+          '(SELECT COUNT(*) FROM messages m '
+          ' WHERE m.conversation_id = c.id AND m.envelope_id IS NULL) AS message_count, '
+          '(SELECT m.conteudo_texto FROM messages m '
+          ' WHERE m.conversation_id = c.id AND m.envelope_id IS NULL '
+          ' ORDER BY m.position DESC LIMIT 1) AS last_preview '
+          'FROM conversations c',
+          readsFrom: {db.conversations, db.messages},
+        )
+        .watch()
+        .map((rows) {
+          return rows.map((row) {
+            final protected = row.read<int>('protegido_por_senha') == 1;
+            final fixadaMillis = row.read<int?>('fixada_em');
+            final modo = row.read<int?>('modo_visualizacao');
+            final ocultar = row.read<int?>('ocultar_nomes_midia');
+            final titleAutomatic = row.read<int>('titulo_automatico') == 1;
+            final conversation = Conversation(
+              id: row.read<String>('id'),
+              titulo: row.read<String>('titulo'),
+              criadoEm: DateTime.fromMillisecondsSinceEpoch(
+                row.read<int>('criado_em'),
+              ),
+              atualizadoEm: DateTime.fromMillisecondsSinceEpoch(
+                row.read<int>('atualizado_em'),
+              ),
+              protegidoPorSenha: protected,
+              rascunho: row.read<String>('rascunho'),
+              fixadaEm: fixadaMillis == null
+                  ? null
+                  : DateTime.fromMillisecondsSinceEpoch(fixadaMillis),
+              modoVisualizacao: modo,
+              ocultarNomesMidia: ocultar,
+              tituloAutomatico: titleAutomatic,
+            );
+            final count = row.read<int>('message_count');
+            final preview = protected
+                ? null
+                : row.read<String?>('last_preview');
+            return ConversationSummary(
+              conversation: conversation,
+              messageCount: count,
+              lastPreview: preview,
+            );
+          }).toList();
+        });
+  }
+
+  Future<void> togglePinned(String id, bool pinned) async {
+    await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
+      ConversationsCompanion(fixadaEm: Value(pinned ? DateTime.now() : null)),
+    );
+  }
+
+  Future<void> discardIfEmptyAutoTitled(String id) async {
+    final row = await (db.select(
+      db.conversations,
+    )..where((c) => c.id.equals(id))).getSingleOrNull();
+    if (row == null ||
+        !row.tituloAutomatico ||
+        row.rascunho.trim().isNotEmpty) {
+      return;
+    }
+    final count =
+        await (db.selectOnly(db.messages)
+              ..addColumns([db.messages.id.count()])
+              ..where(db.messages.conversationId.equals(id)))
+            .map((r) => r.read(db.messages.id.count()))
+            .getSingle();
+    if (count == 0) await delete(id);
+  }
+
+  Future<void> renameAndRemoveAutomaticTitle(String id, String newTitle) async {
+    await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
+      ConversationsCompanion(
+        titulo: Value(newTitle),
+        tituloAutomatico: const Value(false),
+        atualizadoEm: Value(DateTime.now()),
+      ),
+    );
+  }
+
   Future<Conversation?> getById(String id) async {
     final row = await (db.select(
       db.conversations,
@@ -183,6 +268,7 @@ class ConversationRepository {
                 senhaHash: Value(conversation['senhaHash'] as String?),
                 salt: Value(conversation['salt'] as String?),
                 rascunho: Value(conversation['rascunho'] as String? ?? ''),
+                tituloAutomatico: const Value(false),
               ),
             );
 
@@ -262,9 +348,7 @@ class ConversationRepository {
                   messageId: Value(
                     oldMessageId == null ? null : messageIds[oldMessageId],
                   ),
-                  recurrenciaTipo: Value(
-                    raw['recurrenciaTipo'] as int? ?? 0,
-                  ),
+                  recurrenciaTipo: Value(raw['recurrenciaTipo'] as int? ?? 0),
                   recurrenciaIntervalo: Value(
                     raw['recurrenciaIntervalo'] as int? ?? 1,
                   ),
@@ -305,7 +389,10 @@ class ConversationRepository {
     }
   }
 
-  Future<Conversation> create({required String titulo}) async {
+  Future<Conversation> create({
+    required String titulo,
+    bool tituloAutomatico = false,
+  }) async {
     final id = _uuid.v4();
     final now = DateTime.now();
     await db
@@ -316,6 +403,7 @@ class ConversationRepository {
             titulo: titulo,
             criadoEm: now,
             atualizadoEm: now,
+            tituloAutomatico: Value(tituloAutomatico),
           ),
         );
     return Conversation(
@@ -323,6 +411,7 @@ class ConversationRepository {
       titulo: titulo,
       criadoEm: now,
       atualizadoEm: now,
+      tituloAutomatico: tituloAutomatico,
     );
   }
 
@@ -330,6 +419,7 @@ class ConversationRepository {
     await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
       ConversationsCompanion(
         titulo: Value(novoTitulo),
+        tituloAutomatico: const Value(false),
         atualizadoEm: Value(DateTime.now()),
       ),
     );
@@ -384,6 +474,10 @@ class ConversationRepository {
     atualizadoEm: row.atualizadoEm,
     protegidoPorSenha: row.protegidoPorSenha,
     rascunho: row.rascunho,
+    fixadaEm: row.fixadaEm,
+    modoVisualizacao: row.modoVisualizacao,
+    ocultarNomesMidia: row.ocultarNomesMidia,
+    tituloAutomatico: row.tituloAutomatico,
   );
 
   /// RF06 (chat) — todas as Mensagens de uma Conversa, na ordem de envio
@@ -1192,10 +1286,9 @@ class ConversationRepository {
           arquivo: physical,
           nomeOriginal: m.arquivoNomeOriginal ?? 'arquivo',
           nomeExibicao: m.arquivoNomeExibicao,
-          mimeTypeOverride:
-              m.arquivoMimeType == createdTextDocumentMimeType
-                  ? createdTextDocumentMimeType
-                  : null,
+          mimeTypeOverride: m.arquivoMimeType == createdTextDocumentMimeType
+              ? createdTextDocumentMimeType
+              : null,
           data: keepOriginalDate ? m.data : null,
           dataEditadaManualmente: keepOriginalDate
               ? m.dataEditadaManualmente

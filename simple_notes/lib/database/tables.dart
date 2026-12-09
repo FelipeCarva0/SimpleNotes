@@ -1,8 +1,6 @@
 import 'package:drift/drift.dart';
 
-
 enum MessageType { texto, imagem, video, audio, documento, envelope }
-
 
 @DataClassName('TagRow')
 class Tags extends Table {
@@ -14,7 +12,6 @@ class Tags extends Table {
   @override
   Set<Column> get primaryKey => {id};
 }
-
 
 @DataClassName('ConversationRow')
 class Conversations extends Table {
@@ -34,6 +31,12 @@ class Conversations extends Table {
   /// RF02.1 — texto ainda não enviado, sem data associada.
   TextColumn get rascunho => text().withDefault(const Constant(''))();
 
+  DateTimeColumn get fixadaEm => dateTime().nullable()();
+  IntColumn get modoVisualizacao => integer().nullable()();
+  IntColumn get ocultarNomesMidia => integer().nullable()();
+  BoolColumn get tituloAutomatico =>
+      boolean().withDefault(const Constant(false))();
+
   @override
   Set<Column> get primaryKey => {id};
 }
@@ -44,17 +47,18 @@ class Conversations extends Table {
 class Messages extends Table {
   TextColumn get id => text()();
   TextColumn get conversationId => text().references(Conversations, #id)();
-  TextColumn get envelopeId => text()
-      .nullable()
-      .references(Messages, #id, onDelete: KeyAction.cascade)();
+  TextColumn get envelopeId => text().nullable().references(
+    Messages,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
 
   /// RF04 — no máximo uma Tag por Mensagem (nullable = sem tag).
   TextColumn get tagId =>
       text().nullable().references(Tags, #id, onDelete: KeyAction.setNull)();
 
   IntColumn get position => integer()();
-  IntColumn get tipo =>
-      intEnum<MessageType>().withDefault(const Constant(0))();
+  IntColumn get tipo => intEnum<MessageType>().withDefault(const Constant(0))();
 
   TextColumn get conteudoTexto => text().nullable()();
 
@@ -82,12 +86,19 @@ class CalendarMarks extends Table {
   TextColumn get descricao => text().nullable()();
   DateTimeColumn get data => dateTime()();
   IntColumn get horaMinutos => integer().nullable()();
-  TextColumn get conversationId =>
-      text().nullable().references(Conversations, #id, onDelete: KeyAction.cascade)();
-  TextColumn get messageId =>
-      text().nullable().references(Messages, #id, onDelete: KeyAction.cascade)();
+  TextColumn get conversationId => text().nullable().references(
+    Conversations,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
+  TextColumn get messageId => text().nullable().references(
+    Messages,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
   IntColumn get recurrenciaTipo => integer().withDefault(const Constant(0))();
-  IntColumn get recurrenciaIntervalo => integer().withDefault(const Constant(1))();
+  IntColumn get recurrenciaIntervalo =>
+      integer().withDefault(const Constant(1))();
   IntColumn get recurrenciaDias => integer().withDefault(const Constant(0))();
   DateTimeColumn get recurrenciaAte => dateTime().nullable()();
   IntColumn get recurrenciaCount => integer().nullable()();

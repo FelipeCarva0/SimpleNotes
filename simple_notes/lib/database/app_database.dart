@@ -16,7 +16,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -86,6 +86,21 @@ class AppDatabase extends _$AppDatabase {
       if (from < 6) {
         await m.createTable(calendarMarks);
         await m.createTable(markReminders);
+      }
+      if (from < 7) {
+        await m.database.customStatement(
+          'ALTER TABLE conversations ADD COLUMN fixada_em INTEGER',
+        );
+        await m.database.customStatement(
+          'ALTER TABLE conversations ADD COLUMN modo_visualizacao INTEGER',
+        );
+        await m.database.customStatement(
+          'ALTER TABLE conversations ADD COLUMN ocultar_nomes_midia INTEGER',
+        );
+        await m.database.customStatement(
+          'ALTER TABLE conversations ADD COLUMN titulo_automatico INTEGER '
+          'NOT NULL DEFAULT 0',
+        );
       }
     },
     beforeOpen: (details) async {
