@@ -35,6 +35,8 @@ import '../repositories/conversation_repository.dart';
 import '../services/share_service.dart';
 import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
 import 'calendar_screen.dart';
+import 'message_editor_screen.dart';
+import '../utils/text_lists.dart';
 
 /// Tela de chat de uma Conversa (RF01, RF02, RF03) — Sprint 1: só mensagens
 /// de texto. Anexos de arquivo (RF02.3) entram na Sprint 2 e o gesto de
@@ -59,6 +61,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
   final _controller = TextEditingController();
+  final _composerUndo = UndoHistoryController();
   final _itemScrollController = ItemScrollController();
   String? _highlightedId;
   Timer? _highlightTimer;
@@ -224,6 +227,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _protected = conversation?.protegidoPorSenha ?? false;
       _draftLoaded = true;
     });
+    _composerUndo.value = UndoHistoryValue.empty;
   }
 
   Future<void> _initPagination() async {
@@ -341,6 +345,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// RF02.1 — autosave com debounce a cada pausa de digitação.
   void _onDraftChanged(String value) {
+    if (_protected) return;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 400), () {
       ref
@@ -366,6 +371,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return; // mantém o texto no campo
     }
     _controller.clear();
+    _composerUndo.value = UndoHistoryValue.empty;
     _scrollToBottomOnNextFrame();
   }
 
@@ -2335,44 +2341,50 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.removeObserver(this);
 
     // RF02.1 — não perde o rascunho ao sair (sem usar `ref` aqui).
-    if (_draftLoaded) {
+    if (_draftLoaded && !_protected) {
       unawaited(_repo.saveDraft(widget.conversationId, _controller.text));
     }
 
     _controller.dispose();
+    _composerUndo.dispose();
     _move.dispose();
     super.dispose();
   }
 
   /// RF02.4 / RF03 — reescreve o conteúdo sem alterar a data original.
   Future<void> _editMessage(Message message) async {
-    final controller = TextEditingController(text: message.conteudoTexto ?? '');
     final isEnvelope = message.tipo == MessageType.envelope;
-    final newContent = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(isEnvelope ? 'Renomear envelope' : 'Editar mensagem'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: null,
+    if (isEnvelope) {
+      final controller = TextEditingController(
+        text: message.conteudoTexto ?? '',
+      );
+      final newContent = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Renomear envelope'),
+          content: TextField(controller: controller, autofocus: true),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, controller.text.trim()),
+              child: const Text('Salvar'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Salvar'),
-          ),
-        ],
-      ),
+      );
+      if (newContent == null || newContent.isEmpty || !mounted) return;
+      await ref
+          .read(conversationRepositoryProvider)
+          .updateMessageContent(message.id, newContent);
+      return;
+    }
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => MessageEditorScreen(message: message)),
     );
-    if (newContent == null || newContent.isEmpty || !mounted) return;
-    await ref
-        .read(conversationRepositoryProvider)
-        .updateMessageContent(message.id, newContent);
   }
 
   /// RF02.6 / RF03 — sobrescrita manual da data, independente do fluxo
@@ -2486,6 +2498,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  PreferredSizeWidget _buildSelectionAppBar() {
+    final count = _selectedIds.length;
+    return AppBar(
+      leading: IconButton(
+        icon: const Icon(Icons.close),
+        tooltip: 'Cancelar seleção',
+        onPressed: _exitSelection,
+      ),
+      title: Text('$count selecionada${count == 1 ? '' : 's'}'),
+      actions: [
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.checklist),
+          tooltip: 'Ações ($count)',
+          itemBuilder: (_) => _buildSelectionMenuItems(),
+          onSelected: _onSelectionMenuSelected,
+        ),
+      ],
+    );
+  }
+
   void _openContainer(String? envelopeId) {
     Navigator.pushReplacement<void, void>(
       context,
@@ -2540,10 +2572,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final calendarMarkedMessageIds = ref
         .watch(calendarMarksForConversationProvider(widget.conversationId))
         .maybeWhen(
-          data: (marks) => marks
-              .map((mark) => mark.messageId)
-              .whereType<String>()
-              .toSet(),
+          data: (marks) =>
+              marks.map((mark) => mark.messageId).whereType<String>().toSet(),
           orElse: () => const <String>{},
         );
 
@@ -2568,6 +2598,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       child: Scaffold(
         appBar: _searchActive
             ? _buildSearchAppBar()
+            : _selecting
+            ? _buildSelectionAppBar()
             : _buildNormalAppBar(conversationAsync),
         body: Column(
           children: [
@@ -2703,10 +2735,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                             _move.value?.envelopeTargetId ==
                                             message.id,
                                         hitTargetKey: envelopeTargetKey,
-                                        calendarMarked:
-                                            calendarMarkedMessageIds.contains(
-                                              message.id,
-                                            ),
+                                        calendarMarked: calendarMarkedMessageIds
+                                            .contains(message.id),
                                       ),
                                     ),
                                   ),
@@ -2738,6 +2768,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               ),
             _Composer(
               controller: _controller,
+              undoController: _composerUndo,
               enabled: _draftLoaded,
               onChanged: _onDraftChanged,
               onSend: _send,
@@ -2831,8 +2862,9 @@ class _DetailsSwipeBackground extends StatelessWidget {
   }
 }
 
-class _Composer extends StatelessWidget {
+class _Composer extends StatefulWidget {
   final TextEditingController controller;
+  final UndoHistoryController undoController;
   final bool enabled;
   final ValueChanged<String> onChanged;
   final VoidCallback onSend;
@@ -2840,6 +2872,7 @@ class _Composer extends StatelessWidget {
 
   const _Composer({
     required this.controller,
+    required this.undoController,
     required this.enabled,
     required this.onChanged,
     required this.onSend,
@@ -2847,42 +2880,109 @@ class _Composer extends StatelessWidget {
   });
 
   @override
+  State<_Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends State<_Composer> {
+  bool _showLists = false;
+
+  void _applyPrefix(String prefix) {
+    setState(() {
+      if (prefix == 'remove') {
+        widget.controller.value = TextLists.removePrefix(
+          widget.controller.value,
+        );
+      } else if (prefix == 'renumber') {
+        widget.controller.value = TextLists.renumber(widget.controller.value);
+      } else {
+        widget.controller.value = TextLists.applyPrefix(
+          widget.controller.value,
+          prefix,
+        );
+      }
+      widget.onChanged(widget.controller.text);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            IconButton(
-              onPressed: enabled ? onAttach : null,
-              icon: const Icon(Icons.attach_file),
-              tooltip: 'Anexar',
-            ),
-            Expanded(
-              child: TextField(
-                controller: controller,
-                enabled: enabled,
-                minLines: 1,
-                maxLines: 6,
-                textInputAction: TextInputAction.newline,
-                decoration: const InputDecoration(
-                  hintText: 'Escreva algo...',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(20)),
-                  ),
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
+            if (_showLists)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => _applyPrefix('-'),
+                      child: const Text('-'),
+                    ),
+                    TextButton(
+                      onPressed: () => _applyPrefix('•'),
+                      child: const Text('•'),
+                    ),
+                    TextButton(
+                      onPressed: () => _applyPrefix('1.'),
+                      child: const Text('1.'),
+                    ),
+                    TextButton(
+                      onPressed: () => _applyPrefix('remove'),
+                      child: const Text('Remover'),
+                    ),
+                    TextButton(
+                      onPressed: () => _applyPrefix('renumber'),
+                      child: const Text('Renumerar'),
+                    ),
+                  ],
+                ),
+              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  onPressed: widget.enabled ? widget.onAttach : null,
+                  icon: const Icon(Icons.attach_file),
+                  tooltip: 'Anexar',
+                ),
+                IconButton(
+                  onPressed: widget.enabled
+                      ? () => setState(() => _showLists = !_showLists)
+                      : null,
+                  icon: const Text('Aa'),
+                  tooltip: 'Formatar listas',
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: widget.controller,
+                    undoController: widget.undoController,
+                    enabled: widget.enabled,
+                    minLines: 1,
+                    maxLines: 6,
+                    textInputAction: TextInputAction.newline,
+                    inputFormatters: [ListContinuationFormatter()],
+                    decoration: const InputDecoration(
+                      hintText: 'Escreva algo...',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(20)),
+                      ),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                    ),
+                    onChanged: widget.onChanged,
                   ),
                 ),
-                onChanged: onChanged,
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              onPressed: enabled ? onSend : null,
-              icon: const Icon(Icons.send),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  onPressed: widget.enabled ? widget.onSend : null,
+                  icon: const Icon(Icons.send),
+                ),
+              ],
             ),
           ],
         ),
