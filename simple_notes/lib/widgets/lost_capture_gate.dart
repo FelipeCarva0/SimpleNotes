@@ -43,6 +43,17 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
       debugPrint('Falha na varredura de rascunhos de edição: $e');
     }
 
+    // Bug 1 (Sprint 20): varredura na abertura do app. Conversas "Sem
+    // título" vazias que sobraram porque o processo morreu antes do
+    // descarte ao voltar para a Home são descartadas aqui.
+    try {
+      await ref
+          .read(conversationRepositoryProvider)
+          .discardAllEmptyAutoTitled();
+    } catch (e) {
+      debugPrint('Falha na varredura de conversas sem título vazias: $e');
+    }
+
     final service = ref.read(attachmentServiceProvider);
     final repo = ref.read(conversationRepositoryProvider);
 

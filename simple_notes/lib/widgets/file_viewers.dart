@@ -838,8 +838,16 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
                     child: SegmentedButton<bool>(
                       showSelectedIcon: false,
                       segments: const [
-                        ButtonSegment(value: false, label: Text('Tabela')),
-                        ButtonSegment(value: true, label: Text('Texto')),
+                        ButtonSegment(
+                          value: false,
+                          icon: Icon(Icons.table_chart_outlined),
+                          label: Text('Tabela'),
+                        ),
+                        ButtonSegment(
+                          value: true,
+                          icon: Icon(Icons.text_snippet_outlined),
+                          label: Text('Texto'),
+                        ),
                       ],
                       selected: {_raw},
                       onSelectionChanged: (s) => setState(() => _raw = s.first),
@@ -864,21 +872,39 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
                         CheckedPopupMenuItem(
                           value: 'header',
                           checked: _header,
-                          child: const Text('Primeira linha é cabeçalho'),
+                          child: const Row(
+                            children: [
+                              Icon(Icons.table_rows_outlined),
+                              SizedBox(width: 12),
+                              Text('Primeira linha é cabeçalho'),
+                            ],
+                          ),
                         ),
                         const PopupMenuDivider(),
                         CheckedPopupMenuItem(
                           value: 'auto',
                           checked: _delimiter == null,
                           enabled: !widget.isTsv,
-                          child: Text('Automático (${_label(autoDelimiter)})'),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.auto_awesome_outlined),
+                              const SizedBox(width: 12),
+                              Text('Automático (${_label(autoDelimiter)})'),
+                            ],
+                          ),
                         ),
                         for (final d in const [',', ';', '\t'])
                           CheckedPopupMenuItem(
                             value: d,
                             checked: _delimiter == d,
                             enabled: !widget.isTsv,
-                            child: Text(_label(d)),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.text_fields_outlined),
+                                const SizedBox(width: 12),
+                                Text(_label(d)),
+                              ],
+                            ),
                           ),
                       ],
                     ),
@@ -916,7 +942,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
 
     // Larguras: calculadas pela amostra (cabeçalho + 200 primeiras linhas).
     final sample = <List<String>>[
-      if (header != null) header,
+      ?header,
       ...body.take(200),
     ];
     final widths = List<double>.generate(colCount, (c) {

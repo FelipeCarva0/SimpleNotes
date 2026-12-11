@@ -11,6 +11,7 @@ import 'new_message.dart';
 import 'tag_repository.dart';
 import '../services/edit_draft_store.dart';
 import '../utils/envelope_tree.dart';
+import '../folha/folha_document.dart' show folhaMimeType;
 import '../utils/file_kind.dart' show createdTextDocumentMimeType;
 
 class _DecryptedFields {
@@ -67,7 +68,15 @@ class ConversationRepository {
           'SELECT c.*, '
           '(SELECT COUNT(*) FROM messages m '
           ' WHERE m.conversation_id = c.id AND m.envelope_id IS NULL) AS message_count, '
-          '(SELECT m.conteudo_texto FROM messages m '
+          '(SELECT CASE m.tipo '
+          ' WHEN 0 THEN m.conteudo_texto '
+          ' WHEN 5 THEN COALESCE(\'Envelope: \' || m.conteudo_texto, \'Envelope\') '
+          ' WHEN 1 THEN COALESCE(\'Foto: \' || m.arquivo_nome_exibicao, \'Foto: \' || m.arquivo_nome_original, \'Foto\') '
+          ' WHEN 2 THEN COALESCE(\'Vídeo: \' || m.arquivo_nome_exibicao, \'Vídeo: \' || m.arquivo_nome_original, \'Vídeo\') '
+          ' WHEN 3 THEN COALESCE(\'Áudio: \' || m.arquivo_nome_exibicao, \'Áudio: \' || m.arquivo_nome_original, \'Áudio\') '
+          ' WHEN 4 THEN COALESCE(\'Documento: \' || m.arquivo_nome_exibicao, \'Documento: \' || m.arquivo_nome_original, \'Documento\') '
+          ' WHEN 6 THEN COALESCE(\'Folha: \' || m.arquivo_nome_exibicao, \'Folha: \' || m.arquivo_nome_original, \'Folha\') '
+          ' ELSE m.conteudo_texto END FROM messages m '
           ' WHERE m.conversation_id = c.id AND m.envelope_id IS NULL '
           ' ORDER BY m.position DESC LIMIT 1) AS last_preview '
           'FROM conversations c',
@@ -81,20 +90,23 @@ class ConversationRepository {
             final modo = row.read<int?>('modo_visualizacao');
             final ocultar = row.read<int?>('ocultar_nomes_midia');
             final titleAutomatic = row.read<int>('titulo_automatico') == 1;
+            // O Drift grava DateTime como segundos desde a época Unix, não
+            // milissegundos. Ler o inteiro cru como milissegundos deslocava
+            // todas as datas para janeiro de 1970 (ex.: 21/01/1970).
             final conversation = Conversation(
               id: row.read<String>('id'),
               titulo: row.read<String>('titulo'),
               criadoEm: DateTime.fromMillisecondsSinceEpoch(
-                row.read<int>('criado_em'),
+                row.read<int>('criado_em') * 1000,
               ),
               atualizadoEm: DateTime.fromMillisecondsSinceEpoch(
-                row.read<int>('atualizado_em'),
+                row.read<int>('atualizado_em') * 1000,
               ),
               protegidoPorSenha: protected,
               rascunho: row.read<String>('rascunho'),
               fixadaEm: fixadaMillis == null
                   ? null
-                  : DateTime.fromMillisecondsSinceEpoch(fixadaMillis),
+                  : DateTime.fromMillisecondsSinceEpoch(fixadaMillis * 1000),
               modoVisualizacao: modo,
               ocultarNomesMidia: ocultar,
               tituloAutomatico: titleAutomatic,
@@ -118,6 +130,25 @@ class ConversationRepository {
     );
   }
 
+  /// Sprint 21 (RF25) — modo de visualização desta conversa.
+  /// `null` = seguir o padrão global; `0` = Padrão; `1` = Caderno.
+  /// Não toca em `atualizadoEm`: preferência de exibição não altera
+  /// dados da conversa (invariantes 62 e 66).
+  Future<void> setModoVisualizacao(String id, int? modo) async {
+    await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
+      ConversationsCompanion(modoVisualizacao: Value(modo)),
+    );
+  }
+
+  /// Sprint 21 (RF25) — ocultar nome de foto e vídeo nesta conversa.
+  /// `null` = seguir o padrão global; `0` = mostrar; `1` = ocultar.
+  /// Não toca em `atualizadoEm` (invariantes 62 e 66).
+  Future<void> setOcultarNomesMidia(String id, int? ocultar) async {
+    await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
+      ConversationsCompanion(ocultarNomesMidia: Value(ocultar)),
+    );
+  }
+
   Future<void> discardIfEmptyAutoTitled(String id) async {
     final row = await (db.select(
       db.conversations,
@@ -136,7 +167,31 @@ class ConversationRepository {
     if (count == 0) await delete(id);
   }
 
+  /// Varredura de abertura do app (Bug 1): descarta todas as conversas
+  /// com título automático que ficaram vazias, por exemplo quando o
+  /// processo morreu com uma "Sem título" aberta e o descarte ao voltar
+  /// para a Home nunca rodou. Devolve quantas foram descartadas.
+  Future<int> discardAllEmptyAutoTitled() async {
+    final rows = await (db.select(db.conversations)
+          ..where((c) => c.tituloAutomatico.equals(true)))
+        .get();
+    var removed = 0;
+    for (final row in rows) {
+      final before = await getById(row.id);
+      if (before == null) continue;
+      await discardIfEmptyAutoTitled(row.id);
+      if (await getById(row.id) == null) removed++;
+    }
+    return removed;
+  }
+
   Future<void> renameAndRemoveAutomaticTitle(String id, String newTitle) async {
+    // Bug 5: confirmar o diálogo sem mudar o título não pode limpar a
+    // flag de título automático nem tocar em atualizadoEm.
+    final current = await (db.select(
+      db.conversations,
+    )..where((c) => c.id.equals(id))).getSingleOrNull();
+    if (current == null || current.titulo == newTitle) return;
     await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
       ConversationsCompanion(
         titulo: Value(newTitle),
@@ -268,6 +323,16 @@ class ConversationRepository {
                 senhaHash: Value(conversation['senhaHash'] as String?),
                 salt: Value(conversation['salt'] as String?),
                 rascunho: Value(conversation['rascunho'] as String? ?? ''),
+                // Sprint 21 — backup formato 4: modo de visualização e
+                // ocultar nome viajam no backup (opcionais; formatos 1–3
+                // não os têm e caem em `null` = seguir global).
+                // `fixadaEm` NÃO entra no backup (organização do aparelho).
+                modoVisualizacao: Value(
+                  conversation['modoVisualizacao'] as int?,
+                ),
+                ocultarNomesMidia: Value(
+                  conversation['ocultarNomesMidia'] as int?,
+                ),
                 tituloAutomatico: const Value(false),
               ),
             );
@@ -416,6 +481,11 @@ class ConversationRepository {
   }
 
   Future<void> updateTitulo(String id, String novoTitulo) async {
+    // Bug 5: mesmo título não pode limpar a flag nem tocar em atualizadoEm.
+    final current = await (db.select(
+      db.conversations,
+    )..where((c) => c.id.equals(id))).getSingleOrNull();
+    if (current == null || current.titulo == novoTitulo) return;
     await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
       ConversationsCompanion(
         titulo: Value(novoTitulo),
@@ -1288,6 +1358,11 @@ class ConversationRepository {
           nomeExibicao: m.arquivoNomeExibicao,
           mimeTypeOverride: m.arquivoMimeType == createdTextDocumentMimeType
               ? createdTextDocumentMimeType
+              // Sprint 23: a folha guarda seu MIME próprio; sem isso o
+              // encaminhamento perderia o tipo (o `lookupMimeType` de
+              // `.folha` não devolve o MIME da folha).
+              : m.arquivoMimeType == folhaMimeType
+              ? folhaMimeType
               : null,
           data: keepOriginalDate ? m.data : null,
           dataEditadaManualmente: keepOriginalDate

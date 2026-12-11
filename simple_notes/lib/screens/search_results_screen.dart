@@ -460,6 +460,8 @@ class _ResultTile extends StatelessWidget {
         return Icons.insert_drive_file_outlined;
       case MessageType.envelope:
         return Icons.folder_outlined;
+      case MessageType.folha:
+        return Icons.draw_outlined;
     }
   }
 

@@ -1,7 +1,11 @@
 import 'dart:convert';
 
 const backupFormat = 'arquivo-backup';
-const backupFormatVersion = 3;
+
+// Sprint 21 — formato 4: acrescenta `modoVisualizacao` e
+// `ocultarNomesMidia` (opcionais) à conversa. A restauração continua
+// aceitando formatos 1–3. `fixadaEm` NÃO entra no backup.
+const backupFormatVersion = 4;
 
 bool isSafeEntryName(String name) {
   if (name.isEmpty || name.startsWith('/') || name.startsWith(r'\')) {

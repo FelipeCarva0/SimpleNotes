@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-enum MessageType { texto, imagem, video, audio, documento, envelope }
+enum MessageType { texto, imagem, video, audio, documento, envelope, folha }
 
 @DataClassName('TagRow')
 class Tags extends Table {

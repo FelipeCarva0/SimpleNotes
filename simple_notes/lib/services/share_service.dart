@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
+import '../folha/folha_thumbnail.dart';
 import '../providers/conversation_providers.dart' show mediaStorageProvider;
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
@@ -16,6 +17,13 @@ import '../storage/media_storage.dart';
 /// - Copia cada arquivo de origem para `share_tmp/<uuid>/` com o **nome de
 ///   exibição** (o disco tem `<uuid>.<ext>`), resolvendo colisões
 ///   (`nome (2).ext`) e sanitizando caracteres proibidos.
+/// - **Folha (Sprint 25):** em vez do `.folha`, exporta um **PNG da área
+///   com conteúdo**, com o lado maior limitado a
+///   [folhaExportMaxDimension] px (teto de resolução) e o nome de
+///   exibição com extensão `.png`. Se a renderização falhar (folha vazia
+///   ou arquivo inválido), cai no fluxo comum e compartilha o próprio
+///   `.folha`. Não há exportação em PDF: o projeto não tem dependência
+///   de geração de PDF e a Sprint 25 não acrescenta dependência nova.
 /// - Junta os textos das mensagens (na ordem de `position`) e passa como
 ///   `text` para o share. Cada app de destino decide o que fazer (legenda,
 ///   etc.).
@@ -49,6 +57,34 @@ class ShareService {
       if (m.tipo == MessageType.texto) continue;
       final relPath = m.arquivoPath;
       if (relPath == null) continue;
+
+      // Sprint 25: a folha é compartilhada como PNG exportado (área
+      // com conteúdo, com teto de resolução), não como `.folha`. Se a
+      // exportação falhar, cai no fluxo comum abaixo e compartilha o
+      // próprio `.folha`.
+      if (m.tipo == MessageType.folha) {
+        var exported = false;
+        final png = await renderFolhaExportPng(storage, m);
+        if (png != null) {
+          final safe = _sanitize(folhaExportFileName(m));
+          final uniqueName = _uniqueName(safe, used);
+          used.add(uniqueName);
+          final dest = File(p.join(dir.path, uniqueName));
+          try {
+            await dest.writeAsBytes(png, flush: true);
+            out.add(_ShareFile(file: dest, displayName: uniqueName));
+            exported = true;
+          } catch (_) {
+            // Falha ao gravar o PNG: segue para o fluxo comum abaixo.
+            if (await dest.exists()) {
+              try {
+                await dest.delete();
+              } catch (_) {}
+            }
+          }
+        }
+        if (exported) continue;
+      }
 
       final src = await storage.resolve(relPath);
       if (!await src.exists()) continue;

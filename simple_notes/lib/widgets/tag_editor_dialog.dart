@@ -4,6 +4,7 @@ import '../models/tag.dart';
 import '../providers/tag_providers.dart';
 import '../repositories/tag_repository.dart';
 import '../utils/tag_colors.dart';
+import 'color_wheel.dart';
 
 /// Cria uma Tag (nome + cor da paleta). Se o nome normalizado já existir,
 /// devolve a Tag existente. Retorna null se o usuário cancelar.
@@ -97,6 +98,19 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
   String? _error;
   bool _saving = false;
 
+  /// True quando a cor atual não é uma das 10 fixas: foi escolhida na
+  /// roda de cores e gravada como hex, no mesmo formato de sempre.
+  bool get _isCustomColor => !kTagPalette.contains(_cor);
+
+  Future<void> _pickCustomColor() async {
+    final picked = await showColorWheelDialog(
+      context,
+      initialColor: tagColorFromHex(_cor),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _cor = colorToHex(picked));
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -174,8 +188,23 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
                     selected: hex == _cor,
                     onTap: _saving ? null : () => setState(() => _cor = hex),
                   ),
+                // Cor personalizada: abre a roda de cores. Quando a cor
+                // atual é personalizada, o ponto mostra essa cor (com o
+                // check); senão, mostra o arco-íris da roda.
+                _CustomColorDot(
+                  hex: _isCustomColor ? _cor : null,
+                  selected: _isCustomColor,
+                  onTap: _saving ? null : _pickCustomColor,
+                ),
               ],
             ),
+            if (_isCustomColor) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Personalizada: $_cor',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
           ],
         ),
       ),
@@ -224,6 +253,69 @@ class _ColorDot extends StatelessWidget {
               : null,
         ),
         child: selected ? Icon(Icons.check, size: 20, color: onColor) : null,
+      ),
+    );
+  }
+}
+
+/// Ponto da cor personalizada: abre a roda de cores. [hex] null =
+/// nenhuma cor personalizada escolhida ainda (mostra o arco-íris);
+/// informado = mostra essa cor.
+class _CustomColorDot extends StatelessWidget {
+  final String? hex;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  const _CustomColorDot({this.hex, required this.selected, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = hex == null ? null : tagColorFromHex(hex!);
+    final onColor = color == null
+        ? Colors.white
+        : ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+        ? Colors.white
+        : Colors.black87;
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: color == null
+                  ? const SweepGradient(
+                      colors: [
+                        Color(0xFFFF0000),
+                        Color(0xFFFFFF00),
+                        Color(0xFF00FF00),
+                        Color(0xFF00FFFF),
+                        Color(0xFF0000FF),
+                        Color(0xFFFF00FF),
+                        Color(0xFFFF0000),
+                      ],
+                    )
+                  : null,
+              color: color,
+              border: selected
+                  ? Border.all(
+                      width: 3,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    )
+                  : null,
+            ),
+            child: Icon(
+              selected ? Icons.check : Icons.palette_outlined,
+              size: 20,
+              color: onColor,
+            ),
+          ),
+          const SizedBox(height: 2),
+          const Text('Personalizada', style: TextStyle(fontSize: 10)),
+        ],
       ),
     );
   }

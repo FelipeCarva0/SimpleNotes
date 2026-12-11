@@ -184,7 +184,11 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
             itemBuilder: (_) => const [
               PopupMenuItem(
                 value: 'external',
-                child: Text('Abrir em outro app'),
+                child: ListTile(
+                  leading: Icon(Icons.open_in_new),
+                  title: Text('Abrir em outro app'),
+                  contentPadding: EdgeInsets.zero,
+                ),
               ),
             ],
           ),
@@ -292,6 +296,13 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
       ),
       FileKind.presentation => UnsupportedView(
         reason: 'Apresentações (PowerPoint) abrem em um aplicativo externo.',
+        onOpenExternal: ext,
+      ),
+      // Sprint 23: a folha abre no editor de desenho, não aqui. Este
+      // ramo só é alcançado se alguém empurrar uma folha para o
+      // visualizador genérico por engano.
+      FileKind.folha => UnsupportedView(
+        reason: 'A folha abre no editor de desenho.',
         onOpenExternal: ext,
       ),
       FileKind.unsupported => UnsupportedView(onOpenExternal: ext),
@@ -425,7 +436,11 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
             itemBuilder: (_) => const [
               PopupMenuItem(
                 value: 'external',
-                child: Text('Abrir em outro app'),
+                child: ListTile(
+                  leading: Icon(Icons.open_in_new),
+                  title: Text('Abrir em outro app'),
+                  contentPadding: EdgeInsets.zero,
+                ),
               ),
             ],
           ),

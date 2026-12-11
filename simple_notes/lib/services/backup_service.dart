@@ -275,6 +275,10 @@ class BackupService {
         'senhaHash': conv.senhaHash,
         'salt': conv.salt,
         'rascunho': conv.rascunho,
+        // Sprint 21 — formato 4. `fixadaEm` NÃO entra no backup
+        // (organização do aparelho).
+        'modoVisualizacao': conv.modoVisualizacao,
+        'ocultarNomesMidia': conv.ocultarNomesMidia,
       },
       'tags': tags
           .map(

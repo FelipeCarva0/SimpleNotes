@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/tag.dart';
 import '../providers/tag_providers.dart';
+import '../utils/tag_colors.dart';
 import '../widgets/tag_chip.dart';
 import '../widgets/tag_editor_dialog.dart';
 import '../widgets/app_state_view.dart';
@@ -91,6 +92,12 @@ class TagsScreen extends ConsumerWidget {
               final tag = tags[index];
               final used = counts[tag.id] ?? 0;
               return ListTile(
+                // ITEM 5 — ícone identificador na cor da tag; o chip
+                // continua sendo o título.
+                leading: Icon(
+                  Icons.label,
+                  color: tagColorFromHex(tag.cor),
+                ),
                 title: Align(
                   alignment: Alignment.centerLeft,
                   child: TagChip(tag: tag, maxWidth: 220),

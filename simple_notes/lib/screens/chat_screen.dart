@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
-import '../widgets/message_bubble.dart';
+import '../providers/settings_provider.dart';
+import '../repositories/settings_repository.dart';
+import '../utils/conversation_view.dart';
+import '../widgets/chat_message_row.dart';
+import 'file_viewer_screen.dart';
 import '../services/attachment_service.dart';
 import '../widgets/attachment_picker_sheet.dart';
 import '../widgets/create_document_dialog.dart';
@@ -35,7 +39,7 @@ import '../repositories/conversation_repository.dart';
 import '../services/share_service.dart';
 import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
 import 'calendar_screen.dart';
-import 'message_editor_screen.dart';
+import 'folha_editor_screen.dart';
 import '../utils/text_lists.dart';
 import '../widgets/text_input_dialog.dart';
 
@@ -87,6 +91,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _selecting = false;
   final Set<String> _selectedIds = {};
   String? _anchorId;
+
+  /// Edição inline (item 1): id da mensagem de texto cujo balão/linha
+  /// está virado em campo editável no lugar. `null` = ninguém editando.
+  String? _editingMessageId;
   bool _draftLoaded = false;
   bool _sendingAttachment = false;
   int _batchTotal = 0;
@@ -424,6 +432,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         final picked = await shield.run(service.pickMultipleDocuments);
         if (picked.isEmpty || !mounted) return;
         await _sendPickedMany(picked);
+      } else if (action == AttachmentAction.createFolha) {
+        // Sprint 23 (RF27): abre o editor de folha; a mensagem é
+        // criada pelo próprio editor ao salvar.
+        if (!mounted) return;
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => FolhaEditorScreen(
+              conversationId: widget.conversationId,
+              envelopeId: widget.envelopeId,
+            ),
+          ),
+        );
       } else if (action == AttachmentAction.createDocument) {
         if (!mounted) return;
         final request = await showCreateDocumentDialog(context);
@@ -1099,9 +1120,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     initialText: conversation.titulo,
     hint: 'Nome da conversa',
   );
-  if (title == null || title.isEmpty || !mounted) return;
+  // Bug 5: confirmar sem mudar o título não pode limpar a flag de
+  // título automático — a conversa vazia continuaria sem ser descartada.
+  if (title == null || title.isEmpty || title == conversation.titulo) return;
+  if (!mounted) return;
   await _repo.renameAndRemoveAutomaticTitle(widget.conversationId, title);
-  if (mounted) setState(() => _automaticTitle = false);
+  if (!mounted) return;
+  // O título da AppBar vem de um FutureProvider: sem invalidar, ele
+  // continuaria mostrando o título antigo até reabrir a conversa.
+  ref.invalidate(conversationByIdProvider(widget.conversationId));
+  setState(() => _automaticTitle = false);
 }
 
   void _onMenuSelected(String value) {
@@ -1119,7 +1147,166 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _createEnvelope();
       case 'rename_conversation':
         _renameConversation();
+      case 'view_mode':
+        _chooseViewMode();
+      case 'hide_media_names':
+        _chooseHideMediaNames();
     }
+  }
+
+  /// Sprint 21 (RF25) — modo de visualização desta conversa:
+  /// Seguir global · Padrão · Caderno. Resolução: conversa > global >
+  /// Padrão (ver `lib/utils/conversation_view.dart`).
+  Future<void> _chooseViewMode() async {
+    final conversation = await _repo.getById(widget.conversationId);
+    if (!mounted || conversation == null) return;
+    var selected = conversation.modoVisualizacao;
+    final result = await showDialog<({bool confirmed, int? value})>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Modo de visualização'),
+          content: RadioGroup<int?>(
+            groupValue: selected,
+            onChanged: (value) =>
+                setDialogState(() => selected = value),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // ITEM 5 — ícone à esquerda do título, sem mexer no
+                // rádio (o controle continua à esquerda, como antes).
+                RadioListTile<int?>(
+                  value: null,
+                  title: const Row(
+                    children: [
+                      Icon(Icons.public),
+                      SizedBox(width: 12),
+                      Text('Seguir global'),
+                    ],
+                  ),
+                ),
+                RadioListTile<int?>(
+                  value: conversationViewStandardValue,
+                  title: const Row(
+                    children: [
+                      Icon(Icons.chat_bubble_outline),
+                      SizedBox(width: 12),
+                      Text('Padrão'),
+                    ],
+                  ),
+                ),
+                RadioListTile<int?>(
+                  value: conversationViewNotebookValue,
+                  title: const Row(
+                    children: [
+                      Icon(Icons.book_outlined),
+                      SizedBox(width: 12),
+                      Text('Caderno'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(
+                context,
+                (confirmed: false, value: null),
+              ),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                context,
+                (confirmed: true, value: selected),
+              ),
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !result.confirmed || !mounted) return;
+    await _repo.setModoVisualizacao(widget.conversationId, result.value);
+    ref.invalidate(conversationByIdProvider(widget.conversationId));
+  }
+
+  /// Sprint 21 (RF25) — ocultar nome de foto e vídeo nesta conversa:
+  /// Seguir global · Mostrar · Ocultar.
+  Future<void> _chooseHideMediaNames() async {
+    final conversation = await _repo.getById(widget.conversationId);
+    if (!mounted || conversation == null) return;
+    var selected = conversation.ocultarNomesMidia;
+    final result = await showDialog<({bool confirmed, int? value})>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Nome de foto, vídeo e folha'),
+          content: RadioGroup<int?>(
+            groupValue: selected,
+            onChanged: (value) =>
+                setDialogState(() => selected = value),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // ITEM 5 — ícone à esquerda do título, sem mexer no
+                // rádio (o controle continua à esquerda, como antes).
+                RadioListTile<int?>(
+                  value: null,
+                  title: const Row(
+                    children: [
+                      Icon(Icons.public),
+                      SizedBox(width: 12),
+                      Text('Seguir global'),
+                    ],
+                  ),
+                ),
+                RadioListTile<int?>(
+                  value: hideMediaNamesShowValue,
+                  title: const Row(
+                    children: [
+                      Icon(Icons.visibility_outlined),
+                      SizedBox(width: 12),
+                      Text('Mostrar'),
+                    ],
+                  ),
+                ),
+                RadioListTile<int?>(
+                  value: hideMediaNamesHideValue,
+                  title: const Row(
+                    children: [
+                      Icon(Icons.visibility_off_outlined),
+                      SizedBox(width: 12),
+                      Text('Ocultar'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(
+                context,
+                (confirmed: false, value: null),
+              ),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                context,
+                (confirmed: true, value: selected),
+              ),
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !result.confirmed || !mounted) return;
+    await _repo.setOcultarNomesMidia(widget.conversationId, result.value);
+    ref.invalidate(conversationByIdProvider(widget.conversationId));
   }
 
   Future<void> _createEnvelope() async {
@@ -1443,7 +1630,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   ///   só fazem sentido com pelo menos 1 mensagem selecionada.
   /// - Ações individuais (Editar texto/Renomear/Substituir) só com
   ///   exatamente 1 selecionada, e conforme o tipo dela.
-  List<PopupMenuEntry<String>> _buildSelectionMenuItems() {
+  /// - Sprint 21 (RF25): no modo Caderno o swipe de tag/detalhes não
+  ///   existe, então "Definir tag" e "Detalhes" entram neste menu.
+  List<PopupMenuEntry<String>> _buildSelectionMenuItems({
+    required bool notebook,
+  }) {
     final n = _selectedIds.length;
     final onlyOne = n == 1 ? _selectedSingleMessage() : null;
 
@@ -1484,6 +1675,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         child: const ListTile(
           leading: Icon(Icons.share_outlined),
           title: Text('Compartilhar'),
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
+      // Sprint 25 (RF27): "Encaminhar" e "Duplicar" tinham o tratamento
+      // em `_onSelectionMenuSelected` (e `forwardMessages` no
+      // repositório), mas não havia item de menu que os alcançasse —
+      // sem eles, encaminhar/duplicar não funcionava para nenhum tipo,
+      // incluindo a folha. Os itens foram recolocados aqui.
+      PopupMenuItem(
+        value: 'forward',
+        enabled: n > 0,
+        child: const ListTile(
+          leading: Icon(Icons.forward_outlined),
+          title: Text('Encaminhar…'),
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
+      PopupMenuItem(
+        value: 'duplicate',
+        enabled: n > 0,
+        child: const ListTile(
+          leading: Icon(Icons.copy_all_outlined),
+          title: Text('Duplicar'),
           contentPadding: EdgeInsets.zero,
         ),
       ),
@@ -1533,6 +1747,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           contentPadding: EdgeInsets.zero,
         ),
       ),
+      // Sprint 21 (RF25) — no Caderno não há swipe: tag e detalhes
+      // chegam por este menu.
+      if (notebook) ...[
+        PopupMenuItem(
+          value: 'tag',
+          enabled: n > 0,
+          child: const ListTile(
+            leading: Icon(Icons.label_outline),
+            title: Text('Definir tag'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        if (onlyOne != null)
+          const PopupMenuItem(
+            value: 'details',
+            child: ListTile(
+              leading: Icon(Icons.info_outline),
+              title: Text('Detalhes'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+      ],
       // Ações individuais: só com 1 selecionada.
       if (onlyOne?.tipo == MessageType.texto)
         const PopupMenuItem(
@@ -1581,14 +1817,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             contentPadding: EdgeInsets.zero,
           ),
         ),
-        const PopupMenuItem(
-          value: 'replace_file',
-          child: ListTile(
-            leading: Icon(Icons.swap_horiz),
-            title: Text('Substituir arquivo'),
-            contentPadding: EdgeInsets.zero,
+        // Sprint 25: a folha não é substituída por um arquivo do
+        // seletor — ela é reeditada no próprio editor de desenho
+        // (ver `pickForReplace`); por isso o item não aparece para
+        // ela. "Renomear arquivo" continua valendo.
+        if (onlyOne.tipo != MessageType.folha)
+          const PopupMenuItem(
+            value: 'replace_file',
+            child: ListTile(
+              leading: Icon(Icons.swap_horiz),
+              title: Text('Substituir arquivo'),
+              contentPadding: EdgeInsets.zero,
+            ),
           ),
-        ),
       ],
       const PopupMenuDivider(),
       PopupMenuItem(
@@ -1654,6 +1895,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         await _editDateMany();
       case 'tag':
         await _tagMany();
+      case 'details':
+        // Sprint 21 (RF25) — ver detalhes no modo Caderno (sem swipe).
+        // Não é ação de conteúdo: mantém a seleção.
+        final m = _selectedSingleMessage();
+        if (m != null) {
+          final tags =
+              ref.read(tagsStreamProvider(widget.conversationId)).valueOrNull ??
+              const <Tag>[];
+          final tag = tags.where((t) => t.id == m.tagId).firstOrNull;
+          final index = _ordered.indexWhere((x) => x.id == m.id);
+          if (index >= 0) _openDetails(m, index, tag);
+        }
+        return;
       case 'calendar_mark':
         await _markSelectedForCalendar();
       case 'delete':
@@ -2371,6 +2625,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   /// RF02.4 / RF03 — reescreve o conteúdo sem alterar a data original.
+  ///
+  /// Envelope: diálogo de renomear (como antes). Texto: edição inline
+  /// no próprio balão/linha — só marca a mensagem como em edição; o
+  /// balão vira o campo editável e o salvar persiste via
+  /// [_saveInlineEdit]. Não abre mais outra tela nem pop-up.
   Future<void> _editMessage(Message message) async {
     final isEnvelope = message.tipo == MessageType.envelope;
     if (isEnvelope) {
@@ -2400,10 +2659,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           .updateMessageContent(message.id, newContent);
       return;
     }
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(builder: (_) => MessageEditorScreen(message: message)),
-    );
+    if (message.tipo != MessageType.texto) return;
+    if (!mounted) return;
+    setState(() => _editingMessageId = message.id);
+  }
+
+  /// Salva a edição inline: o mesmo caminho de persistência do antigo
+  /// editor em tela cheia — só o `conteudoTexto` muda; data, tag e
+  /// posição ficam intactas (ver `updateMessageContent`). Em caso de
+  /// erro, relança para o editor manter o campo aberto.
+  Future<void> _saveInlineEdit(String messageId, String newText) async {
+    try {
+      await ref
+          .read(conversationRepositoryProvider)
+          .updateMessageContent(messageId, newText.trim());
+    } catch (e) {
+      debugPrint('Erro ao salvar mensagem: $e');
+      if (mounted) _showSnack('Não foi possível salvar a mensagem.');
+      rethrow;
+    }
+    if (!mounted) return;
+    setState(() => _editingMessageId = null);
+  }
+
+  /// Cancela a edição inline: descarta o campo e o texto original
+  /// volta (o balão é reconstruído com o conteúdo do banco).
+  void _cancelInlineEdit() {
+    setState(() => _editingMessageId = null);
   }
 
   /// RF02.6 / RF03 — sobrescrita manual da data, independente do fluxo
@@ -2425,6 +2707,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       },
     );
+  }
+
+  /// Sprint 21 (RF25) — toque no conteúdo fora da seleção. No Padrão,
+  /// igual a antes: texto abre o editor, envelope navega, mídia abre
+  /// pelo próprio balão. No Caderno, a mídia também abre aqui (a linha
+  /// não tem balão para tratar o toque).
+  VoidCallback? _contentTapFor(Message message, bool notebook) {
+    if (message.tipo == MessageType.texto) {
+      // Em edição, o toque no balão não faz nada: o campo já está
+      // aberto e o toque precisa chegar ao TextField.
+      if (message.id == _editingMessageId) return null;
+      return () => _editMessage(message);
+    }
+    if (message.tipo == MessageType.envelope) {
+      return () => Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            conversationId: widget.conversationId,
+            envelopeId: message.id,
+          ),
+        ),
+      );
+    }
+    // Sprint 23: a folha abre o editor de desenho. No modo Padrão o
+    // toque é tratado pelo próprio balão (`MessageBubble`); no Caderno
+    // a linha não tem balão, então o toque vem daqui.
+    if (message.tipo == MessageType.folha) {
+      if (notebook) {
+        return () => openFolhaEditor(context, message: message);
+      }
+      return null;
+    }
+    if (notebook) {
+      return () => openFileViewer(context, message);
+    }
+    return null;
   }
 
   void _openDetails(Message message, int windowIndex, Tag? tag) {
@@ -2462,8 +2781,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   PreferredSizeWidget _buildNormalAppBar(
-    AsyncValue<Conversation?> conversationAsync,
-  ) {
+    AsyncValue<Conversation?> conversationAsync, {
+    required bool notebook,
+  }) {
     final title = conversationAsync.maybeWhen(
       data: (conversation) => conversation?.titulo ?? '',
       orElse: () => '',
@@ -2492,7 +2812,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 )
               else
                 TextButton(
-                  onPressed: () => _openContainer(crumbs[index].$2),
+                  onPressed: () async =>
+                      _openContainer(crumbs[index].$2),
                   child: Text(
                     crumbs[index].$1,
                     overflow: TextOverflow.ellipsis,
@@ -2510,24 +2831,68 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           selectedCount: _selectedIds.length,
           // Menu normal
           normalItems: const [
-            PopupMenuItem(value: 'search', child: Text('Pesquisar')),
-            PopupMenuItem(value: 'tags', child: Text('Gerenciar tags')),
-            PopupMenuItem(value: 'new_envelope', child: Text('Novo envelope')),
+            PopupMenuItem(
+              value: 'search',
+              child: ListTile(
+                leading: Icon(Icons.search),
+                title: Text('Pesquisar'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            PopupMenuItem(
+              value: 'tags',
+              child: ListTile(
+                leading: Icon(Icons.label_outline),
+                title: Text('Gerenciar tags'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            PopupMenuItem(
+              value: 'new_envelope',
+              child: ListTile(
+                leading: Icon(Icons.mail_outline),
+                title: Text('Novo envelope'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
             PopupMenuItem(
               value: 'rename_conversation',
-              child: Text('Renomear conversa'),
+              child: ListTile(
+                leading: Icon(Icons.edit_outlined),
+                title: Text('Renomear conversa'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            // Sprint 21 (RF25) — modo de visualização e nome de mídia
+            // desta conversa (Seguir global · Padrão/Caderno e
+            // Seguir global · Mostrar/Ocultar).
+            PopupMenuItem(
+              value: 'view_mode',
+              child: ListTile(
+                leading: Icon(Icons.visibility_outlined),
+                title: Text('Modo de visualização…'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            PopupMenuItem(
+              value: 'hide_media_names',
+              child: ListTile(
+                leading: Icon(Icons.image_outlined),
+                title: Text('Nome de foto, vídeo e folha…'),
+                contentPadding: EdgeInsets.zero,
+              ),
             ),
           ],
           onNormalSelected: _onMenuSelected,
           // Menu de seleção
-          selectionItems: _buildSelectionMenuItems(),
+          selectionItems: _buildSelectionMenuItems(notebook: notebook),
           onSelectionSelected: _onSelectionMenuSelected,
         ),
       ],
     );
   }
 
-  PreferredSizeWidget _buildSelectionAppBar() {
+  PreferredSizeWidget _buildSelectionAppBar({required bool notebook}) {
     final count = _selectedIds.length;
     return AppBar(
       leading: IconButton(
@@ -2540,14 +2905,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         PopupMenuButton<String>(
           icon: const Icon(Icons.checklist),
           tooltip: 'Ações ($count)',
-          itemBuilder: (_) => _buildSelectionMenuItems(),
+          itemBuilder: (_) => _buildSelectionMenuItems(notebook: notebook),
           onSelected: _onSelectionMenuSelected,
         ),
       ],
     );
   }
 
-  void _openContainer(String? envelopeId) {
+  Future<void> _openContainer(String? envelopeId) async {
+    // Bug 6: o pushReplacement não passa pelo PopScope, então o rascunho
+    // precisa ser gravado (e aguardado) aqui — senão a nova tela pode
+    // carregar o rascunho antigo antes do save do dispose terminar.
+    _debounce?.cancel();
+    if (_draftLoaded && !_protected) {
+      await _repo.saveDraft(widget.conversationId, _controller.text);
+    }
+    if (!mounted) return;
     Navigator.pushReplacement<void, void>(
       context,
       MaterialPageRoute(
@@ -2598,6 +2971,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final conversationAsync = ref.watch(
       conversationByIdProvider(widget.conversationId),
     );
+    // Sprint 21 (RF25) — resolução do modo de visualização e de ocultar
+    // nome de mídia: conversa > global > Padrão/mostrar.
+    final settings = ref.watch(settingsProvider);
+    final conversationMode = conversationAsync.maybeWhen(
+      data: (conversation) => conversation?.modoVisualizacao,
+      orElse: () => null,
+    );
+    final notebook =
+        resolveConversationView(
+          conversationMode: conversationMode,
+          globalMode: settings.conversationView,
+        ) ==
+        ConversationViewMode.notebook;
+    final hideMediaName = resolveHideMediaNames(
+      conversationValue: conversationAsync.maybeWhen(
+        data: (conversation) => conversation?.ocultarNomesMidia,
+        orElse: () => null,
+      ),
+      globalValue: settings.hideMediaNames,
+    );
     final calendarMarkedMessageIds = ref
         .watch(calendarMarksForConversationProvider(widget.conversationId))
         .maybeWhen(
@@ -2635,8 +3028,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         appBar: _searchActive
             ? _buildSearchAppBar()
             : _selecting
-            ? _buildSelectionAppBar()
-            : _buildNormalAppBar(conversationAsync),
+            ? _buildSelectionAppBar(notebook: notebook)
+            : _buildNormalAppBar(conversationAsync, notebook: notebook),
         body: Column(
           children: [
             if (_automaticTitle)
@@ -2680,7 +3073,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             final isSelected = _selectedIds.contains(
                               message.id,
                             );
-                            final canDrag = !_selecting || isSelected;
+                            // Em edição inline, o arrastar (mover) fica
+                            // desligado: o gesto não pode disputar com
+                            // o campo de texto.
+                            final isEditing =
+                                message.id == _editingMessageId;
+                            final canDrag =
+                                (!_selecting || isSelected) && !isEditing;
                             final envelopeTargetKey =
                                 message.tipo == MessageType.envelope
                                 ? _envelopeTargetKeys.putIfAbsent(
@@ -2692,10 +3091,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               index: index,
                               registry: _probes,
                               keepAlive: _moveActive && message.id == _moveId,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
+                              // Sprint 21 (RF25) — item extraído para
+                              // `ChatMessageRow`: mesmos gestos, com a
+                              // renderização escolhida pelo modo.
+                              child: ChatMessageRow(
+                                message: message,
+                                tag: tagsById[message.tagId],
+                                highlight: _highlightFor(message),
+                                selecting: _selecting,
+                                selected: isSelected,
+                                highlighted: message.id == _highlightedId,
+                                dimmed: dimmed,
+                                canDrag: canDrag,
+                                notebook: notebook,
+                                hideMediaName: hideMediaName,
+                                moveTarget:
+                                    _move.value?.envelopeTargetId == message.id,
+                                hitTargetKey: envelopeTargetKey,
+                                calendarMarked: calendarMarkedMessageIds
+                                    .contains(message.id),
                                 onTap: _selecting
                                     ? () => _toggleSelected(message.id)
+                                    : null,
+                                onContentTap: _selecting
+                                    ? null
+                                    : _contentTapFor(message, notebook),
+                                editing: isEditing,
+                                onSaveEdit: isEditing
+                                    ? (text) =>
+                                          _saveInlineEdit(message.id, text)
+                                    : null,
+                                onCancelEdit: isEditing
+                                    ? _cancelInlineEdit
                                     : null,
                                 onLongPressStart: canDrag
                                     ? (_) => HapticFeedback.mediumImpact()
@@ -2704,90 +3131,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                     ? (d) => _onMoveUpdate(message, d)
                                     : null,
                                 onLongPressEnd: canDrag
-                                    ? (_) => _onPressEnd(message)
+                                    ? () => _onPressEnd(message)
                                     : null,
                                 onLongPressCancel: canDrag
                                     ? _onPressCancel
                                     : null,
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 300),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? Theme.of(context).colorScheme.primary
-                                              .withValues(alpha: 0.18)
-                                        : (message.id == _highlightedId
-                                              ? Theme.of(context)
-                                                    .colorScheme
-                                                    .primary
-                                                    .withValues(alpha: 0.18)
-                                              : Colors.transparent),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Opacity(
-                                    opacity: dimmed ? 0.35 : 1.0,
-                                    child: Dismissible(
-                                      key: ValueKey(message.id),
-                                      // Sprint 7 (7.2a): swipe desligado durante a seleção.
-                                      direction: _selecting
-                                          ? DismissDirection.none
-                                          : DismissDirection.horizontal,
-                                      dismissThresholds: const {
-                                        DismissDirection.startToEnd: 0.25,
-                                        DismissDirection.endToStart: 0.25,
-                                      },
-                                      background: const _TagSwipeBackground(),
-                                      secondaryBackground:
-                                          const _DetailsSwipeBackground(),
-                                      confirmDismiss: (direction) async {
-                                        HapticFeedback.lightImpact();
-                                        if (direction ==
-                                            DismissDirection.startToEnd) {
-                                          _openTagPicker(message);
-                                        } else {
-                                          _openDetails(
-                                            message,
-                                            index,
-                                            tagsById[message.tagId],
-                                          );
-                                        }
-                                        return false;
-                                      },
-                                      child: MessageBubble(
-                                        message: message,
-                                        tag: tagsById[message.tagId],
-                                        highlight: _highlightFor(message),
-                                        // Sprint 7 (7.2a): em modo seleção, `onTap` do balão
-                                        // não deve abrir editor de texto; o toque é tratado pelo
-                                        // GestureDetector externo.
-                                        onTap: _selecting
-                                            ? null
-                                            : (message.tipo == MessageType.texto
-                                                  ? () => _editMessage(message)
-                                                  : message.tipo ==
-                                                        MessageType.envelope
-                                                  ? () => Navigator.push<void>(
-                                                      context,
-                                                      MaterialPageRoute(
-                                                        builder: (_) => ChatScreen(
-                                                          conversationId: widget
-                                                              .conversationId,
-                                                          envelopeId:
-                                                              message.id,
-                                                        ),
-                                                      ),
-                                                    )
-                                                  : null),
-                                        selectionMode: _selecting,
-                                        selected: isSelected,
-                                        moveTarget:
-                                            _move.value?.envelopeTargetId ==
-                                            message.id,
-                                        hitTargetKey: envelopeTargetKey,
-                                        calendarMarked: calendarMarkedMessageIds
-                                            .contains(message.id),
-                                      ),
-                                    ),
-                                  ),
+                                onTagSwipe: () => _openTagPicker(message),
+                                onDetailsSwipe: () => _openDetails(
+                                  message,
+                                  index,
+                                  tagsById[message.tagId],
                                 ),
                               ),
                             );
@@ -2872,40 +3225,6 @@ class _BatchProgressBar extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// Fundo revelado enquanto o balão é arrastado (RF04).
-class _TagSwipeBackground extends StatelessWidget {
-  const _TagSwipeBackground();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      alignment: Alignment.centerLeft,
-      padding: const EdgeInsets.only(left: 20),
-      child: Icon(
-        Icons.label_outline,
-        color: Theme.of(context).colorScheme.primary,
-      ),
-    );
-  }
-}
-
-/// Fundo revelado ao arrastar o balão para a esquerda (detalhes).
-class _DetailsSwipeBackground extends StatelessWidget {
-  const _DetailsSwipeBackground();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      alignment: Alignment.centerRight,
-      padding: const EdgeInsets.only(right: 20),
-      child: Icon(
-        Icons.info_outline,
-        color: Theme.of(context).colorScheme.primary,
-      ),
     );
   }
 }
@@ -3081,6 +3400,8 @@ class _MovePreview extends StatelessWidget {
         return Icons.insert_drive_file_outlined;
       case MessageType.envelope:
         return Icons.folder_outlined;
+      case MessageType.folha:
+        return Icons.draw_outlined;
     }
   }
 

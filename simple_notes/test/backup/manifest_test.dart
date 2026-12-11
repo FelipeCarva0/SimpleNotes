@@ -53,7 +53,16 @@ void main() {
       throwsFormatException,
     );
     expect(
-      () => validateBackupManifest({...manifest, 'formatVersion': 4}, appSchema: 6),
+      validateBackupManifest({
+        ...manifest,
+        'formatVersion': 4,
+        'calendarMarks': <dynamic>[],
+        'markReminders': <dynamic>[],
+      }, appSchema: 7)['formatVersion'],
+      4,
+    );
+    expect(
+      () => validateBackupManifest({...manifest, 'formatVersion': 5}, appSchema: 7),
       throwsFormatException,
     );
     expect(

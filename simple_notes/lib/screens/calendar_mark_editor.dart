@@ -288,13 +288,16 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                 ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                // ITEM 5 — ícone identificador à esquerda (antes era
+                // trailing; o toque na linha continua abrindo o seletor).
+                leading: const Icon(Icons.calendar_month),
                 title: const Text('Data'),
                 subtitle: Text(_dateLabel(context, _date)),
-                trailing: const Icon(Icons.calendar_month),
                 onTap: _chooseDate,
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.schedule_outlined),
                 title: const Text('Horário'),
                 subtitle: Text(
                   _timeMinutes == null
@@ -328,23 +331,53 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                 items: const [
                   DropdownMenuItem(
                     value: RecurrenceType.none,
-                    child: Text('Nunca'),
+                    child: Row(
+                      children: [
+                        Icon(Icons.block_outlined),
+                        SizedBox(width: 12),
+                        Text('Nunca'),
+                      ],
+                    ),
                   ),
                   DropdownMenuItem(
                     value: RecurrenceType.daily,
-                    child: Text('Todo dia'),
+                    child: Row(
+                      children: [
+                        Icon(Icons.today_outlined),
+                        SizedBox(width: 12),
+                        Text('Todo dia'),
+                      ],
+                    ),
                   ),
                   DropdownMenuItem(
                     value: RecurrenceType.weekly,
-                    child: Text('Toda semana'),
+                    child: Row(
+                      children: [
+                        Icon(Icons.date_range_outlined),
+                        SizedBox(width: 12),
+                        Text('Toda semana'),
+                      ],
+                    ),
                   ),
                   DropdownMenuItem(
                     value: RecurrenceType.monthly,
-                    child: Text('Todo mês'),
+                    child: Row(
+                      children: [
+                        Icon(Icons.calendar_view_month_outlined),
+                        SizedBox(width: 12),
+                        Text('Todo mês'),
+                      ],
+                    ),
                   ),
                   DropdownMenuItem(
                     value: RecurrenceType.yearly,
-                    child: Text('Todo ano'),
+                    child: Row(
+                      children: [
+                        Icon(Icons.event_repeat_outlined),
+                        SizedBox(width: 12),
+                        Text('Todo ano'),
+                      ],
+                    ),
                   ),
                 ],
                 onChanged: (value) {
@@ -399,9 +432,36 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                     initialValue: _recurrenceEndMode,
                     decoration: const InputDecoration(labelText: 'Termina'),
                     items: const [
-                      DropdownMenuItem(value: 0, child: Text('Nunca')),
-                      DropdownMenuItem(value: 1, child: Text('Em uma data')),
-                      DropdownMenuItem(value: 2, child: Text('Após N vezes')),
+                      DropdownMenuItem(
+                        value: 0,
+                        child: Row(
+                          children: [
+                            Icon(Icons.block_outlined),
+                            SizedBox(width: 12),
+                            Text('Nunca'),
+                          ],
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 1,
+                        child: Row(
+                          children: [
+                            Icon(Icons.event_outlined),
+                            SizedBox(width: 12),
+                            Text('Em uma data'),
+                          ],
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 2,
+                        child: Row(
+                          children: [
+                            Icon(Icons.repeat_outlined),
+                            SizedBox(width: 12),
+                            Text('Após N vezes'),
+                          ],
+                        ),
+                      ),
                     ],
                     onChanged: (value) {
                       if (value == null) return;
@@ -423,6 +483,8 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                     padding: const EdgeInsets.only(top: 12),
                     child: ListTile(
                       contentPadding: EdgeInsets.zero,
+                      // ITEM 5 — ícone identificador à esquerda.
+                      leading: const Icon(Icons.event_outlined),
                       title: const Text('Data final'),
                       subtitle: Text(_dateLabel(context, _recurrenceUntil!)),
                       onTap: _chooseUntil,
@@ -449,6 +511,8 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                 children: [
                   for (final offset in const [0, 10, 60, 1440, 10080])
                     FilterChip(
+                      // ITEM 5 — ícone identificador em cada opção.
+                      avatar: const Icon(Icons.alarm_outlined, size: 18),
                       label: Text(_reminderLabel(offset)),
                       selected: _reminderOffsets.contains(offset),
                       onSelected: (selected) => setState(() {
@@ -460,6 +524,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                       }),
                     ),
                   ActionChip(
+                    avatar: const Icon(Icons.add_alarm_outlined, size: 18),
                     label: const Text('Personalizado'),
                     onPressed: _addCustomReminder,
                   ),
@@ -471,6 +536,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                     10080,
                   }))
                     InputChip(
+                      avatar: const Icon(Icons.alarm_outlined, size: 18),
                       label: Text(_reminderLabel(offset)),
                       selected: true,
                       onDeleted: () =>

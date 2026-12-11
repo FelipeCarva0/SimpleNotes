@@ -15,6 +15,7 @@ enum FileKind {
   presentation,
   text,
   code,
+  folha,
   unsupported,
 }
 
@@ -52,6 +53,7 @@ FileKind fileKindOf(Message m) {
     if (_codeLanguages.containsKey(ext)) return FileKind.code;
     return FileKind.text;
   }
+  if (ext == 'folha') return FileKind.folha;
   if (_image.contains(ext)) return FileKind.image;
   if (ext == 'svg') return FileKind.svg;
   if (_video.contains(ext)) return FileKind.video;
@@ -70,6 +72,11 @@ FileKind fileKindOf(Message m) {
       return FileKind.video;
     case MessageType.audio:
       return FileKind.audio;
+    case MessageType.folha:
+      // Sprint 23: a folha é um ZIP próprio; o visualizador genérico
+      // não a abre (o editor é a tela da folha — Sprint 25 completa
+      // a integração no `MessageContentView`).
+      return FileKind.folha;
     default:
       return FileKind.unsupported;
   }

@@ -286,6 +286,12 @@ class AttachmentService {
       case MessageType.texto:
       case MessageType.envelope:
         return null;
+      case MessageType.folha:
+        // Sprint 23: a folha não é substituída por um arquivo do
+        // seletor — ela é reeditada no próprio editor de desenho
+        // (o balão/detalhes abrem o editor). A Sprint 25 completa a
+        // integração; por ora, "Substituir arquivo" não faz nada.
+        return null;
     }
   }
 

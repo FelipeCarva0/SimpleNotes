@@ -316,6 +316,8 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
             CheckboxListTile(
               value: _keepDate,
               onChanged: (v) => setState(() => _keepDate = v ?? false),
+              // ITEM 5 — ícone identificador à esquerda.
+              secondary: const Icon(Icons.event_outlined),
               title: const Text('Manter data original'),
               subtitle: const Text(
                 'Desligado: as mensagens recebem a data de hoje.',
@@ -325,6 +327,7 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
             CheckboxListTile(
               value: _carryTag,
               onChanged: (v) => setState(() => _carryTag = v ?? false),
+              secondary: const Icon(Icons.label_outline),
               title: const Text('Levar tag'),
               subtitle: const Text(
                 'Recria a tag da origem no destino (nome + cor).',

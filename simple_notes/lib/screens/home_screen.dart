@@ -596,60 +596,167 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
   }
 
+  /// Menu ⋮ da tela principal em dois níveis (bottom sheet):
+  /// nível 1 só tem "Ordenar" e "Exibir"; tocar numa delas mostra as
+  /// opções daquela escolha, cada uma com seu ícone e um check na atual.
+  /// Bottom sheet em vez de SubmenuButton/MenuAnchor: o app já usa
+  /// bottom sheet para as ações da conversa (_showActionsSheet), o
+  /// submenu aninhado dentro de PopupMenuButton tem comportamento de
+  /// foco/posicionamento frágil em toque, e a folha é testável com
+  /// bombeamento fixo de quadros. Textos e ações são os mesmos de antes;
+  /// só a apresentação mudou.
+  Future<void> _showViewSortSheet() async {
+    final settings = ref.read(settingsProvider);
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    const sortOptions = <({
+      ConversationSort value,
+      String label,
+      IconData icon,
+    })>[
+      (
+        value: ConversationSort.activity,
+        label: 'Por atividade',
+        icon: Icons.history,
+      ),
+      (
+        value: ConversationSort.title,
+        label: 'Por título',
+        icon: Icons.sort_by_alpha,
+      ),
+      (
+        value: ConversationSort.created,
+        label: 'Por criação',
+        icon: Icons.calendar_today,
+      ),
+    ];
+    const modeOptions = <({
+      ConversationListMode value,
+      String label,
+      IconData icon,
+    })>[
+      (
+        value: ConversationListMode.list,
+        label: 'Lista',
+        icon: Icons.view_list,
+      ),
+      (
+        value: ConversationListMode.grid,
+        label: 'Grade',
+        icon: Icons.grid_view,
+      ),
+      (
+        value: ConversationListMode.details,
+        label: 'Detalhes',
+        icon: Icons.article_outlined,
+      ),
+    ];
+
+    String? level; // null = raiz ("Ordenar"/"Exibir"); 'sort' | 'mode'.
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Widget optionTile({
+            required String label,
+            required IconData icon,
+            required bool selected,
+            required VoidCallback onTap,
+          }) {
+            return ListTile(
+              leading: Icon(icon),
+              title: Text(label),
+              trailing: selected ? const Icon(Icons.check) : null,
+              onTap: onTap,
+            );
+          }
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (level == null) ...[
+                    ListTile(
+                      leading: const Icon(Icons.sort),
+                      title: const Text('Ordenar'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => setSheetState(() => level = 'sort'),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.visibility_outlined),
+                      title: const Text('Exibir'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => setSheetState(() => level = 'mode'),
+                    ),
+                  ] else ...[
+                    Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.arrow_back),
+                          tooltip: 'Voltar',
+                          onPressed: () =>
+                              setSheetState(() => level = null),
+                        ),
+                        Expanded(
+                          child: Text(
+                            level == 'sort' ? 'Ordenar' : 'Exibir',
+                            style: Theme.of(ctx).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (level == 'sort')
+                      for (final option in sortOptions)
+                        optionTile(
+                          label: option.label,
+                          icon: option.icon,
+                          selected:
+                              settings.conversationSort == option.value,
+                          onTap: () {
+                            settingsNotifier.update(
+                              settings.copyWith(
+                                conversationSort: option.value,
+                              ),
+                            );
+                            Navigator.pop(ctx);
+                          },
+                        )
+                    else
+                      for (final option in modeOptions)
+                        optionTile(
+                          label: option.label,
+                          icon: option.icon,
+                          selected:
+                              settings.conversationListMode == option.value,
+                          onTap: () {
+                            settingsNotifier.update(
+                              settings.copyWith(
+                                conversationListMode: option.value,
+                              ),
+                            );
+                            Navigator.pop(ctx);
+                          },
+                        ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   PreferredSizeWidget _buildAppBar() {
     if (!_searching) {
-      final settings = ref.watch(settingsProvider);
-      final settingsNotifier = ref.read(settingsProvider.notifier);
       return AppBar(
         title: const Text('Arquivo'),
         actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Visualizar e ordenar',
+          IconButton(
             icon: const Icon(Icons.more_vert),
-            onSelected: (value) {
-              if (value.startsWith('sort:')) {
-                final sort = ConversationSort
-                    .values[int.parse(value.substring('sort:'.length))];
-                settingsNotifier.update(
-                  settings.copyWith(conversationSort: sort),
-                );
-              } else if (value.startsWith('mode:')) {
-                final mode = ConversationListMode
-                    .values[int.parse(value.substring('mode:'.length))];
-                settingsNotifier.update(
-                  settings.copyWith(conversationListMode: mode),
-                );
-              }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(enabled: false, child: Text('Ordenar')),
-              PopupMenuItem(
-                value: 'sort:${ConversationSort.activity.index}',
-                child: const Text('Por atividade'),
-              ),
-              PopupMenuItem(
-                value: 'sort:${ConversationSort.title.index}',
-                child: const Text('Por título'),
-              ),
-              PopupMenuItem(
-                value: 'sort:${ConversationSort.created.index}',
-                child: const Text('Por criação'),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(enabled: false, child: Text('Exibição')),
-              PopupMenuItem(
-                value: 'mode:${ConversationListMode.list.index}',
-                child: const Text('Lista'),
-              ),
-              PopupMenuItem(
-                value: 'mode:${ConversationListMode.grid.index}',
-                child: const Text('Grade'),
-              ),
-              PopupMenuItem(
-                value: 'mode:${ConversationListMode.details.index}',
-                child: const Text('Detalhes'),
-              ),
-            ],
+            tooltip: 'Visualizar e ordenar',
+            onPressed: _showViewSortSheet,
           ),
           IconButton(
             icon: const Icon(Icons.restore),
@@ -949,10 +1056,16 @@ class _ConversationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final protected = conversation.protegidoPorSenha;
+    // Bug 3: se há mensagens mas a prévia está vazia, não dizer
+    // "Sem mensagens" — mostrar só a contagem.
     final subtitle = protected
         ? 'Conteúdo protegido'
         : detailsMode
-        ? '${summary.lastPreview?.isNotEmpty == true ? summary.lastPreview : 'Sem mensagens'} · ${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
+        ? summary.messageCount == 0
+              ? 'Sem mensagens'
+              : summary.lastPreview?.isNotEmpty == true
+              ? '${summary.lastPreview} · ${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
+              : '${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
         : _formatDate(conversation.atualizadoEm);
 
     return ListTile(
@@ -1004,23 +1117,81 @@ class _ConversationTile extends StatelessWidget {
           }
         },
         itemBuilder: (context) => [
-          const PopupMenuItem(value: 'rename', child: Text('Renomear')),
+          // ITEM 5 — todo item de escolha tem ícone + texto (mesmos
+          // ícones do sheet de ações, `_actionsFor`).
+          PopupMenuItem(
+            value: 'rename',
+            child: const ListTile(
+              leading: Icon(Icons.edit_outlined),
+              title: Text('Renomear'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
           PopupMenuItem(
             value: 'pin',
-            child: Text(conversation.fixadaEm == null ? 'Fixar' : 'Desafixar'),
+            child: ListTile(
+              leading: Icon(
+                conversation.fixadaEm == null
+                    ? Icons.push_pin_outlined
+                    : Icons.push_pin,
+              ),
+              title: Text(
+                conversation.fixadaEm == null ? 'Fixar' : 'Desafixar',
+              ),
+              contentPadding: EdgeInsets.zero,
+            ),
           ),
-          const PopupMenuItem(value: 'backup', child: Text('Fazer backup')),
+          const PopupMenuItem(
+            value: 'backup',
+            child: ListTile(
+              leading: Icon(Icons.backup_outlined),
+              title: Text('Fazer backup'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
           if (!protected)
-            const PopupMenuItem(value: 'protect', child: Text('Definir senha')),
+            const PopupMenuItem(
+              value: 'protect',
+              child: ListTile(
+                leading: Icon(Icons.lock_outline),
+                title: Text('Definir senha'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
           if (protected) ...[
-            const PopupMenuItem(value: 'change', child: Text('Trocar senha')),
+            const PopupMenuItem(
+              value: 'change',
+              child: ListTile(
+                leading: Icon(Icons.password),
+                title: Text('Trocar senha'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
             const PopupMenuItem(
               value: 'unprotect',
-              child: Text('Remover senha'),
+              child: ListTile(
+                leading: Icon(Icons.lock_open),
+                title: Text('Remover senha'),
+                contentPadding: EdgeInsets.zero,
+              ),
             ),
-            const PopupMenuItem(value: 'biometric', child: Text('Biometria')),
+            const PopupMenuItem(
+              value: 'biometric',
+              child: ListTile(
+                leading: Icon(Icons.fingerprint),
+                title: Text('Biometria'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
           ],
-          const PopupMenuItem(value: 'delete', child: Text('Excluir')),
+          const PopupMenuItem(
+            value: 'delete',
+            child: ListTile(
+              leading: Icon(Icons.delete_outline),
+              title: Text('Excluir'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
         ],
       ),
     );

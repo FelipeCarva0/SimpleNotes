@@ -326,8 +326,16 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
             child: SegmentedButton<bool>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: false, label: Text('Editar')),
-                ButtonSegment(value: true, label: Text('Visualizar')),
+                ButtonSegment(
+                  value: false,
+                  icon: Icon(Icons.edit_outlined),
+                  label: Text('Editar'),
+                ),
+                ButtonSegment(
+                  value: true,
+                  icon: Icon(Icons.visibility_outlined),
+                  label: Text('Visualizar'),
+                ),
               ],
               selected: {_preview},
               onSelectionChanged: (s) => setState(() => _preview = s.first),

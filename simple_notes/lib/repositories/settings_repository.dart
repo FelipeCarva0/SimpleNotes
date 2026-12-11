@@ -8,6 +8,12 @@ enum ConversationSort { activity, title, created }
 
 enum ConversationListMode { list, grid, details }
 
+/// Estilo visual do app (item 3): "padrao" é o tema atual, sem nenhuma
+/// mudança visual; "carvoak" usa as cores medidas da identidade
+/// CARVOAK; "personalizado" usa a cor personalizada da roda
+/// ([AppSettings.customPaletteColor]) como seed do tema.
+enum AppStyle { padrao, carvoak, personalizado }
+
 class AppSettings {
   final AppThemeMode themeMode;
   final int paletteIndex;
@@ -17,6 +23,12 @@ class AppSettings {
   final bool hideMediaNames;
   final ConversationSort conversationSort;
   final ConversationListMode conversationListMode;
+  final AppStyle appStyle;
+
+  /// Cor personalizada da roda (item 2b), como valor ARGB (`Color.value`).
+  /// Nula quando o usuário nunca escolheu uma: o estilo Personalizado
+  /// então cai para o seed das paletas fixas, sem quebrar.
+  final int? customPaletteColor;
 
   const AppSettings({
     this.themeMode = AppThemeMode.system,
@@ -27,6 +39,8 @@ class AppSettings {
     this.hideMediaNames = false,
     this.conversationSort = ConversationSort.activity,
     this.conversationListMode = ConversationListMode.list,
+    this.appStyle = AppStyle.padrao,
+    this.customPaletteColor,
   });
 
   AppSettings copyWith({
@@ -38,6 +52,9 @@ class AppSettings {
     bool? hideMediaNames,
     ConversationSort? conversationSort,
     ConversationListMode? conversationListMode,
+    AppStyle? appStyle,
+    int? customPaletteColor,
+    bool clearCustomPaletteColor = false,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -48,6 +65,10 @@ class AppSettings {
       hideMediaNames: hideMediaNames ?? this.hideMediaNames,
       conversationSort: conversationSort ?? this.conversationSort,
       conversationListMode: conversationListMode ?? this.conversationListMode,
+      appStyle: appStyle ?? this.appStyle,
+      customPaletteColor: clearCustomPaletteColor
+          ? null
+          : (customPaletteColor ?? this.customPaletteColor),
     );
   }
 }
@@ -61,6 +82,8 @@ class SettingsRepository {
   static const _hideMediaNamesKey = 'settings.hideMediaNames';
   static const _conversationSortKey = 'settings.conversationSort';
   static const _conversationListModeKey = 'settings.conversationListMode';
+  static const _appStyleKey = 'settings.appStyle';
+  static const _customPaletteKey = 'settings.customPaletteColor';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -76,6 +99,11 @@ class SettingsRepository {
           ConversationSort.values[prefs.getInt(_conversationSortKey) ?? 0],
       conversationListMode: ConversationListMode
           .values[prefs.getInt(_conversationListModeKey) ?? 0],
+      appStyle: AppStyle.values[(prefs.getInt(_appStyleKey) ?? 0).clamp(
+        0,
+        AppStyle.values.length - 1,
+      )],
+      customPaletteColor: prefs.getInt(_customPaletteKey),
     );
   }
 
@@ -92,5 +120,11 @@ class SettingsRepository {
       _conversationListModeKey,
       settings.conversationListMode.index,
     );
+    await prefs.setInt(_appStyleKey, settings.appStyle.index);
+    if (settings.customPaletteColor == null) {
+      await prefs.remove(_customPaletteKey);
+    } else {
+      await prefs.setInt(_customPaletteKey, settings.customPaletteColor!);
+    }
   }
 }

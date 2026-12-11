@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/settings_provider.dart';
 import '../repositories/settings_repository.dart';
 import '../theme/app_theme.dart';
+import '../widgets/color_wheel.dart';
 import 'calendar_settings_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -25,6 +26,8 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           ListTile(
+            // ITEM 5 — ícone em todo item de escolha.
+            leading: const Icon(Icons.brightness_6_outlined),
             title: const Text('Tema'),
             subtitle: const Text('Claro, escuro ou sistema'),
             trailing: DropdownButton<AppThemeMode>(
@@ -37,19 +40,58 @@ class SettingsScreen extends ConsumerWidget {
               items: const [
                 DropdownMenuItem(
                   value: AppThemeMode.light,
-                  child: Text('Claro'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.light_mode_outlined),
+                      SizedBox(width: 12),
+                      Text('Claro'),
+                    ],
+                  ),
                 ),
                 DropdownMenuItem(
                   value: AppThemeMode.dark,
-                  child: Text('Escuro'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.dark_mode_outlined),
+                      SizedBox(width: 12),
+                      Text('Escuro'),
+                    ],
+                  ),
                 ),
                 DropdownMenuItem(
                   value: AppThemeMode.system,
-                  child: Text('Sistema'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.settings_outlined),
+                      SizedBox(width: 12),
+                      Text('Sistema'),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'Estilo',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          for (final style in AppStyle.values)
+            RadioListTile<AppStyle>(
+              controlAffinity: ListTileControlAffinity.trailing,
+              secondary: Icon(_styleIcon(style)),
+              title: Text(_styleLabel(style)),
+              subtitle: Text(_styleSubtitle(style)),
+              value: style,
+              groupValue: settings.appStyle,
+              onChanged: (value) {
+                if (value != null) {
+                  notifier.update(settings.copyWith(appStyle: value));
+                }
+              },
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Wrap(
@@ -82,10 +124,76 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                     ),
                   ),
+                Semantics(
+                  label: settings.customPaletteColor == null
+                      ? 'Cor personalizada'
+                      : 'Cor personalizada ${colorToHex(Color(settings.customPaletteColor!))}',
+                  button: true,
+                  child: InkWell(
+                    key: const Key('custom_palette_color'),
+                    onTap: () async {
+                      final current = settings.customPaletteColor == null
+                          ? AppTheme.palettes[settings.paletteIndex.clamp(
+                              0,
+                              AppTheme.palettes.length - 1,
+                            )]
+                          : Color(settings.customPaletteColor!);
+                      final chosen = await showColorWheelDialog(
+                        context,
+                        initialColor: current,
+                        title: 'Cor personalizada do tema',
+                      );
+                      if (chosen != null) {
+                        await notifier.update(
+                          settings.copyWith(customPaletteColor: chosen.value),
+                        );
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: settings.customPaletteColor == null
+                            ? null
+                            : Color(settings.customPaletteColor!),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.outline,
+                        ),
+                      ),
+                      child: settings.customPaletteColor == null
+                          ? const Icon(Icons.add)
+                          : null,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
+          if (settings.customPaletteColor != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Cor personalizada ${colorToHex(Color(settings.customPaletteColor!))} — usada como base do tema no estilo Personalizado.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => notifier.update(
+                      settings.copyWith(clearCustomPaletteColor: true),
+                    ),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('Remover'),
+                  ),
+                ],
+              ),
+            ),
           SwitchListTile(
+            secondary: const Icon(Icons.contrast_outlined),
             title: const Text('Preto AMOLED'),
             subtitle: const Text('Usar superfície preta no tema escuro'),
             value: settings.amoled,
@@ -93,6 +201,7 @@ class SettingsScreen extends ConsumerWidget {
                 notifier.update(settings.copyWith(amoled: value)),
           ),
           ListTile(
+            leading: const Icon(Icons.format_size),
             title: const Text('Tamanho da fonte'),
             subtitle: Slider(
               value: settings.fontScale,
@@ -113,8 +222,11 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           ListTile(
+            leading: const Icon(Icons.visibility_outlined),
             title: const Text('Visualização padrão'),
-            subtitle: const Text('Aplicada na Sprint 21'),
+            subtitle: const Text(
+              'Usada quando a conversa está em "Seguir global"',
+            ),
             trailing: DropdownButton<ConversationViewMode>(
               value: settings.conversationView,
               onChanged: (value) {
@@ -125,18 +237,33 @@ class SettingsScreen extends ConsumerWidget {
               items: const [
                 DropdownMenuItem(
                   value: ConversationViewMode.standard,
-                  child: Text('Padrão'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.chat_bubble_outline),
+                      SizedBox(width: 12),
+                      Text('Padrão'),
+                    ],
+                  ),
                 ),
                 DropdownMenuItem(
                   value: ConversationViewMode.notebook,
-                  child: Text('Caderno'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.book_outlined),
+                      SizedBox(width: 12),
+                      Text('Caderno'),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
           SwitchListTile(
-            title: const Text('Ocultar nome de foto e vídeo'),
-            subtitle: const Text('Aplicado na Sprint 21'),
+            secondary: const Icon(Icons.visibility_off_outlined),
+            title: const Text('Ocultar nome de foto, vídeo e folha'),
+            subtitle: const Text(
+              'Vale para foto, vídeo e folha, salvo escolha da conversa',
+            ),
             value: settings.hideMediaNames,
             onChanged: (value) =>
                 notifier.update(settings.copyWith(hideMediaNames: value)),
@@ -153,5 +280,39 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
+  }
+}
+
+/// Ícone de cada estilo (item 5: toda opção tem ícone + texto).
+IconData _styleIcon(AppStyle style) {
+  switch (style) {
+    case AppStyle.padrao:
+      return Icons.style_outlined;
+    case AppStyle.carvoak:
+      return Icons.local_fire_department_outlined;
+    case AppStyle.personalizado:
+      return Icons.color_lens_outlined;
+  }
+}
+
+String _styleLabel(AppStyle style) {
+  switch (style) {
+    case AppStyle.padrao:
+      return 'Padrão';
+    case AppStyle.carvoak:
+      return 'CARVOAK';
+    case AppStyle.personalizado:
+      return 'Personalizado';
+  }
+}
+
+String _styleSubtitle(AppStyle style) {
+  switch (style) {
+    case AppStyle.padrao:
+      return 'O tema atual, sem mudanças';
+    case AppStyle.carvoak:
+      return 'Carvão e creme, com âmbar e brasa';
+    case AppStyle.personalizado:
+      return 'Sua cor personalizada como base do tema';
   }
 }

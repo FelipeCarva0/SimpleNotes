@@ -89,6 +89,8 @@ class _CalendarSettingsScreenState
       body: ListView(
         children: [
           ListTile(
+            // ITEM 5 — ícone em todo item de escolha.
+            leading: const Icon(Icons.schedule_outlined),
             title: const Text('Horário padrão'),
             subtitle: const Text(
               'Usado quando a marcação não tem horário definido.',
@@ -101,6 +103,7 @@ class _CalendarSettingsScreenState
           FutureBuilder<bool?>(
             future: enabledFuture,
             builder: (context, snapshot) => ListTile(
+              leading: const Icon(Icons.notifications_outlined),
               title: const Text('Permissão de notificações'),
               subtitle: Text(
                 snapshot.hasError
@@ -112,6 +115,7 @@ class _CalendarSettingsScreenState
           FutureBuilder<bool?>(
             future: exactFuture,
             builder: (context, snapshot) => ListTile(
+              leading: const Icon(Icons.alarm_outlined),
               title: const Text('Alarmes exatos'),
               subtitle: Text(
                 snapshot.hasError

@@ -16,6 +16,7 @@ import 'calendar_mark_editor.dart';
 import 'chat_screen.dart';
 import 'calendar_settings_screen.dart';
 import '../widgets/app_state_view.dart';
+import '../widgets/message_content_view.dart';
 
 Future<void> createCalendarMarksForMessages(
   BuildContext context,
@@ -299,26 +300,49 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         builder: (context) => SimpleDialog(
           title: Text(deleting ? 'Excluir recorrência' : 'Editar recorrência'),
           children: [
+            // ITEM 5 — ícone identificador em cada opção.
             SimpleDialogOption(
               onPressed: () =>
                   Navigator.pop(context, OccurrenceChangeScope.thisOccurrence),
-              child: Text(
-                deleting ? 'Só esta ocorrência' : 'Só esta ocorrência',
+              child: const Row(
+                children: [
+                  Icon(Icons.event_outlined),
+                  SizedBox(width: 12),
+                  Text('Só esta ocorrência'),
+                ],
               ),
             ),
             SimpleDialogOption(
               onPressed: () =>
                   Navigator.pop(context, OccurrenceChangeScope.thisAndFuture),
-              child: const Text('Esta e as próximas'),
+              child: const Row(
+                children: [
+                  Icon(Icons.event_repeat_outlined),
+                  SizedBox(width: 12),
+                  Text('Esta e as próximas'),
+                ],
+              ),
             ),
             SimpleDialogOption(
               onPressed: () =>
                   Navigator.pop(context, OccurrenceChangeScope.all),
-              child: const Text('Todas'),
+              child: const Row(
+                children: [
+                  Icon(Icons.event_repeat),
+                  SizedBox(width: 12),
+                  Text('Todas'),
+                ],
+              ),
             ),
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
+              child: const Row(
+                children: [
+                  Icon(Icons.close),
+                  SizedBox(width: 12),
+                  Text('Cancelar'),
+                ],
+              ),
             ),
           ],
         ),
@@ -731,7 +755,10 @@ class _CalendarMarkDetailsDialog extends StatelessWidget {
             ],
             if (message != null) ...[
               const SizedBox(height: 8),
-              Text(calendarMessageTitle(message!)),
+              // Sprint 22 (RF26): conteúdo completo da mensagem no
+              // pop-up, pelo widget reutilizável. A mensagem só chega
+              // aqui após o desbloqueio (invariante 58).
+              MessageContentView(message: message!),
             ],
             if (mark.description?.isNotEmpty == true) ...[
               const SizedBox(height: 8),

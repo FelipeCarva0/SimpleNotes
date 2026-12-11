@@ -1,0 +1,2017 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
+
+import '../folha/folha_document.dart';
+import '../folha/folha_draft_store.dart';
+import '../database/tables.dart' show MessageType;
+import '../models/message.dart';
+import '../providers/conversation_providers.dart';
+import '../repositories/new_message.dart';
+import '../widgets/color_wheel.dart';
+
+/// Ponto único de entrada para abrir uma folha existente no editor.
+/// Devolve true se a folha foi salva (para quem abriu atualizar a
+/// miniatura da capa), false se saiu sem salvar e null se fechou por
+/// outro caminho.
+Future<bool?> openFolhaEditor(
+  BuildContext context, {
+  required Message message,
+}) {
+  return Navigator.of(context).push<bool>(
+    MaterialPageRoute(
+      builder: (_) => FolhaEditorScreen(
+        conversationId: message.conversationId,
+        message: message,
+      ),
+    ),
+  );
+}
+
+enum _FolhaTool { pen, eraser, pan, select, text }
+
+/// Modo da borracha: [partial] apaga só o pedaço do traço por onde
+/// ela passa (o traço é cortado ali); [whole] apaga o traço inteiro
+/// que ela tocar.
+enum _EraserMode { partial, whole }
+
+/// Gesto de seleção em curso (mover, redimensionar ou girar).
+enum _DragKind { none, move, resize, rotate }
+
+/// Alça de seleção sob o ponteiro.
+enum _SelectionHandle { resize, rotate }
+
+/// Resultado do diálogo de edição de uma caixa de texto.
+class _TextEditResult {
+  final String text;
+  final double fontSize;
+  final int color;
+
+  const _TextEditResult({
+    required this.text,
+    required this.fontSize,
+    required this.color,
+  });
+}
+
+/// Diálogo de edição de uma caixa de texto (texto, tamanho e cor).
+///
+/// É um StatefulWidget próprio — e não um StatefulBuilder com um
+/// controller criado na função que abre o diálogo — porque o controller
+/// precisa viver exatamente enquanto o diálogo existir, inclusive
+/// durante a animação de saída. A versão anterior descartava o
+/// controller no `whenComplete` do showDialog, ou seja, no momento do
+/// pop; durante a saída, esconder o teclado ainda reconstruía o
+/// TextField, que tentava usar o controller já descartado e estourava
+/// "A TextEditingController was used after being disposed", quebrando
+/// o texto da folha. Aqui o dispose acontece no dispose() do State,
+/// quando o diálogo sai da árvore de fato.
+class _TextEditDialog extends StatefulWidget {
+  final String initialText;
+  final double initialFontSize;
+  final int initialColor;
+  final String title;
+
+  const _TextEditDialog({
+    required this.initialText,
+    required this.initialFontSize,
+    required this.initialColor,
+    required this.title,
+  });
+
+  @override
+  State<_TextEditDialog> createState() => _TextEditDialogState();
+}
+
+class _TextEditDialogState extends State<_TextEditDialog> {
+  late final TextEditingController _controller;
+  late double _fontSize;
+  late int _color;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+    _fontSize = widget.initialFontSize;
+    _color = widget.initialColor;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              minLines: 3,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                hintText: 'Escreva o texto da caixa',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Tamanho da fonte: ${_fontSize.round()}'),
+            Slider(
+              value: _fontSize,
+              min: 12,
+              max: 72,
+              divisions: 30,
+              label: _fontSize.round().toString(),
+              onChanged: (v) => setState(() => _fontSize = v),
+            ),
+            const SizedBox(height: 8),
+            const Text('Cor'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final c in _FolhaEditorScreenState._palette)
+                  GestureDetector(
+                    onTap: () => setState(() => _color = c),
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: Color(c),
+                        shape: BoxShape.circle,
+                        border: _color == c
+                            ? Border.all(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.primary,
+                                width: 3,
+                              )
+                            : Border.all(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.outlineVariant,
+                              ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            _TextEditResult(
+              text: _controller.text,
+              fontSize: _fontSize,
+              color: _color,
+            ),
+          ),
+          child: const Text('Salvar'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Raio das alças de seleção, em unidades da cena, para um diâmetro
+/// de ~28 px na tela. O mesmo cálculo no pintor e no hit-test, para a
+/// alça desenhada ser a alça tocável em qualquer zoom.
+double _selectionHandleRadius(double scale) {
+  if (scale <= 0) return 14;
+  return (14 / scale).clamp(6.0, 48.0);
+}
+
+/// Gira [offset] por [angle] radianos em torno da origem.
+ui.Offset _rotateOffset(ui.Offset offset, double angle) {
+  final c = math.cos(angle);
+  final s = math.sin(angle);
+  return ui.Offset(
+    offset.dx * c - offset.dy * s,
+    offset.dx * s + offset.dy * c,
+  );
+}
+
+/// Canto do retângulo (girado) da imagem: [sx]/[sy] em {-1, 0, 1}.
+ui.Offset _imageCorner(FolhaImage image, double sx, double sy) {
+  final center = imageCenter(image);
+  return center +
+      _rotateOffset(
+        ui.Offset(sx * image.width / 2, sy * image.height / 2),
+        image.rotation,
+      );
+}
+
+/// Posição da alça de rotação: acima do centro da borda superior,
+/// a [gap] unidades da cena da borda.
+ui.Offset _rotateHandlePosition(FolhaImage image, double gap) {
+  final center = imageCenter(image);
+  return center +
+      _rotateOffset(
+        ui.Offset(0, -image.height / 2 - gap),
+        image.rotation,
+      );
+}
+
+T? _firstWhereOrNull<T>(Iterable<T> items, bool Function(T) test) {
+  for (final item in items) {
+    if (test(item)) return item;
+  }
+  return null;
+}
+
+/// True se [point] está dentro do polígono (laço), por ray casting.
+bool _pointInPolygon(ui.Offset point, List<ui.Offset> polygon) {
+  var inside = false;
+  for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    final xi = polygon[i].dx;
+    final yi = polygon[i].dy;
+    final xj = polygon[j].dx;
+    final yj = polygon[j].dy;
+    final intersects =
+        ((yi > point.dy) != (yj > point.dy)) &&
+        (point.dx < (xj - xi) * (point.dy - yi) / (yj - yi) + xi);
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+/// Sprint 23 (RF27 — Folha I) — editor de desenho da folha.
+/// Sprint 24 (RF27 — Folha II) — caixas de texto, imagens da galeria,
+/// seleção (toque/laço), mover, redimensionar, girar, z-order e
+/// desfazer/refazer cobrindo todas as operações
+/// ([FolhaDocumentHistory]).
+///
+/// Canvas **infinito** com pan e zoom (`InteractiveViewer` com
+/// `boundaryMargin` infinita, sem limite de tamanho), caneta, borracha,
+/// cor e espessura, desfazer/refazer (pilha limitada, ver
+/// [FolhaDocumentHistory]).
+///
+/// Desempenho: o documento guarda só pontos simplificados por traço, o
+/// pintor descarta (culling) o que está fora da área visível e o canvas
+/// vive dentro de um `RepaintBoundary` — meta: fluidez com milhares de
+/// traços.
+///
+/// Ferramentas:
+/// - **Desenhar** (padrão): um dedo desenha; o zoom por pinça continua
+///   funcionando. O pan fica no modo **Mover** para não brigar com o
+///   traço — o gesto de um dedo não pode ser pan e desenho ao mesmo
+///   tempo.
+/// - **Borracha**: apaga os traços tocados (não pinta por cima).
+/// - **Mover**: pan e zoom livres, sem desenhar.
+/// - **Selecionar**: toque seleciona um elemento (texto ou imagem);
+///   arrastar move a seleção; o laço (arrastar no vazio) seleciona
+///   vários; a seleção única mostra alças de redimensionar (canto
+///   inferior direito) e de girar (acima, só imagens). Traços não são
+///   selecionáveis — continuam a ser apagados pela borracha.
+/// - **Texto**: toque cria uma caixa de texto no ponto (abre o diálogo
+///   de edição); a caixa selecionada pode ser editada pela barra de
+///   seleção (texto, tamanho da fonte e cor).
+/// - **Imagem**: escolhe da galeria; a imagem é copiada para dentro do
+///   `.folha` (nunca referenciada) e reduzida ao inserir (lado maior
+///   com no máximo [folhaMaxImageSide] px).
+///
+/// PENDÊNCIA (Sprint 24, plano §9 item 1): colar imagem da área de
+/// transferência NÃO foi implementado — exige plugin (ex.:
+/// `super_clipboard`) e depende de aprovação do usuário, que não houve.
+/// O `Clipboard` do Flutter só trata texto. Ver o comentário em
+/// [_insertImageFromGallery], o ponto de entrada quando (e se) aprovado.
+///
+/// Rascunho recuperável (como `EditDraftStore`): em conversa protegida,
+/// **só em memória** (invariante 67); fora dela, também em disco
+/// (manifesto + imagens).
+///
+/// Bloqueio em segundo plano: como o `FileEditorScreen`, ao voltar do
+/// background com a conversa protegida bloqueada, fecha até a Home
+/// (o rascunho em memória já foi guardado no `paused`).
+///
+/// Salvar:
+/// - folha nova → cria a mensagem via `appendMessages` (cifra metadados
+///   em conversa protegida; bytes em claro, D7);
+/// - folha existente → sobrescrita atômica via `updateAttachmentContent`
+///   (mesmo caminho da edição de texto da Sprint 11).
+/// Nos dois casos, gera a miniatura em `media_thumbs` (a sobrescrita
+/// atômica já invalida a miniatura antiga).
+class FolhaEditorScreen extends ConsumerStatefulWidget {
+  final String conversationId;
+  final String? envelopeId;
+
+  /// `null` = criar uma folha nova; informado = editar a existente.
+  final Message? message;
+
+  const FolhaEditorScreen({
+    super.key,
+    required this.conversationId,
+    this.envelopeId,
+    this.message,
+  });
+
+  @override
+  ConsumerState<FolhaEditorScreen> createState() => _FolhaEditorScreenState();
+}
+
+class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
+    with WidgetsBindingObserver {
+  static const _canvasSize = 10000.0;
+
+  /// Lado maior, em unidades da cena, de uma imagem ao ser inserida
+  /// (as imagens já chegam reduzidas a [folhaMaxImageSide] px).
+  static const _maxImageDisplaySide = 600.0;
+
+  static const _palette = <int>[
+    0xFF000000, // preto
+    0xFFD32F2F, // vermelho
+    0xFF1565C0, // azul
+    0xFF2E7D32, // verde
+    0xFFF9A825, // âmbar
+    0xFF6A1B9A, // roxo
+  ];
+  static const _widths = <double>[2, 4, 8];
+
+  /// True quando a cor atual da caneta não é uma das 6 fixas: foi
+  /// escolhida na roda de cores.
+  bool get _isCustomPenColor => !_palette.contains(_color);
+
+  /// Cor personalizada da caneta, via roda de cores (mesmo widget das
+  /// tags). A cor escolhida vira a cor da caneta e a ferramenta volta
+  /// para Desenhar, como ao tocar numa cor fixa.
+  Future<void> _pickCustomPenColor() async {
+    final picked = await showColorWheelDialog(
+      context,
+      initialColor: Color(_color),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _color = picked.value;
+      _tool = _FolhaTool.pen;
+    });
+  }
+
+  final _transformationController = TransformationController();
+  final _history = FolhaDocumentHistory();
+  final _uuid = const Uuid();
+
+  FolhaDocument _doc = const FolhaDocument();
+  List<ui.Offset> _currentPoints = const [];
+  _FolhaTool _tool = _FolhaTool.pen;
+  _EraserMode _eraserMode = _EraserMode.partial;
+  int _color = _palette.first;
+  double _width = 4;
+  bool _dirty = false;
+  bool _saving = false;
+  bool _loading = true;
+  bool _protected = false;
+  String? _loadError;
+  bool _centered = false;
+  bool _erasingGesturePushed = false;
+  int? _activePointer; // só um dedo desenha/apaga por vez (o segundo
+  // dedo fica livre para a pinça de zoom).
+  Timer? _draftDebounce;
+  Size _viewportSize = Size.zero;
+
+  /// Bytes das imagens embutidas, por nome de arquivo dentro do ZIP.
+  /// Os bytes de imagens removidas (ou desfeitas) ficam aqui durante a
+  /// sessão — o [encodeFolhaFile] só grava os referenciados por
+  /// [_doc.images], então o arquivo não infla, e um desfazer que traz
+  /// a imagem de volta continua funcionando.
+  Map<String, Uint8List> _imageBytes = {};
+
+  /// Imagens decodificadas para desenhar no canvas, por nome de arquivo.
+  Map<String, ui.Image> _decodedImages = {};
+
+  /// Ids dos elementos selecionados (textos e imagens).
+  Set<String> _selectedIds = {};
+
+  /// Pontos do laço de seleção em curso (coordenadas da cena).
+  List<ui.Offset> _lassoPoints = const [];
+
+  // Gesto de seleção em curso (mover, redimensionar ou girar). O
+  // documento no início do gesto ([_dragStartDoc]) é a base de todos
+  // os cálculos do gesto (sem acumular erro) e o estado empilhado no
+  // desfazer — uma única vez por gesto, no primeiro movimento real.
+  _DragKind _dragKind = _DragKind.none;
+  ui.Offset _dragStart = ui.Offset.zero;
+  FolhaDocument? _dragStartDoc;
+  bool _dragPushed = false;
+  Map<String, ui.Offset> _dragStartPositions = {};
+  String? _dragElementId;
+  ui.Offset _dragCenter = ui.Offset.zero;
+  double _dragStartDistance = 0;
+  double _dragStartWidth = 0;
+  double _dragStartHeight = 0;
+  double _dragStartAngle = 0;
+  double _dragStartRotation = 0;
+
+  String get _draftKey =>
+      widget.message?.id ??
+      'new:${widget.conversationId}:${widget.envelopeId ?? 'root'}';
+
+  double get _handleRadius => _selectionHandleRadius(
+    _transformationController.value.getMaxScaleOnAxis(),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _draftDebounce?.cancel();
+    _transformationController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final repo = ref.read(conversationRepositoryProvider);
+    try {
+      final conv = await repo.getById(widget.conversationId);
+      _protected = conv?.protegidoPorSenha ?? false;
+
+      if (widget.message != null) {
+        final path = widget.message!.arquivoPath;
+        if (path == null) throw const FormatException('Folha sem arquivo.');
+        final storage = ref.read(mediaStorageProvider);
+        final file = await storage.resolve(path);
+        if (!await file.exists()) {
+          throw const FormatException('Arquivo da folha indisponível.');
+        }
+        final bytes = await file.readAsBytes();
+        final archive = decodeFolhaArchive(bytes);
+        _doc = archive.document;
+        _imageBytes = Map.of(archive.images);
+        await _decodeImagesForCurrentDoc();
+      } else {
+        // Rascunho recuperável (disco só fora de conversa protegida).
+        final draft = await FolhaDraftStore.readWithImages(
+          _draftKey,
+          allowDisk: !_protected,
+        );
+        if (draft != null) {
+          _doc = FolhaDocument.fromManifestString(draft.manifest);
+          _imageBytes = Map.of(draft.images);
+          await _decodeImagesForCurrentDoc();
+        }
+      }
+    } catch (e) {
+      debugPrint('FolhaEditorScreen._load: $e');
+      _loadError = 'Não foi possível abrir a folha.';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  /// Decodifica os bytes das imagens do documento atual para desenhar
+  /// no canvas. Elementos sem bytes ou com bytes inválidos são
+  /// descartados (o arquivo salvo não os continha de forma utilizável)
+  /// e o documento fica marcado como alterado, para a limpeza ser
+  /// persistida no próximo salvar.
+  Future<void> _decodeImagesForCurrentDoc() async {
+    final missing = <String>[];
+    for (final image in _doc.images) {
+      final bytes = _imageBytes[image.fileName];
+      if (bytes == null) {
+        missing.add(image.id);
+        continue;
+      }
+      final decoded = await decodeFolhaImage(bytes);
+      if (decoded == null) {
+        missing.add(image.id);
+        continue;
+      }
+      _decodedImages[image.fileName] = decoded;
+    }
+    if (missing.isNotEmpty) {
+      debugPrint(
+        'FolhaEditorScreen: ${missing.length} imagem(ns) sem bytes '
+        'válidos; removida(s).',
+      );
+      _doc = _doc.copyWith(
+        images: _doc.images.where((i) => !missing.contains(i.id)).toList(),
+        order: _doc.orderWithout(missing),
+      );
+      _dirty = true;
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Ciclo de vida / bloqueio (invariante 67)
+  // ---------------------------------------------------------------
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      // Guarda o rascunho já: se a conversa bloquear em background,
+      // nada se perde (o arquivo original não é tocado).
+      if (_dirty) _saveDraftNow();
+    } else if (state == AppLifecycleState.resumed) {
+      _checkLock();
+    }
+  }
+
+  /// Mesma regra do FileViewerScreen/FileEditorScreen: conversa
+  /// protegida que perdeu a chave => fecha até a Home.
+  Future<void> _checkLock() async {
+    final repo = ref.read(conversationRepositoryProvider);
+    final conv = await repo.getById(widget.conversationId);
+    if (!mounted) return;
+    if (conv != null && conv.protegidoPorSenha && !repo.isUnlocked(conv.id)) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Desenho / borracha
+  // ---------------------------------------------------------------
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (_tool == _FolhaTool.pan) return;
+    if (_activePointer != null) return; // segundo dedo: pinça, não desenho
+    _activePointer = event.pointer;
+    // O Listener fica FORA do InteractiveViewer, então localPosition
+    // está em coordenadas da tela: toScene() converte para a cena.
+    final point = _transformationController.toScene(event.localPosition);
+    debugPrint('Folha: pointer down tool=$_tool scene=$point');
+    switch (_tool) {
+      case _FolhaTool.pan:
+        break;
+      case _FolhaTool.pen:
+        _currentPoints = [point];
+        setState(() {});
+        break;
+      case _FolhaTool.eraser:
+        _erasingGesturePushed = false;
+        _eraseAt(point);
+        break;
+      case _FolhaTool.select:
+        _selectPointerDown(point);
+        break;
+      case _FolhaTool.text:
+        unawaited(_addTextBoxAt(point));
+        break;
+    }
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _activePointer) return;
+    final point = _transformationController.toScene(event.localPosition);
+    switch (_tool) {
+      case _FolhaTool.pan:
+      case _FolhaTool.text:
+        break;
+      case _FolhaTool.eraser:
+        _eraseAt(point);
+        break;
+      case _FolhaTool.pen:
+        if (_currentPoints.isEmpty) break;
+        final last = _currentPoints.last;
+        final dx = point.dx - last.dx;
+        final dy = point.dy - last.dy;
+        // Simplificação na entrada: pontos redundantes nem entram no traço.
+        if (dx * dx + dy * dy < 4.0 && _currentPoints.length > 1) break;
+        setState(() => _currentPoints = [..._currentPoints, point]);
+        break;
+      case _FolhaTool.select:
+        _selectPointerMove(point);
+        break;
+    }
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.pointer != _activePointer) return;
+    _activePointer = null;
+    switch (_tool) {
+      case _FolhaTool.pan:
+      case _FolhaTool.text:
+      case _FolhaTool.select:
+        _endSelectGesture();
+        return;
+      case _FolhaTool.eraser:
+        return;
+      case _FolhaTool.pen:
+        if (_currentPoints.isEmpty) return;
+        final points = simplifyPoints(_currentPoints);
+        final stroke = FolhaStroke(
+          points: points,
+          color: _color,
+          width: _width,
+        );
+        _history.push(_doc);
+        setState(() {
+          _doc = _doc.copyWith(
+            strokes: [..._doc.strokes, stroke],
+            order: [...(_doc.order ?? _doc.defaultOrder), stroke.id],
+          );
+          _currentPoints = const [];
+          _dirty = true;
+        });
+        _scheduleDraftSave();
+        return;
+    }
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _activePointer) return;
+    _activePointer = null;
+    setState(() => _currentPoints = const []);
+    // Gesto cancelado no meio: mantém o que já foi aplicado (como no
+    // fim do gesto) e limpa o estado do gesto.
+    _endSelectGesture();
+  }
+
+  /// Borracha: remove os traços tocados. Um gesto empilha um único
+  /// estado de desfazer (no primeiro traço apagado), então desfazer
+  /// restaura tudo o que um arraste apagou.
+  /// - Modo "Só a parte" ([_EraserMode.partial]): apaga só o pedaço
+  ///   por onde a borracha passou — o traço é cortado ali e os
+  ///   pedaços que sobraram continuam no lugar.
+  /// - Modo "Tudo" ([_EraserMode.whole]): apaga o traço inteiro que
+  ///   a borracha tocar.
+  /// A borracha só apaga traços de caneta; texto e imagem se apagam
+  /// pela seleção (toque com Selecionar e depois "Excluir").
+  void _eraseAt(ui.Offset point) {
+    const tolerance = 8.0;
+    final hit = _doc.strokes
+        .where((s) => strokeHitByPoint(s, point, tolerance))
+        .toList();
+    if (hit.isEmpty) return;
+    if (!_erasingGesturePushed) {
+      _history.push(_doc);
+      _erasingGesturePushed = true;
+    }
+    if (_eraserMode == _EraserMode.whole) {
+      setState(() {
+        _doc = _doc.copyWith(
+          strokes: _doc.strokes.where((s) => !hit.contains(s)).toList(),
+          order: _doc.orderWithout(hit.map((s) => s.id)),
+        );
+        _dirty = true;
+      });
+    } else {
+      final strokes = <FolhaStroke>[..._doc.strokes];
+      final order = [...(_doc.order ?? _doc.defaultOrder)];
+      for (final stroke in hit) {
+        final parts = eraseStrokePart(stroke, point, tolerance);
+        final index = strokes.indexOf(stroke);
+        if (index < 0) continue;
+        strokes.removeAt(index);
+        strokes.insertAll(index, parts);
+        final orderIndex = order.indexOf(stroke.id);
+        if (orderIndex >= 0) {
+          order.removeAt(orderIndex);
+          order.insertAll(orderIndex, parts.map((p) => p.id));
+        }
+      }
+      setState(() {
+        _doc = _doc.copyWith(strokes: strokes, order: order);
+        _dirty = true;
+      });
+    }
+    _scheduleDraftSave();
+  }
+
+  void _undo() {
+    final previous = _history.undo(_doc);
+    if (previous == null) return;
+    setState(() {
+      _doc = previous;
+      // A seleção pode apontar para elementos que o desfazer removeu.
+      _selectedIds = _selectedIds.where(_doc.hasElement).toSet();
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _redo() {
+    final next = _history.redo(_doc);
+    if (next == null) return;
+    setState(() {
+      _doc = next;
+      _selectedIds = _selectedIds.where(_doc.hasElement).toSet();
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  // ---------------------------------------------------------------
+  // Seleção (toque / laço), mover, redimensionar, girar
+  // ---------------------------------------------------------------
+
+  bool _hitText(FolhaTextBox box, ui.Offset point) =>
+      textBoxBounds(box).inflate(4).contains(point);
+
+  bool _hitImage(FolhaImage image, ui.Offset point) {
+    final local = _rotateOffset(point - imageCenter(image), -image.rotation);
+    return local.dx.abs() <= image.width / 2 + 4 &&
+        local.dy.abs() <= image.height / 2 + 4;
+  }
+
+  /// Id do elemento mais à frente sob [point] (textos e imagens;
+  /// traços não são selecionáveis), ou null.
+  String? _elementIdAt(ui.Offset point) {
+    for (final element in _doc.orderedElements.reversed) {
+      if (element is FolhaTextElement) {
+        if (_hitText(element.box, point)) return element.box.id;
+      } else if (element is FolhaImageElement) {
+        if (_hitImage(element.image, point)) return element.image.id;
+      }
+    }
+    return null;
+  }
+
+  /// Alça de seleção sob [point] (só para seleção única), ou null.
+  _SelectionHandle? _handleAt(ui.Offset point, String id) {
+    final radius = _handleRadius;
+    final element = _doc.elementById(id);
+    if (element is FolhaTextElement) {
+      final rect = textBoxBounds(element.box);
+      if ((point - rect.bottomRight).distance <= radius) {
+        return _SelectionHandle.resize;
+      }
+      return null;
+    }
+    if (element is FolhaImageElement) {
+      final image = element.image;
+      if ((point - _imageCorner(image, 1, 1)).distance <= radius) {
+        return _SelectionHandle.resize;
+      }
+      final rotate = _rotateHandlePosition(image, radius * 2 + 8);
+      if ((point - rotate).distance <= radius) {
+        return _SelectionHandle.rotate;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  void _selectPointerDown(ui.Offset point) {
+    // 1. Alças da seleção única.
+    if (_selectedIds.length == 1) {
+      final handle = _handleAt(point, _selectedIds.single);
+      if (handle != null) {
+        _beginHandleGesture(handle, _selectedIds.single, point);
+        return;
+      }
+    }
+    // 2. Toque num elemento: seleciona (e começa a mover).
+    final hitId = _elementIdAt(point);
+    if (hitId != null) {
+      if (!_selectedIds.contains(hitId)) {
+        setState(() => _selectedIds = {hitId});
+      }
+      _beginMoveGesture(point);
+      return;
+    }
+    // 3. Espaço vazio: limpa a seleção e começa o laço.
+    setState(() {
+      _selectedIds = {};
+      _lassoPoints = [point];
+    });
+  }
+
+  void _selectPointerMove(ui.Offset point) {
+    switch (_dragKind) {
+      case _DragKind.none:
+        // Laço em curso.
+        if (_lassoPoints.isNotEmpty) {
+          final last = _lassoPoints.last;
+          if ((point - last).distanceSquared >= 16) {
+            setState(() => _lassoPoints = [..._lassoPoints, point]);
+          }
+        }
+        break;
+      case _DragKind.move:
+        final delta = point - _dragStart;
+        if (!_dragPushed && delta.distance < 2) break;
+        _applyMove(delta);
+        break;
+      case _DragKind.resize:
+        _applyResize(point);
+        break;
+      case _DragKind.rotate:
+        _applyRotate(point);
+        break;
+    }
+  }
+
+  void _beginMoveGesture(ui.Offset point) {
+    _dragKind = _DragKind.move;
+    _dragStart = point;
+    _dragStartDoc = _doc;
+    _dragPushed = false;
+    _dragStartPositions = {
+      for (final t in _doc.texts)
+        if (_selectedIds.contains(t.id)) t.id: t.position,
+      for (final i in _doc.images)
+        if (_selectedIds.contains(i.id)) i.id: i.position,
+    };
+  }
+
+  void _beginHandleGesture(
+    _SelectionHandle handle,
+    String id,
+    ui.Offset point,
+  ) {
+    _dragStart = point;
+    _dragStartDoc = _doc;
+    _dragPushed = false;
+    _dragElementId = id;
+    if (handle == _SelectionHandle.resize) {
+      _dragKind = _DragKind.resize;
+      final element = _doc.elementById(id);
+      if (element is FolhaImageElement) {
+        final image = element.image;
+        _dragCenter = imageCenter(image);
+        _dragStartDistance = (point - _dragCenter).distance;
+        _dragStartWidth = image.width;
+        _dragStartHeight = image.height;
+      } else if (element is FolhaTextElement) {
+        final box = element.box;
+        _dragStartWidth = box.width ?? textBoxBounds(box).width;
+      }
+    } else {
+      _dragKind = _DragKind.rotate;
+      final element = _doc.elementById(id);
+      if (element is FolhaImageElement) {
+        final image = element.image;
+        _dragCenter = imageCenter(image);
+        _dragStartAngle = math.atan2(
+          point.dy - _dragCenter.dy,
+          point.dx - _dragCenter.dx,
+        );
+        _dragStartRotation = image.rotation;
+      }
+    }
+  }
+
+  /// Empilha o documento do início do gesto no desfazer, uma única
+  /// vez por gesto (no primeiro movimento real).
+  void _pushGestureOnce() {
+    if (_dragPushed) return;
+    final start = _dragStartDoc;
+    if (start == null) return;
+    _history.push(start);
+    _dragPushed = true;
+  }
+
+  void _applyMove(ui.Offset delta) {
+    final start = _dragStartDoc;
+    if (start == null) return;
+    _pushGestureOnce();
+    setState(() {
+      _doc = start.copyWith(
+        texts: start.texts
+            .map(
+              (t) => _dragStartPositions.containsKey(t.id)
+                  ? FolhaTextBox(
+                      position: _dragStartPositions[t.id]! + delta,
+                      text: t.text,
+                      fontSize: t.fontSize,
+                      color: t.color,
+                      width: t.width,
+                      id: t.id,
+                    )
+                  : t,
+            )
+            .toList(),
+        images: start.images
+            .map(
+              (i) => _dragStartPositions.containsKey(i.id)
+                  ? FolhaImage(
+                      fileName: i.fileName,
+                      position: _dragStartPositions[i.id]! + delta,
+                      width: i.width,
+                      height: i.height,
+                      rotation: i.rotation,
+                      id: i.id,
+                    )
+                  : i,
+            )
+            .toList(),
+      );
+      _dirty = true;
+    });
+  }
+
+  void _applyResize(ui.Offset point) {
+    final start = _dragStartDoc;
+    final id = _dragElementId;
+    if (start == null || id == null) return;
+    final image = _firstWhereOrNull(start.images, (i) => i.id == id);
+    if (image != null) {
+      // Imagem: escala proporcional ao centro (a alça afasta/aproxima
+      // do centro).
+      if (_dragStartDistance <= 0) return;
+      final scale = ((point - _dragCenter).distance / _dragStartDistance)
+          .clamp(0.05, 50.0);
+      final newWidth = math.max(20.0, _dragStartWidth * scale);
+      final newHeight = math.max(20.0, _dragStartHeight * scale);
+      if (!_dragPushed && (newWidth - _dragStartWidth).abs() < 1) return;
+      _pushGestureOnce();
+      setState(() {
+        _doc = start.copyWith(
+          images: start.images
+              .map(
+                (i) => i.id == id
+                    ? FolhaImage(
+                        fileName: i.fileName,
+                        position: ui.Offset(
+                          _dragCenter.dx - newWidth / 2,
+                          _dragCenter.dy - newHeight / 2,
+                        ),
+                        width: newWidth,
+                        height: newHeight,
+                        rotation: i.rotation,
+                        id: i.id,
+                      )
+                    : i,
+              )
+              .toList(),
+        );
+        _dirty = true;
+      });
+      return;
+    }
+    final text = _firstWhereOrNull(start.texts, (t) => t.id == id);
+    if (text == null) return;
+    // Texto: a alça muda a largura de quebra (o texto refluí).
+    final newWidth = (_dragStartWidth + (point.dx - _dragStart.dx))
+        .clamp(40.0, 5000.0);
+    if (!_dragPushed && (newWidth - _dragStartWidth).abs() < 1) return;
+    _pushGestureOnce();
+    setState(() {
+      _doc = start.copyWith(
+        texts: start.texts
+            .map(
+              (t) => t.id == id
+                  ? FolhaTextBox(
+                      position: t.position,
+                      text: t.text,
+                      fontSize: t.fontSize,
+                      color: t.color,
+                      width: newWidth,
+                      id: t.id,
+                    )
+                  : t,
+            )
+            .toList(),
+      );
+      _dirty = true;
+    });
+  }
+
+  void _applyRotate(ui.Offset point) {
+    final start = _dragStartDoc;
+    final id = _dragElementId;
+    if (start == null || id == null) return;
+    final image = _firstWhereOrNull(start.images, (i) => i.id == id);
+    if (image == null) return;
+    final angle = math.atan2(
+      point.dy - _dragCenter.dy,
+      point.dx - _dragCenter.dx,
+    );
+    final rotation = _dragStartRotation + (angle - _dragStartAngle);
+    if (!_dragPushed && (rotation - _dragStartRotation).abs() < 0.02) return;
+    _pushGestureOnce();
+    setState(() {
+      _doc = start.copyWith(
+        images: start.images
+            .map(
+              (i) => i.id == id
+                  ? FolhaImage(
+                      fileName: i.fileName,
+                      position: i.position,
+                      width: i.width,
+                      height: i.height,
+                      rotation: rotation,
+                      id: i.id,
+                    )
+                  : i,
+            )
+            .toList(),
+      );
+      _dirty = true;
+    });
+  }
+
+  void _endSelectGesture() {
+    if (_lassoPoints.length >= 3) {
+      // Fecha o laço e seleciona os elementos com centro dentro dele.
+      final polygon = [..._lassoPoints, _lassoPoints.first];
+      final inside = <String>{};
+      for (final text in _doc.texts) {
+        if (_pointInPolygon(textBoxBounds(text).center, polygon)) {
+          inside.add(text.id);
+        }
+      }
+      for (final image in _doc.images) {
+        if (_pointInPolygon(imageCenter(image), polygon)) {
+          inside.add(image.id);
+        }
+      }
+      setState(() {
+        _selectedIds = inside;
+        _lassoPoints = const [];
+      });
+    } else if (_lassoPoints.isNotEmpty) {
+      // Toque curto no vazio: só limpa o laço (a seleção já foi limpa
+      // no toque inicial).
+      setState(() => _lassoPoints = const []);
+    }
+    final pushed = _dragPushed;
+    _dragKind = _DragKind.none;
+    _dragStartDoc = null;
+    _dragPushed = false;
+    _dragElementId = null;
+    _dragStartPositions = {};
+    if (pushed) _scheduleDraftSave();
+  }
+
+  // ---------------------------------------------------------------
+  // Seleção: excluir e z-order
+  // ---------------------------------------------------------------
+
+  void _deleteSelection() {
+    if (_selectedIds.isEmpty) return;
+    _history.push(_doc);
+    final ids = Set.of(_selectedIds);
+    setState(() {
+      _doc = _doc.copyWith(
+        texts: _doc.texts.where((t) => !ids.contains(t.id)).toList(),
+        images: _doc.images.where((i) => !ids.contains(i.id)).toList(),
+        order: _doc.orderWithout(ids),
+      );
+      _selectedIds = {};
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _bringSelectionToFront() {
+    if (_selectedIds.isEmpty) return;
+    _history.push(_doc);
+    final order = _doc.order ?? _doc.defaultOrder;
+    final selected = _selectedIds.where(order.contains).toList();
+    final missing = _selectedIds.where((id) => !order.contains(id));
+    setState(() {
+      _doc = _doc.copyWith(
+        order: [
+          ...order.where((id) => !_selectedIds.contains(id)),
+          ...selected,
+          ...missing,
+        ],
+      );
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _sendSelectionToBack() {
+    if (_selectedIds.isEmpty) return;
+    _history.push(_doc);
+    final order = _doc.order ?? _doc.defaultOrder;
+    final selected = _selectedIds.where(order.contains).toList();
+    final missing = _selectedIds.where((id) => !order.contains(id));
+    setState(() {
+      _doc = _doc.copyWith(
+        order: [
+          ...selected,
+          ...order.where((id) => !_selectedIds.contains(id)),
+          ...missing,
+        ],
+      );
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  // ---------------------------------------------------------------
+  // Caixas de texto
+  // ---------------------------------------------------------------
+
+  Future<void> _addTextBoxAt(ui.Offset point) async {
+    final result = await _showTextEditDialog(
+      initialText: '',
+      initialFontSize: 24,
+      initialColor: _color,
+      title: 'Nova caixa de texto',
+    );
+    if (result == null || result.text.trim().isEmpty) return;
+    if (!mounted) return;
+    final box = FolhaTextBox(
+      position: point,
+      text: result.text,
+      fontSize: result.fontSize,
+      color: result.color,
+    );
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(
+        texts: [..._doc.texts, box],
+        order: [...(_doc.order ?? _doc.defaultOrder), box.id],
+      );
+      _selectedIds = {box.id};
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _editSelectedText() {
+    if (_selectedIds.length != 1) return;
+    final box = _firstWhereOrNull(
+      _doc.texts,
+      (t) => t.id == _selectedIds.single,
+    );
+    if (box == null) return;
+    unawaited(_editTextBox(box));
+  }
+
+  Future<void> _editTextBox(FolhaTextBox box) async {
+    final result = await _showTextEditDialog(
+      initialText: box.text,
+      initialFontSize: box.fontSize,
+      initialColor: box.color,
+      title: 'Editar texto',
+    );
+    if (result == null) return;
+    _history.push(_doc);
+    setState(() {
+      if (result.text.trim().isEmpty) {
+        // Texto apagado por completo: remove a caixa.
+        _doc = _doc.copyWith(
+          texts: _doc.texts.where((t) => t.id != box.id).toList(),
+          order: _doc.orderWithout([box.id]),
+        );
+        _selectedIds.remove(box.id);
+      } else {
+        _doc = _doc.copyWith(
+          texts: _doc.texts
+              .map(
+                (t) => t.id == box.id
+                    ? FolhaTextBox(
+                        position: t.position,
+                        text: result.text,
+                        fontSize: result.fontSize,
+                        color: result.color,
+                        width: t.width,
+                        id: t.id,
+                      )
+                    : t,
+              )
+              .toList(),
+        );
+      }
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  /// Diálogo de edição de uma caixa de texto: texto, tamanho da fonte
+  /// e cor. Devolve null se cancelado.
+  Future<_TextEditResult?> _showTextEditDialog({
+    required String initialText,
+    required double initialFontSize,
+    required int initialColor,
+    required String title,
+  }) {
+    return showDialog<_TextEditResult>(
+      context: context,
+      builder: (context) => _TextEditDialog(
+        initialText: initialText,
+        initialFontSize: initialFontSize,
+        initialColor: initialColor,
+        title: title,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------
+  // Imagens da galeria
+  // ---------------------------------------------------------------
+
+  /// Insere uma imagem da galeria no centro da área visível.
+  ///
+  /// PENDÊNCIA (Sprint 24, plano §9 item 1): colar imagem da área de
+  /// transferência NÃO foi implementado — exige plugin (ex.:
+  /// `super_clipboard`) e depende de aprovação do usuário, que não
+  /// houve. O `Clipboard` do Flutter só trata texto. Quando (e se)
+  /// aprovado, o ponto de entrada é aqui: ler os bytes da área de
+  /// transferência e reutilizar o caminho abaixo, a partir de `raw`
+  /// (reduzir, decodificar, criar o [FolhaImage] e empilhar o
+  /// desfazer).
+  Future<void> _insertImageFromGallery() async {
+    XFile? picked;
+    try {
+      picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    } catch (e) {
+      debugPrint('FolhaEditorScreen._insertImageFromGallery: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Não foi possível abrir a galeria.')),
+        );
+      return;
+    }
+    if (picked == null) return; // usuário cancelou
+    try {
+      final raw = await File(picked.path).readAsBytes();
+      final resized = await downscaleImageBytes(raw);
+      final decoded = await decodeFolhaImage(resized);
+      if (decoded == null) throw const FormatException('Imagem inválida.');
+      final downscaled = !identical(resized, raw);
+      final fileName =
+          'img_${_uuid.v4()}${_imageExtension(picked.path, downscaled)}';
+      final displayScale = math.min(
+        1.0,
+        _maxImageDisplaySide /
+            math.max(decoded.width, decoded.height),
+      );
+      final displayWidth = decoded.width * displayScale;
+      final displayHeight = decoded.height * displayScale;
+      final center = _viewportCenterScene();
+      final image = FolhaImage(
+        fileName: fileName,
+        position: ui.Offset(
+          center.dx - displayWidth / 2,
+          center.dy - displayHeight / 2,
+        ),
+        width: displayWidth,
+        height: displayHeight,
+      );
+      _history.push(_doc);
+      setState(() {
+        _imageBytes = {..._imageBytes, fileName: resized};
+        _decodedImages = {..._decodedImages, fileName: decoded};
+        _doc = _doc.copyWith(
+          images: [..._doc.images, image],
+          order: [...(_doc.order ?? _doc.defaultOrder), image.id],
+        );
+        _selectedIds = {image.id};
+        _dirty = true;
+      });
+      _scheduleDraftSave();
+    } catch (e) {
+      debugPrint('FolhaEditorScreen._insertImageFromGallery: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Não foi possível inserir a imagem.')),
+        );
+    }
+  }
+
+  String _imageExtension(String path, bool downscaled) {
+    // Imagem reduzida é sempre re-codificada em PNG (ver
+    // [downscaleImageBytes]); sem redução, preserva a extensão original.
+    if (downscaled) return '.png';
+    final ext = p.extension(path).toLowerCase();
+    return ext.isEmpty ? '.jpg' : ext;
+  }
+
+  /// Centro da área visível, em coordenadas da cena.
+  ui.Offset _viewportCenterScene() {
+    final inverse = Matrix4.tryInvert(_transformationController.value);
+    if (inverse == null) return ui.Offset.zero;
+    return MatrixUtils.transformPoint(
+      inverse,
+      ui.Offset(_viewportSize.width / 2, _viewportSize.height / 2),
+    );
+  }
+
+  // ---------------------------------------------------------------
+  // Rascunho
+  // ---------------------------------------------------------------
+
+  void _scheduleDraftSave() {
+    _draftDebounce?.cancel();
+    _draftDebounce = Timer(const Duration(milliseconds: 600), _saveDraftNow);
+  }
+
+  void _saveDraftNow() {
+    unawaited(
+      FolhaDraftStore.save(
+        _draftKey,
+        _doc.toManifestString(),
+        // Invariante 67: nunca em disco em conversa protegida.
+        persistToDisk: !_protected,
+        images: _imageBytes,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------
+  // Salvar / sair
+  // ---------------------------------------------------------------
+
+  Future<void> _saveThumbnail(Message message) async {
+    try {
+      final png = await renderFolhaThumbnailPng(
+        _doc,
+        images: _decodedImages,
+      );
+      final path = message.arquivoPath;
+      if (png == null || path == null) return;
+      final storage = ref.read(mediaStorageProvider);
+      final thumb = await storage.thumbnailFileFor(path);
+      await thumb.writeAsBytes(png, flush: true);
+      // O caminho da miniatura é sempre o mesmo: sem tirar a versão
+      // antiga do cache de imagens, a capa continuava mostrando o
+      // desenho de antes da edição.
+      await FileImage(thumb).evict();
+    } catch (e) {
+      // Best-effort: sem miniatura, a folha continua válida.
+      debugPrint('FolhaEditorScreen._saveThumbnail: $e');
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (_doc.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Desenhe algo antes de salvar.')),
+        );
+      return;
+    }
+    setState(() => _saving = true);
+    _draftDebounce?.cancel();
+    try {
+      final bytes = encodeFolhaFile(_doc, images: _imageBytes);
+      final repo = ref.read(conversationRepositoryProvider);
+      if (widget.message == null) {
+        // Folha nova: cria a mensagem via appendMessages.
+        final tmpDir = await getTemporaryDirectory();
+        final tmp = File(
+          p.join(tmpDir.path, '${_uuid.v4()}.$folhaExtension'),
+        );
+        await tmp.writeAsBytes(bytes, flush: true);
+        try {
+          final ids = await repo.appendMessages(
+            widget.conversationId,
+            [
+              NewMessage.arquivo(
+                tipo: MessageType.folha,
+                arquivo: tmp,
+                nomeOriginal: defaultFolhaFileName(DateTime.now()),
+                mimeTypeOverride: folhaMimeType,
+              ),
+            ],
+            envelopeId: widget.envelopeId,
+          );
+          final created = await repo.getMessagesByIds(ids);
+          if (created.isNotEmpty) await _saveThumbnail(created.first);
+        } finally {
+          if (await tmp.exists()) await tmp.delete();
+        }
+      } else {
+        // Folha existente: sobrescrita atômica, sem mudar data,
+        // posição, tag ou atualizadoEm (invariante 48).
+        await repo.updateAttachmentContent(
+          widget.message!.id,
+          Uint8List.fromList(bytes),
+        );
+        await _saveThumbnail(widget.message!);
+      }
+      await FolhaDraftStore.delete(_draftKey);
+      if (!mounted) return;
+      setState(() => _dirty = false);
+      Navigator.pop(context, true);
+    } catch (e) {
+      debugPrint('Erro ao salvar folha: $e');
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Não foi possível salvar a folha.')),
+        );
+    }
+  }
+
+  Future<void> _confirmExit() async {
+    if (!_dirty) {
+      Navigator.pop(context, false);
+      return;
+    }
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Alterações não salvas'),
+        content: const Text('Deseja salvar as alterações nesta folha?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'keep'),
+            child: const Text('Continuar editando'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'discard'),
+            child: const Text('Descartar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'save'),
+            child: const Text('Salvar'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'save') {
+      await _save();
+    } else if (choice == 'discard') {
+      _draftDebounce?.cancel();
+      await FolhaDraftStore.delete(_draftKey);
+      if (mounted) Navigator.pop(context, false);
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Viewport / culling
+  // ---------------------------------------------------------------
+
+  /// Retângulo visível em coordenadas da cena (para o culling), a
+  /// partir da matriz atual: a matriz leva da cena para a tela, então
+  /// é preciso invertê-la para levar um ponto da tela para a cena.
+  Rect _visibleRectFor(Matrix4 matrix) {
+    final inverse = Matrix4.tryInvert(matrix);
+    if (inverse == null) {
+      return const Rect.fromLTWH(0, 0, _canvasSize, _canvasSize);
+    }
+    final topLeft = MatrixUtils.transformPoint(inverse, ui.Offset.zero);
+    final bottomRight = MatrixUtils.transformPoint(
+      inverse,
+      ui.Offset(_viewportSize.width, _viewportSize.height),
+    );
+    return Rect.fromPoints(topLeft, bottomRight);
+  }
+
+  void _centerCanvasIfNeeded() {
+    if (_centered || _viewportSize == Size.zero) return;
+    _centered = true;
+    _transformationController.value = Matrix4.translationValues(
+      (_viewportSize.width - _canvasSize) / 2,
+      (_viewportSize.height - _canvasSize) / 2,
+      0,
+    );
+  }
+
+  // ---------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.message?.arquivoNomeExibicao ?? 'Nova folha';
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _confirmExit();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(title, overflow: TextOverflow.ellipsis),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.undo),
+              tooltip: 'Desfazer',
+              onPressed: _history.canUndo ? _undo : null,
+            ),
+            IconButton(
+              icon: const Icon(Icons.redo),
+              tooltip: 'Refazer',
+              onPressed: _history.canRedo ? _redo : null,
+            ),
+            IconButton(
+              icon: _saving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check),
+              tooltip: 'Salvar',
+              onPressed: _saving ? null : _save,
+            ),
+          ],
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _loadError != null
+            ? Center(child: Text(_loadError!))
+            : Column(
+                children: [
+                  if (_protected)
+                    Container(
+                      width: double.infinity,
+                      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: const Text(
+                        'Conversa protegida: o rascunho desta folha fica '
+                        'só em memória e se perde se o app fechar.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        _viewportSize = Size(
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                        );
+                        _centerCanvasIfNeeded();
+                        // O Listener fica FORA do InteractiveViewer, por
+                        // cima dele: o Listener de dentro era disputado
+                        // pelo reconhecedor de gestos do InteractiveViewer
+                        // (pan/zoom), que vencia a arena e cancelava o
+                        // toque no meio do traço — por isso nem desenhar
+                        // nem tocar para texto funcionavam mesmo com
+                        // HitTestBehavior.opaque. Fora, o Listener recebe
+                        // o toque cru antes de qualquer disputa, e a
+                        // conversão tela->cena é feita com toScene().
+                        // Enquanto a ferramenta não for Mover, o
+                        // InteractiveViewer fica com pan e zoom
+                        // desligados, para não roubar o gesto de desenho,
+                        // borracha, seleção ou texto. Pan e zoom (pinça)
+                        // continuam na ferramenta Mover.
+                        return Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: _onPointerDown,
+                          onPointerMove: _onPointerMove,
+                          onPointerUp: _onPointerUp,
+                          onPointerCancel: _onPointerCancel,
+                          child: InteractiveViewer(
+                            transformationController:
+                                _transformationController,
+                            boundaryMargin: const EdgeInsets.all(
+                              double.infinity,
+                            ),
+                            minScale: 0.2,
+                            maxScale: 5.0,
+                            panEnabled: _tool == _FolhaTool.pan,
+                            scaleEnabled: _tool == _FolhaTool.pan,
+                            // O pintor precisa do retângulo visível atual
+                            // para o culling: o `AnimatedBuilder` recria o
+                            // pintor a cada mudança de transformação (pan/
+                            // zoom), sem reconstruir o resto da tela.
+                            child: AnimatedBuilder(
+                              animation: _transformationController,
+                              builder: (context, _) {
+                                final scale = _transformationController.value
+                                    .getMaxScaleOnAxis();
+                                return RepaintBoundary(
+                                  child: SizedBox(
+                                    width: _canvasSize,
+                                    height: _canvasSize,
+                                    child: CustomPaint(
+                                      painter: _FolhaPainter(
+                                        document: _doc,
+                                        currentPoints: _currentPoints,
+                                        currentColor: _color,
+                                        currentWidth: _width,
+                                        viewport: _visibleRectFor(
+                                          _transformationController.value,
+                                        ),
+                                        images: _decodedImages,
+                                        selectedIds: _selectedIds,
+                                        lassoPoints: _lassoPoints,
+                                        scale: scale,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  if (_selectedIds.isNotEmpty)
+                    _buildSelectionToolbar(context),
+                  _buildToolbar(context),
+                ],
+              ),
+      ),
+    );
+  }
+
+  /// Barra de ações da seleção: editar texto (só caixa única),
+  /// z-order e excluir.
+  Widget _buildSelectionToolbar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final singleText =
+        _selectedIds.length == 1 &&
+        _doc.texts.any((t) => t.id == _selectedIds.single);
+    final count = _selectedIds.length;
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(count == 1 ? '1 selecionado' : '$count selecionados'),
+          if (singleText)
+            TextButton.icon(
+              onPressed: _editSelectedText,
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Editar texto'),
+            ),
+          TextButton.icon(
+            onPressed: _bringSelectionToFront,
+            icon: const Icon(Icons.arrow_upward, size: 18),
+            label: const Text('P/ frente'),
+          ),
+          TextButton.icon(
+            onPressed: _sendSelectionToBack,
+            icon: const Icon(Icons.arrow_downward, size: 18),
+            label: const Text('P/ trás'),
+          ),
+          TextButton.icon(
+            onPressed: _deleteSelection,
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolbar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _toolButton(Icons.draw_outlined, 'Desenhar', _FolhaTool.pen),
+                _toolButton(Icons.cleaning_services_outlined, 'Borracha', _FolhaTool.eraser),
+                _toolButton(Icons.pan_tool_outlined, 'Mover', _FolhaTool.pan),
+                _toolButton(Icons.touch_app, 'Selecionar', _FolhaTool.select),
+                _toolButton(Icons.text_fields, 'Texto', _FolhaTool.text),
+                _imageButton(),
+              ],
+            ),
+          ),
+          // Modos da borracha, só quando ela está ativa: "Só a parte"
+          // apaga só o pedaço por onde ela passa (corta o traço ali);
+          // "Tudo" apaga o traço inteiro que ela tocar. O modo
+          // escolhido vale até trocar.
+          if (_tool == _FolhaTool.eraser) ...[
+            const SizedBox(height: 8),
+            SegmentedButton<_EraserMode>(
+              segments: const [
+                ButtonSegment<_EraserMode>(
+                  value: _EraserMode.partial,
+                  icon: Icon(Icons.blur_linear),
+                  label: Text('Só a parte'),
+                ),
+                ButtonSegment<_EraserMode>(
+                  value: _EraserMode.whole,
+                  icon: Icon(Icons.delete_outline),
+                  label: Text('Tudo'),
+                ),
+              ],
+              selected: {_eraserMode},
+              onSelectionChanged: (selection) =>
+                  setState(() => _eraserMode = selection.first),
+            ),
+          ],
+          const SizedBox(height: 8),
+          // A linha de cores + espessuras é mais larga que a tela do
+          // celular (~470 px num aparelho de ~395 px): sem scroll ela
+          // estourava 78 px à direita (RenderFlex overflow). Mesmo
+          // padrão da linha de ferramentas acima: rola na horizontal.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (final c in _palette)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: GestureDetector(
+                      onTap: () => setState(() {
+                        _color = c;
+                        _tool = _FolhaTool.pen;
+                      }),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: Color(c),
+                          shape: BoxShape.circle,
+                          border: _color == c
+                              ? Border.all(color: scheme.primary, width: 3)
+                              : Border.all(color: scheme.outlineVariant),
+                        ),
+                      ),
+                    ),
+                  ),
+                // Cor personalizada da caneta: abre a roda de cores.
+                // Sem cor personalizada, mostra o arco-íris; com ela,
+                // mostra a cor escolhida (com a borda de selecionada).
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: GestureDetector(
+                    key: const Key('folha_custom_color'),
+                    onTap: _pickCustomPenColor,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: _isCustomPenColor
+                            ? null
+                            : const SweepGradient(
+                                colors: [
+                                  Color(0xFFFF0000),
+                                  Color(0xFFFFFF00),
+                                  Color(0xFF00FF00),
+                                  Color(0xFF00FFFF),
+                                  Color(0xFF0000FF),
+                                  Color(0xFFFF00FF),
+                                  Color(0xFFFF0000),
+                                ],
+                              ),
+                        color: _isCustomPenColor ? Color(_color) : null,
+                        border: _isCustomPenColor
+                            ? Border.all(color: scheme.primary, width: 3)
+                            : Border.all(color: scheme.outlineVariant),
+                      ),
+                      child: Icon(
+                        _isCustomPenColor
+                            ? Icons.check
+                            : Icons.palette_outlined,
+                        size: 16,
+                        color: _isCustomPenColor
+                            ? (ThemeData.estimateBrightnessForColor(
+                                          Color(_color),
+                                        ) ==
+                                        Brightness.dark
+                                    ? Colors.white
+                                    : Colors.black87)
+                            : Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                for (final w in _widths)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: ChoiceChip(
+                      // ITEM 5 — o avatar é um traço com a própria
+                      // espessura da opção (fina/média/grossa).
+                      avatar: Container(
+                        width: 16,
+                        height: w,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      label: Text(
+                        w == 2
+                            ? 'Fina'
+                            : w == 4
+                            ? 'Média'
+                            : 'Grossa',
+                      ),
+                      selected: _width == w,
+                      onSelected: (_) => setState(() => _width = w),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Botão de ferramenta: a ferramenta em uso fica em destaque — botão
+  /// cheio na cor primária, com o texto em negrito — e as outras ficam
+  /// em tom suave, para dar para ver de relance qual está ativa.
+  Widget _toolButton(IconData icon, String label, _FolhaTool tool) {
+    final selected = _tool == tool;
+    final onPressed = () => setState(() {
+      _tool = tool;
+      _lassoPoints = const [];
+    });
+    final labelWidget = Text(
+      label,
+      style: selected
+          ? const TextStyle(fontWeight: FontWeight.bold)
+          : null,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: selected
+          ? FilledButton.icon(
+              onPressed: onPressed,
+              icon: Icon(icon),
+              label: labelWidget,
+            )
+          : FilledButton.tonalIcon(
+              onPressed: onPressed,
+              icon: Icon(icon),
+              label: labelWidget,
+            ),
+    );
+  }
+
+  Widget _imageButton() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: FilledButton.tonalIcon(
+        onPressed: _insertImageFromGallery,
+        icon: const Icon(Icons.image_outlined),
+        label: const Text('Imagem'),
+      ),
+    );
+  }
+}
+
+/// Pintor do canvas: desenha só o que cruza a área visível (culling)
+/// + o traço em curso + o laço de seleção + a seleção (contorno e
+/// alças). O `RepaintBoundary` do pai isola o repaint do resto da tela.
+class _FolhaPainter extends CustomPainter {
+  final FolhaDocument document;
+  final List<ui.Offset> currentPoints;
+  final int currentColor;
+  final double currentWidth;
+  final Rect viewport;
+  final Map<String, ui.Image> images;
+  final Set<String> selectedIds;
+  final List<ui.Offset> lassoPoints;
+
+  /// Escala atual da cena (para espessuras e alças em px de tela).
+  final double scale;
+
+  const _FolhaPainter({
+    required this.document,
+    required this.currentPoints,
+    required this.currentColor,
+    required this.currentWidth,
+    required this.viewport,
+    required this.images,
+    required this.selectedIds,
+    required this.lassoPoints,
+    required this.scale,
+  });
+
+  @override
+  void paint(ui.Canvas canvas, ui.Size size) {
+    drawFolhaDocument(canvas, document, viewport: viewport, images: images);
+    if (currentPoints.isNotEmpty) {
+      final paint = ui.Paint()
+        ..color = ui.Color(currentColor)
+        ..strokeWidth = currentWidth
+        ..strokeCap = ui.StrokeCap.round
+        ..strokeJoin = ui.StrokeJoin.round
+        ..style = ui.PaintingStyle.stroke;
+      if (currentPoints.length == 1) {
+        canvas.drawCircle(currentPoints.first, currentWidth / 2, paint);
+      } else {
+        final path = ui.Path()
+          ..moveTo(currentPoints.first.dx, currentPoints.first.dy);
+        for (var i = 1; i < currentPoints.length; i++) {
+          path.lineTo(currentPoints[i].dx, currentPoints[i].dy);
+        }
+        canvas.drawPath(path, paint);
+      }
+    }
+    if (lassoPoints.length > 1) {
+      final path = ui.Path()
+        ..moveTo(lassoPoints.first.dx, lassoPoints.first.dy);
+      for (var i = 1; i < lassoPoints.length; i++) {
+        path.lineTo(lassoPoints[i].dx, lassoPoints[i].dy);
+      }
+      canvas.drawPath(
+        path,
+        ui.Paint()
+          ..color = const ui.Color(0xFF1565C0)
+          ..strokeWidth = 1.5 / scale
+          ..style = ui.PaintingStyle.stroke,
+      );
+    }
+    _paintSelection(canvas);
+  }
+
+  void _paintSelection(ui.Canvas canvas) {
+    if (selectedIds.isEmpty) return;
+    final outlinePaint = ui.Paint()
+      ..color = const ui.Color(0xFF1565C0)
+      ..strokeWidth = 1.5 / scale
+      ..style = ui.PaintingStyle.stroke;
+    for (final id in selectedIds) {
+      final element = document.elementById(id);
+      if (element == null) continue;
+      if (element is FolhaTextElement) {
+        canvas.drawRect(textBoxBounds(element.box), outlinePaint);
+      } else if (element is FolhaImageElement) {
+        final image = element.image;
+        final path = ui.Path()
+          ..moveTo(
+            _imageCorner(image, -1, -1).dx,
+            _imageCorner(image, -1, -1).dy,
+          )
+          ..lineTo(
+            _imageCorner(image, 1, -1).dx,
+            _imageCorner(image, 1, -1).dy,
+          )
+          ..lineTo(
+            _imageCorner(image, 1, 1).dx,
+            _imageCorner(image, 1, 1).dy,
+          )
+          ..lineTo(
+            _imageCorner(image, -1, 1).dx,
+            _imageCorner(image, -1, 1).dy,
+          )
+          ..close();
+        canvas.drawPath(path, outlinePaint);
+      }
+    }
+    if (selectedIds.length != 1) return;
+    final element = document.elementById(selectedIds.single);
+    if (element == null) return;
+    final radius = _selectionHandleRadius(scale);
+    final handlePaint = ui.Paint()
+      ..color = const ui.Color(0xFF1565C0)
+      ..style = ui.PaintingStyle.fill;
+    final handleBorder = ui.Paint()
+      ..color = const ui.Color(0xFFFFFFFF)
+      ..strokeWidth = 1.5 / scale
+      ..style = ui.PaintingStyle.stroke;
+
+    void drawHandle(ui.Offset center) {
+      canvas.drawCircle(center, radius, handlePaint);
+      canvas.drawCircle(center, radius, handleBorder);
+    }
+
+    if (element is FolhaTextElement) {
+      drawHandle(textBoxBounds(element.box).bottomRight);
+    } else if (element is FolhaImageElement) {
+      final image = element.image;
+      drawHandle(_imageCorner(image, 1, 1));
+      final topCenter = _imageCorner(image, 0, -1);
+      final rotatePos = _rotateHandlePosition(image, radius * 2 + 8);
+      canvas.drawLine(topCenter, rotatePos, outlinePaint);
+      drawHandle(rotatePos);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FolhaPainter old) =>
+      old.document != document ||
+      old.currentPoints != currentPoints ||
+      old.currentColor != currentColor ||
+      old.currentWidth != currentWidth ||
+      old.viewport != viewport ||
+      old.images != images ||
+      old.selectedIds != selectedIds ||
+      old.lassoPoints != lassoPoints ||
+      old.scale != scale;
+}

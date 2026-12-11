@@ -3,6 +3,7 @@ import '../database/tables.dart' show MessageType;
 import '../models/tag.dart';
 import '../search/message_filter.dart';
 import '../utils/format.dart';
+import '../utils/tag_colors.dart';
 
 /// Modos de pesquisa dentro de uma Conversa (RF05).
 ///
@@ -189,6 +190,18 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
     MessageType.audio: 'Áudio',
     MessageType.documento: 'Documento',
     MessageType.envelope: 'Envelope',
+    MessageType.folha: 'Folha',
+  };
+
+  // ITEM 5 — todo chip de escolha tem ícone identificador.
+  static const _typeIcons = <MessageType, IconData>{
+    MessageType.texto: Icons.text_fields_outlined,
+    MessageType.imagem: Icons.image_outlined,
+    MessageType.video: Icons.videocam_outlined,
+    MessageType.audio: Icons.audiotrack_outlined,
+    MessageType.documento: Icons.insert_drive_file_outlined,
+    MessageType.envelope: Icons.mail_outline,
+    MessageType.folha: Icons.draw_outlined,
   };
 
   Future<void> _pickDate({required bool isFrom}) async {
@@ -263,6 +276,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                 children: [
                   for (final entry in _typeLabels.entries)
                     FilterChip(
+                      avatar: Icon(_typeIcons[entry.key], size: 18),
                       label: Text(entry.value),
                       selected: _types.contains(entry.key),
                       onSelected: (on) => setState(() {
@@ -290,6 +304,11 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                   children: [
                     for (final tag in widget.availableTags)
                       FilterChip(
+                        avatar: Icon(
+                          Icons.label,
+                          size: 18,
+                          color: tagColorFromHex(tag.cor),
+                        ),
                         label: Text(tag.nome),
                         selected: _tagIds.contains(tag.id),
                         onSelected: (on) => setState(() {

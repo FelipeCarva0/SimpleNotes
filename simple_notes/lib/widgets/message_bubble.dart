@@ -1,13 +1,16 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../folha/folha_thumbnail.dart';
 import '../screens/file_viewer_screen.dart';
+import '../screens/folha_editor_screen.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
 import '../models/tag.dart';
+import 'inline_text_editor.dart';
 import 'tag_ribbon.dart';
 import 'highlighted_text.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -39,6 +42,18 @@ class MessageBubble extends ConsumerWidget {
   final GlobalKey? hitTargetKey;
   final bool calendarMarked;
 
+  /// Sprint 21 (RF25) — ocultar o nome (legenda) de foto e vídeo no
+  /// balão. A busca continua achando pelo nome e os detalhes continuam
+  /// mostrando o nome; só a renderização muda (invariante 66).
+  final bool hideMediaName;
+
+  /// Edição inline: quando `true` e a mensagem é de texto, o balão
+  /// vira um campo editável no lugar (ver [InlineTextEditor]) em vez
+  /// de abrir outra tela. Só vale com [onSaveEdit]/[onCancelEdit].
+  final bool editing;
+  final Future<void> Function(String newText)? onSaveEdit;
+  final VoidCallback? onCancelEdit;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -50,13 +65,22 @@ class MessageBubble extends ConsumerWidget {
     this.moveTarget = false,
     this.hitTargetKey,
     this.calendarMarked = false,
+    this.hideMediaName = false,
+    this.editing = false,
+    this.onSaveEdit,
+    this.onCancelEdit,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    // A folha é mídia como foto e vídeo: mesmo preenchimento fino do
+    // balão (4 px) — antes ela caía no preenchimento de texto (12/8),
+    // e a margem da folha no balão ficava desproporcional à da foto.
     final isMedia =
-        message.tipo == MessageType.imagem || message.tipo == MessageType.video;
+        message.tipo == MessageType.imagem ||
+        message.tipo == MessageType.video ||
+        message.tipo == MessageType.folha;
     final bubblePadding = isMedia
         ? const EdgeInsets.all(4)
         : calendarMarked
@@ -184,15 +208,33 @@ class MessageBubble extends ConsumerWidget {
     final textStyle = TextStyle(color: scheme.onPrimaryContainer);
     switch (message.tipo) {
       case MessageType.texto:
+        // Edição inline: o balão vira o campo editável no lugar.
+        if (editing && onSaveEdit != null && onCancelEdit != null) {
+          return InlineTextEditor(
+            initialText: message.conteudoTexto ?? '',
+            textStyle: textStyle,
+            actionColor: scheme.onPrimaryContainer,
+            onSave: onSaveEdit!,
+            onCancel: onCancelEdit!,
+          );
+        }
         return highlightedText(
           message.conteudoTexto ?? '',
           textStyle,
           highlight,
         );
       case MessageType.imagem:
-        return _ImageContent(message: message, highlight: highlight);
+        return _ImageContent(
+          message: message,
+          highlight: highlight,
+          hideName: hideMediaName,
+        );
       case MessageType.video:
-        return _VideoContent(message: message, highlight: highlight);
+        return _VideoContent(
+          message: message,
+          highlight: highlight,
+          hideName: hideMediaName,
+        );
       case MessageType.audio:
         return _FileCard(
           message: message,
@@ -207,6 +249,17 @@ class MessageBubble extends ConsumerWidget {
         );
       case MessageType.envelope:
         return _EnvelopeContent(message: message, highlight: highlight);
+      case MessageType.folha:
+        // Sprint 25: miniatura no balão (gerada ao salvar; regenerada
+        // sob demanda se faltar — encaminhar/duplicar/restaurar não
+        // levam a miniatura junto); o toque abre o editor de desenho.
+        // O nome segue o mesmo padrão de foto e vídeo (Sprint 21):
+        // some quando ocultar nomes de mídia está ativo.
+        return _FolhaContent(
+          message: message,
+          highlight: highlight,
+          hideName: hideMediaName,
+        );
     }
   }
 
@@ -300,13 +353,145 @@ class _MissingFile extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------
+// Folha (Sprint 25)
+// ---------------------------------------------------------------------
+
+/// Balão da folha: a miniatura aparece como uma folha de papel
+/// (moldura branca com canto dobrado e selo "Folha", ver
+/// [FolhaPaperFrame]), em formato retrato, + nome — para não ser
+/// confundida com uma foto. O nome segue o mesmo padrão de foto e vídeo
+/// (Sprint 21): é só o nome, some quando ocultar nomes de mídia está
+/// ativo, e a busca continua achando pelo nome (invariante 66). O toque
+/// na miniatura abre o editor de desenho (a folha é editável, diferente
+/// do visualizador somente leitura — invariante 47). Arquivo ausente
+/// mostra "Arquivo indisponível"; sem miniatura (folha vazia ou
+/// inválida), o placeholder do [FolhaThumbnail].
+class _FolhaContent extends ConsumerStatefulWidget {
+  final Message message;
+  final SearchHighlight? highlight;
+  final bool hideName;
+  const _FolhaContent({
+    required this.message,
+    this.highlight,
+    this.hideName = false,
+  });
+
+  @override
+  ConsumerState<_FolhaContent> createState() => _FolhaContentState();
+}
+
+class _FolhaContentState extends ConsumerState<_FolhaContent> {
+  late Future<File?> _future;
+
+  /// Versão da miniatura: quando o editor volta com "salvou", ela é
+  /// incrementada para recriar o [FolhaThumbnail] e carregar a capa
+  /// nova. Sem isso, editar e salvar não atualizava a capa: o widget
+  /// era o mesmo, o future era o mesmo e o cache de imagens é por
+  /// caminho — o desenho novo persistia na folha, mas a capa mostrava
+  /// o desenho antigo. (Compartilhar da galeria atualizava por acaso,
+  /// porque aquele caminho recriava a lista de mensagens.)
+  int _thumbVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _resolve();
+  }
+
+  Future<void> _openEditor() async {
+    final saved = await openFolhaEditor(context, message: widget.message);
+    if (saved != true || !mounted) return;
+    await evictFolhaThumbnail(
+      ref.read(mediaStorageProvider),
+      widget.message,
+    );
+    setState(() => _thumbVersion++);
+  }
+
+  @override
+  void didUpdateWidget(covariant _FolhaContent old) {
+    super.didUpdateWidget(old);
+    if (old.message.arquivoPath != widget.message.arquivoPath) {
+      _future = _resolve();
+    }
+  }
+
+  Future<File?> _resolve() async {
+    final path = widget.message.arquivoPath;
+    if (path == null) return null;
+    final storage = ref.read(mediaStorageProvider);
+    final file = await storage.resolve(path);
+    return await file.exists() ? file : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const width = 200.0;
+    const height = 240.0;
+    final scheme = Theme.of(context).colorScheme;
+    final caption = widget.message.arquivoNomeExibicao ?? '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FutureBuilder<File?>(
+          future: _future,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const SizedBox(
+                width: width,
+                height: height,
+                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              );
+            }
+            if (snap.data == null) return const _MissingFile();
+            return GestureDetector(
+              onTap: _openEditor,
+              child: FolhaThumbnail(
+                key: ValueKey(_thumbVersion),
+                message: widget.message,
+                width: width,
+                height: height,
+              ),
+            );
+          },
+        ),
+        // Legenda igual à de foto e vídeo: só o nome, e some quando
+        // ocultar nomes de mídia está ativo. Sem ela, o balão fica só
+        // com a folha e o preenchimento fino (4 px), com as margens
+        // iguais às da foto.
+        if (caption.isNotEmpty && !widget.hideName) ...[
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: highlightedText(
+              caption,
+              TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
+              widget.highlight,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
 // Imagem
 // ---------------------------------------------------------------------
 
 class _ImageContent extends ConsumerStatefulWidget {
   final Message message;
   final SearchHighlight? highlight;
-  const _ImageContent({required this.message, this.highlight});
+  final bool hideName;
+  const _ImageContent({
+    required this.message,
+    this.highlight,
+    this.hideName = false,
+  });
 
   @override
   ConsumerState<_ImageContent> createState() => _ImageContentState();
@@ -386,7 +571,7 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
             );
           },
         ),
-        if (caption.isNotEmpty) ...[
+        if (caption.isNotEmpty && !widget.hideName) ...[
           const SizedBox(height: 4),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -407,7 +592,12 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
 class _VideoContent extends ConsumerStatefulWidget {
   final Message message;
   final SearchHighlight? highlight;
-  const _VideoContent({required this.message, this.highlight});
+  final bool hideName;
+  const _VideoContent({
+    required this.message,
+    this.highlight,
+    this.hideName = false,
+  });
 
   @override
   ConsumerState<_VideoContent> createState() => _VideoContentState();
@@ -519,7 +709,7 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
             );
           },
         ),
-        if (caption.isNotEmpty) ...[
+        if (caption.isNotEmpty && !widget.hideName) ...[
           const SizedBox(height: 4),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -567,7 +757,12 @@ class _FileCard extends ConsumerStatefulWidget {
   final Message message;
   final IconData icon;
   final SearchHighlight? highlight;
-  const _FileCard({required this.message, required this.icon, this.highlight});
+
+  const _FileCard({
+    required this.message,
+    required this.icon,
+    this.highlight,
+  });
 
   @override
   ConsumerState<_FileCard> createState() => _FileCardState();

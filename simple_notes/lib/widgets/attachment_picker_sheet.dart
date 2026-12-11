@@ -12,6 +12,8 @@ enum AttachmentAction {
   /// Documento, seleção múltipla.
   document,
   createDocument,
+  /// Sprint 23 (RF27) — abre o editor de folha para criar uma nova.
+  createFolha,
 }
 
 /// Bottom sheet de escolha do tipo de anexo (RF02.3 / Sprint 7 — 7.3).
@@ -39,6 +41,8 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
                 'Documentos', AttachmentAction.document),
             _tile(context, Icons.note_add_outlined, 'Criar documento',
                 AttachmentAction.createDocument),
+            _tile(context, Icons.draw_outlined, 'Criar folha',
+                AttachmentAction.createFolha),
           ],
         ),
       ),

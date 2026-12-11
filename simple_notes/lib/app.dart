@@ -19,6 +19,9 @@ class ArquivoApp extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final palette = AppTheme
         .palettes[settings.paletteIndex.clamp(0, AppTheme.palettes.length - 1)];
+    final customPalette = settings.customPaletteColor == null
+        ? null
+        : Color(settings.customPaletteColor!);
     final themeMode = settings.themeMode == AppThemeMode.light
         ? ThemeMode.light
         : settings.themeMode == AppThemeMode.dark
@@ -29,8 +32,17 @@ class ArquivoApp extends ConsumerWidget {
       locale: const Locale('pt', 'BR'),
       supportedLocales: const [Locale('pt', 'BR'), Locale('en', 'US')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: AppTheme.lightWithPalette(palette),
-      darkTheme: AppTheme.dark(palette: palette, amoled: settings.amoled),
+      theme: AppTheme.lightFor(
+        style: settings.appStyle,
+        palette: palette,
+        customPalette: customPalette,
+      ),
+      darkTheme: AppTheme.darkFor(
+        style: settings.appStyle,
+        palette: palette,
+        customPalette: customPalette,
+        amoled: settings.amoled,
+      ),
       themeMode: themeMode,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(

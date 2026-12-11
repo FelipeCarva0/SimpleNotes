@@ -4,7 +4,9 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_notes/database/app_database.dart';
+import 'package:simple_notes/database/tables.dart' show MessageType;
 import 'package:simple_notes/repositories/conversation_repository.dart';
+import 'package:simple_notes/repositories/new_message.dart';
 import 'package:simple_notes/storage/media_storage.dart';
 
 void main() {
@@ -91,4 +93,79 @@ void main() {
       expect(summaries.single.conversation.id, conversation.id);
     },
   );
+
+  test('summary dates are real dates, not January 1970', () async {
+    final before = DateTime.now();
+    final conversation = await repo.create(titulo: 'Datas');
+    final summaries = await repo.watchSummaries().first;
+    final summary = summaries.single;
+    // O Drift grava DateTime em segundos; ler como milissegundos dava
+    // 21/01/1970. A data tem de estar perto de agora, não em 1970.
+    expect(summary.conversation.criadoEm.year, greaterThan(2020));
+    expect(summary.conversation.atualizadoEm.year, greaterThan(2020));
+    expect(
+      summary.conversation.criadoEm.difference(before).inMinutes.abs(),
+      lessThan(2),
+    );
+    expect(summary.conversation.id, conversation.id);
+  });
+
+  test('sweep discards only empty automatic-title conversations', () async {
+    final empty = await repo.create(
+      titulo: 'Sem título',
+      tituloAutomatico: true,
+    );
+    final withDraft = await repo.create(
+      titulo: 'Sem título',
+      tituloAutomatico: true,
+    );
+    await repo.saveDraft(withDraft.id, 'rascunho');
+    final named = await repo.create(titulo: 'Normal');
+
+    expect(await repo.discardAllEmptyAutoTitled(), 1);
+    expect(await repo.getById(empty.id), isNull);
+    expect(await repo.getById(withDraft.id), isNotNull);
+    expect(await repo.getById(named.id), isNotNull);
+  });
+
+  test('renaming to the same title keeps the automatic-title flag', () async {
+    final conversation = await repo.create(
+      titulo: 'Sem título',
+      tituloAutomatico: true,
+    );
+    await repo.renameAndRemoveAutomaticTitle(conversation.id, 'Sem título');
+    expect(
+      (await repo.getById(conversation.id))?.tituloAutomatico,
+      isTrue,
+    );
+    await repo.updateTitulo(conversation.id, 'Sem título');
+    expect(
+      (await repo.getById(conversation.id))?.tituloAutomatico,
+      isTrue,
+    );
+
+    await repo.renameAndRemoveAutomaticTitle(conversation.id, 'Nomeado');
+    expect(
+      (await repo.getById(conversation.id))?.tituloAutomatico,
+      isFalse,
+    );
+  });
+
+  test('summary preview describes the last attachment, not empty', () async {
+    final conversation = await repo.create(titulo: 'Prévia');
+    final file = File('${tempDir.path}/foto.jpg');
+    await file.writeAsBytes([0, 1, 2, 3]);
+    await repo.appendMessages(conversation.id, [
+      NewMessage.arquivo(
+        tipo: MessageType.imagem,
+        arquivo: file,
+        nomeOriginal: 'foto.jpg',
+      ),
+    ]);
+
+    final summaries = await repo.watchSummaries().first;
+    expect(summaries.single.messageCount, 1);
+    expect(summaries.single.lastPreview, contains('Foto'));
+    expect(summaries.single.lastPreview, contains('foto.jpg'));
+  });
 }

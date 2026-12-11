@@ -1,0 +1,975 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:archive/archive.dart';
+
+/// Sprint 23 (RF27 — Folha I) — modelo do arquivo `.folha`.
+/// Sprint 24 (RF27 — Folha II) — caixas de texto, imagens, seleção e
+/// z-order: cada elemento tem um `id` estável e o documento guarda a
+/// ordem de pintura (`order`), para trazer para frente / enviar para
+/// trás sobreviver ao salvar e reabrir.
+///
+/// Um `.folha` é um **ZIP** com:
+/// - `manifest.json`: versão, traços de caneta, caixas de texto e imagens;
+/// - `images/`: arquivos de imagem embutidos (copiados, nunca
+///   referenciados — Sprint 24).
+///
+/// O arquivo é salvo via `MediaStorage` com caminho relativo e a mensagem
+/// é criada via `appendMessages` (metadados cifrados em conversa
+/// protegida; bytes em claro, como no D7 — invariante 68).
+
+/// MIME guardado em `Messages.arquivoMimeType` para folhas.
+const folhaMimeType = 'application/x-simple-notes-folha';
+
+/// Extensão do arquivo da folha (sem o ponto).
+const folhaExtension = 'folha';
+
+/// Nome de exibição padrão de uma folha nova.
+String defaultFolhaFileName(DateTime now) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return 'Folha ${now.year}${two(now.month)}${two(now.day)}-'
+      '${two(now.hour)}${two(now.minute)}${two(now.second)}.$folhaExtension';
+}
+
+/// Gerador de ids estáveis para os elementos da folha (traços, textos
+/// e imagens). O `id` identifica o elemento no `order` do documento
+/// (z-order) e na seleção do editor; por isso precisa sobreviver ao
+/// salvar e reabrir — ele é persistido no manifesto. Arquivos antigos
+/// (Sprint 23) não têm `id`: um novo é gerado na leitura.
+int _nextElementId = 0;
+
+String _newElementId(String prefix) => '$prefix${_nextElementId++}';
+
+/// Observa um `id` lido de arquivo e avança o contador para além dele,
+/// para ids gerados depois nunca colidirem com ids já persistidos.
+void _observeElementId(String id) {
+  final match = RegExp(r'(\d+)$').firstMatch(id);
+  if (match == null) return;
+  final n = int.tryParse(match.group(1)!);
+  if (n != null && n >= _nextElementId) _nextElementId = n + 1;
+}
+
+/// Um traço de caneta: pontos simplificados, cor ARGB e espessura.
+///
+/// Os pontos são **imutáveis** depois de criados (o editor acumula os
+/// pontos do traço em curso numa lista à parte e só cria o [FolhaStroke]
+/// ao soltar o dedo). O [bounds] é calculado na construção e usado pelo
+/// culling do pintor — com milhares de traços, só desenhar o que está na
+/// área visível.
+class FolhaStroke {
+  final String id;
+  final List<ui.Offset> points;
+  final int color;
+  final double width;
+  final ui.Rect bounds;
+
+  FolhaStroke({
+    String? id,
+    required this.points,
+    required this.color,
+    required this.width,
+  }) : id = id ?? _newElementId('s'),
+       bounds = _boundsOf(points, width);
+
+  static ui.Rect _boundsOf(List<ui.Offset> points, double width) {
+    if (points.isEmpty) return ui.Rect.zero;
+    var minX = points.first.dx;
+    var maxX = minX;
+    var minY = points.first.dy;
+    var maxY = minY;
+    for (final p in points) {
+      if (p.dx < minX) minX = p.dx;
+      if (p.dx > maxX) maxX = p.dx;
+      if (p.dy < minY) minY = p.dy;
+      if (p.dy > maxY) maxY = p.dy;
+    }
+    final half = width / 2;
+    return ui.Rect.fromLTRB(minX - half, minY - half, maxX + half, maxY + half);
+  }
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'color': color,
+    'width': width,
+    'points': points.map((p) => [p.dx, p.dy]).toList(),
+  };
+
+  static FolhaStroke fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    final color = json['color'];
+    final width = json['width'];
+    final rawPoints = json['points'];
+    if (color is! int || width is! num || rawPoints is! List) {
+      throw const FormatException('Traço inválido no manifesto da folha.');
+    }
+    if (id is String && id.isNotEmpty) _observeElementId(id);
+    final points = <ui.Offset>[];
+    for (final raw in rawPoints) {
+      if (raw is! List || raw.length != 2 || raw[0] is! num || raw[1] is! num) {
+        throw const FormatException('Ponto inválido no manifesto da folha.');
+      }
+      points.add(ui.Offset((raw[0] as num).toDouble(), (raw[1] as num).toDouble()));
+    }
+    if (points.isEmpty) {
+      throw const FormatException('Traço sem pontos no manifesto da folha.');
+    }
+    return FolhaStroke(
+      id: id is String && id.isNotEmpty ? id : null,
+      points: points,
+      color: color,
+      width: width.toDouble(),
+    );
+  }
+}
+
+/// Caixa de texto da folha (Sprint 24).
+///
+/// [position] é o canto superior esquerdo. [width] é a largura de
+/// quebra de linha: quando definida (pela alça de redimensionar), o
+/// texto refluí nela; quando `null`, a caixa tem a largura do conteúdo
+/// (uma linha por quebra de linha do texto). Arquivos antigos não têm
+/// `width` — decodificam com `null`.
+class FolhaTextBox {
+  final String id;
+  final ui.Offset position;
+  final String text;
+  final double fontSize;
+  final int color;
+  final double? width;
+
+  FolhaTextBox({
+    String? id,
+    required this.position,
+    required this.text,
+    required this.fontSize,
+    required this.color,
+    this.width,
+  }) : id = id ?? _newElementId('t');
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'x': position.dx,
+    'y': position.dy,
+    'text': text,
+    'fontSize': fontSize,
+    'color': color,
+    if (width != null) 'width': width,
+  };
+
+  static FolhaTextBox fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    final x = json['x'];
+    final y = json['y'];
+    final text = json['text'];
+    final fontSize = json['fontSize'];
+    final color = json['color'];
+    final width = json['width'];
+    if (x is! num ||
+        y is! num ||
+        text is! String ||
+        fontSize is! num ||
+        color is! int ||
+        (width != null && width is! num)) {
+      throw const FormatException(
+        'Caixa de texto inválida no manifesto da folha.',
+      );
+    }
+    if (id is String && id.isNotEmpty) _observeElementId(id);
+    return FolhaTextBox(
+      id: id is String && id.isNotEmpty ? id : null,
+      position: ui.Offset(x.toDouble(), y.toDouble()),
+      text: text,
+      fontSize: fontSize.toDouble(),
+      color: color,
+      width: (width as num?)?.toDouble(),
+    );
+  }
+}
+
+/// Imagem embutida na folha (Sprint 24).
+/// O arquivo vive dentro do ZIP em `images/<nome>`; nunca referenciado
+/// (copiado para dentro do `.folha` ao inserir).
+///
+/// [position] é o canto superior esquerdo **antes** da rotação; a
+/// rotação ([rotation], em radianos) gira em torno do centro da imagem.
+class FolhaImage {
+  final String id;
+  final String fileName;
+  final ui.Offset position;
+  final double width;
+  final double height;
+  final double rotation;
+
+  FolhaImage({
+    String? id,
+    required this.fileName,
+    required this.position,
+    required this.width,
+    required this.height,
+    this.rotation = 0,
+  }) : id = id ?? _newElementId('i');
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'file': fileName,
+    'x': position.dx,
+    'y': position.dy,
+    'width': width,
+    'height': height,
+    'rotation': rotation,
+  };
+
+  static FolhaImage fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    final file = json['file'];
+    final x = json['x'];
+    final y = json['y'];
+    final width = json['width'];
+    final height = json['height'];
+    final rotation = json['rotation'];
+    if (file is! String ||
+        file.isEmpty ||
+        x is! num ||
+        y is! num ||
+        width is! num ||
+        height is! num ||
+        (rotation != null && rotation is! num)) {
+      throw const FormatException('Imagem inválida no manifesto da folha.');
+    }
+    if (id is String && id.isNotEmpty) _observeElementId(id);
+    return FolhaImage(
+      id: id is String && id.isNotEmpty ? id : null,
+      fileName: file,
+      position: ui.Offset(x.toDouble(), y.toDouble()),
+      width: width.toDouble(),
+      height: height.toDouble(),
+      rotation: (rotation as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+/// Um elemento da folha na ordem de pintura (do fundo para a frente).
+/// É a unidade do z-order e da seleção do editor.
+sealed class FolhaElement {
+  const FolhaElement();
+  String get id;
+}
+
+class FolhaStrokeElement extends FolhaElement {
+  final FolhaStroke stroke;
+  const FolhaStrokeElement(this.stroke);
+  @override
+  String get id => stroke.id;
+}
+
+class FolhaTextElement extends FolhaElement {
+  final FolhaTextBox box;
+  const FolhaTextElement(this.box);
+  @override
+  String get id => box.id;
+}
+
+class FolhaImageElement extends FolhaElement {
+  final FolhaImage image;
+  const FolhaImageElement(this.image);
+  @override
+  String get id => image.id;
+}
+
+/// Centro de uma imagem (pivô da rotação).
+ui.Offset imageCenter(FolhaImage image) => ui.Offset(
+  image.position.dx + image.width / 2,
+  image.position.dy + image.height / 2,
+);
+
+/// Retângulo alinhado aos eixos que contém a imagem (girada).
+ui.Rect imageBounds(FolhaImage image) {
+  final center = imageCenter(image);
+  final cos = math.cos(image.rotation).abs();
+  final sin = math.sin(image.rotation).abs();
+  final halfWidth = image.width / 2 * cos + image.height / 2 * sin;
+  final halfHeight = image.width / 2 * sin + image.height / 2 * cos;
+  return ui.Rect.fromLTRB(
+    center.dx - halfWidth,
+    center.dy - halfHeight,
+    center.dx + halfWidth,
+    center.dy + halfHeight,
+  );
+}
+
+/// Parágrafo pronto para desenhar/medir uma caixa de texto. Largura de
+/// quebra: [FolhaTextBox.width] quando definida, senão sem quebra (uma
+/// linha por quebra de linha do texto).
+ui.Paragraph buildTextParagraph(FolhaTextBox box) {
+  final builder = ui.ParagraphBuilder(
+    ui.ParagraphStyle(
+      textAlign: ui.TextAlign.left,
+      textDirection: ui.TextDirection.ltr,
+    ),
+  );
+  builder.pushStyle(
+    ui.TextStyle(color: ui.Color(box.color), fontSize: box.fontSize),
+  );
+  builder.addText(box.text);
+  final paragraph = builder.build();
+  paragraph.layout(
+    ui.ParagraphConstraints(width: box.width ?? 100000),
+  );
+  return paragraph;
+}
+
+/// Retângulo ocupado por uma caixa de texto na cena.
+ui.Rect textBoxBounds(FolhaTextBox box) {
+  if (box.text.isEmpty) {
+    return ui.Rect.fromLTWH(
+      box.position.dx,
+      box.position.dy,
+      0,
+      box.fontSize,
+    );
+  }
+  final paragraph = buildTextParagraph(box);
+  return ui.Rect.fromLTWH(
+    box.position.dx,
+    box.position.dy,
+    paragraph.width,
+    paragraph.height,
+  );
+}
+
+/// Documento completo de uma folha.
+///
+/// [order] guarda os ids dos elementos na ordem de pintura (do fundo
+/// para a frente); `null` significa a ordem padrão — traços, textos e
+/// imagens, na ordem das listas. Arquivos antigos (Sprint 23) não têm
+/// `order` e decodificam com `null`.
+class FolhaDocument {
+  final List<FolhaStroke> strokes;
+  final List<FolhaTextBox> texts;
+  final List<FolhaImage> images;
+  final List<String>? order;
+
+  const FolhaDocument({
+    this.strokes = const [],
+    this.texts = const [],
+    this.images = const [],
+    this.order,
+  });
+
+  bool get isEmpty => strokes.isEmpty && texts.isEmpty && images.isEmpty;
+
+  /// Ordem padrão (a ordem das listas) como lista de ids.
+  List<String> get defaultOrder => [
+    for (final s in strokes) s.id,
+    for (final t in texts) t.id,
+    for (final i in images) i.id,
+  ];
+
+  /// Elementos na ordem de pintura (do fundo para a frente). Ids da
+  /// [order] que não existem mais são ignorados; elementos sem entrada
+  /// na ordem vão para o fim, na ordem padrão das listas.
+  List<FolhaElement> get orderedElements {
+    final byId = <String, FolhaElement>{};
+    for (final s in strokes) {
+      byId[s.id] = FolhaStrokeElement(s);
+    }
+    for (final t in texts) {
+      byId[t.id] = FolhaTextElement(t);
+    }
+    for (final i in images) {
+      byId[i.id] = FolhaImageElement(i);
+    }
+    final result = <FolhaElement>[];
+    final seen = <String>{};
+    final order = this.order;
+    if (order != null) {
+      for (final id in order) {
+        final element = byId[id];
+        if (element != null && seen.add(id)) result.add(element);
+      }
+    }
+    for (final s in strokes) {
+      if (seen.add(s.id)) result.add(FolhaStrokeElement(s));
+    }
+    for (final t in texts) {
+      if (seen.add(t.id)) result.add(FolhaTextElement(t));
+    }
+    for (final i in images) {
+      if (seen.add(i.id)) result.add(FolhaImageElement(i));
+    }
+    return result;
+  }
+
+  FolhaElement? elementById(String id) {
+    for (final element in orderedElements) {
+      if (element.id == id) return element;
+    }
+    return null;
+  }
+
+  bool hasElement(String id) =>
+      strokes.any((s) => s.id == id) ||
+      texts.any((t) => t.id == id) ||
+      images.any((i) => i.id == id);
+
+  /// Nova ordem com [id] no topo (fim da lista = frente).
+  List<String> orderWithOnTop(String id) {
+    final next = [...(order ?? defaultOrder)]..remove(id);
+    next.add(id);
+    return next;
+  }
+
+  /// Nova ordem com [id] no fundo (início da lista = trás).
+  List<String> orderWithAtBack(String id) {
+    final next = [...(order ?? defaultOrder)]..remove(id);
+    return [id, ...next];
+  }
+
+  /// Nova ordem sem os [ids] (para remoções).
+  List<String> orderWithout(Iterable<String> ids) {
+    final remove = ids.toSet();
+    return (order ?? defaultOrder)
+        .where((id) => !remove.contains(id))
+        .toList();
+  }
+
+  /// Retângulo que contém todos os traços, textos e imagens (ou
+  /// [ui.Rect.zero] se vazia). Usado pela miniatura.
+  ui.Rect get contentBounds {
+    ui.Rect? bounds;
+    void include(ui.Rect rect) {
+      bounds = bounds == null ? rect : bounds!.expandToInclude(rect);
+    }
+
+    for (final stroke in strokes) {
+      include(stroke.bounds);
+    }
+    for (final text in texts) {
+      include(textBoxBounds(text));
+    }
+    for (final image in images) {
+      include(imageBounds(image));
+    }
+    return bounds ?? ui.Rect.zero;
+  }
+
+  Map<String, Object?> toManifestJson() => {
+    'version': 1,
+    'strokes': strokes.map((s) => s.toJson()).toList(),
+    'texts': texts.map((t) => t.toJson()).toList(),
+    'images': images.map((i) => i.toJson()).toList(),
+    if (order != null) 'order': order,
+  };
+
+  String toManifestString() => jsonEncode(toManifestJson());
+
+  static FolhaDocument fromManifestJson(Map<String, Object?> json) {
+    final version = json['version'];
+    if (version != 1) {
+      throw FormatException(
+        'Versão de folha não suportada: $version.',
+      );
+    }
+    final rawStrokes = json['strokes'];
+    final rawTexts = json['texts'];
+    final rawImages = json['images'];
+    if (rawStrokes is! List || rawTexts is! List || rawImages is! List) {
+      throw const FormatException('Manifesto da folha incompleto.');
+    }
+    // A ordem é tolerante: entrada malformada é ignorada e a ordem
+    // padrão assume (não se perde o conteúdo por causa dela).
+    List<String>? order;
+    final rawOrder = json['order'];
+    if (rawOrder is List) {
+      order = rawOrder.whereType<String>().toList();
+    }
+    return FolhaDocument(
+      strokes: rawStrokes
+          .map((e) => FolhaStroke.fromJson(e as Map<String, Object?>))
+          .toList(),
+      texts: rawTexts
+          .map((e) => FolhaTextBox.fromJson(e as Map<String, Object?>))
+          .toList(),
+      images: rawImages
+          .map((e) => FolhaImage.fromJson(e as Map<String, Object?>))
+          .toList(),
+      order: order,
+    );
+  }
+
+  static FolhaDocument fromManifestString(String source) {
+    final decoded = jsonDecode(source);
+    if (decoded is! Map<String, Object?>) {
+      throw const FormatException('Manifesto da folha inválido.');
+    }
+    return fromManifestJson(decoded);
+  }
+
+  FolhaDocument copyWith({
+    List<FolhaStroke>? strokes,
+    List<FolhaTextBox>? texts,
+    List<FolhaImage>? images,
+    List<String>? order,
+  }) => FolhaDocument(
+    strokes: strokes ?? this.strokes,
+    texts: texts ?? this.texts,
+    images: images ?? this.images,
+    order: order ?? this.order,
+  );
+}
+
+/// Resultado da leitura de um `.folha`: o documento e os bytes das
+/// imagens embutidas (por nome de arquivo, sem o prefixo `images/`).
+typedef FolhaArchive = ({
+  FolhaDocument document,
+  Map<String, Uint8List> images,
+});
+
+/// Serializa o documento para os bytes do arquivo `.folha` (ZIP).
+/// [images] traz os bytes das imagens por nome de arquivo; só entram
+/// no ZIP os arquivos referenciados por [doc.images] — o resto é
+/// ignorado (é o que permite o editor guardar bytes de imagens já
+/// removidas por um desfazer sem inflar o arquivo).
+Uint8List encodeFolhaFile(
+  FolhaDocument doc, {
+  Map<String, Uint8List> images = const {},
+}) {
+  final manifest = utf8.encode(doc.toManifestString());
+  final archive = Archive()
+    ..addFile(ArchiveFile('manifest.json', manifest.length, manifest));
+  final referenced = doc.images.map((i) => i.fileName).toSet();
+  for (final entry in images.entries) {
+    if (!referenced.contains(entry.key)) continue;
+    final bytes = entry.value;
+    archive.addFile(
+      ArchiveFile('images/${entry.key}', bytes.length, bytes),
+    );
+  }
+  // ZipEncoder().encode devolve List<int> não-nulo nesta versão do
+  // pacote archive, então não há checagem de null aqui.
+  final encoded = ZipEncoder().encode(archive);
+  return Uint8List.fromList(encoded);
+}
+
+/// Desserializa os bytes de um `.folha` com as imagens embutidas.
+/// Lança [FormatException] se o arquivo não for um ZIP válido com
+/// `manifest.json` versão 1.
+FolhaArchive decodeFolhaArchive(List<int> bytes) {
+  Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(bytes);
+  } catch (_) {
+    throw const FormatException('Arquivo .folha inválido (não é um ZIP).');
+  }
+  final manifestFile = archive.findFile('manifest.json');
+  if (manifestFile == null) {
+    throw const FormatException(
+      'Arquivo .folha inválido (sem manifest.json).',
+    );
+  }
+  final content = utf8.decode(manifestFile.content as List<int>);
+  final document = FolhaDocument.fromManifestString(content);
+  final images = <String, Uint8List>{};
+  for (final file in archive.files) {
+    if (!file.name.startsWith('images/')) continue;
+    final name = file.name.substring('images/'.length);
+    if (name.isEmpty || name.contains('/')) continue;
+    images[name] = Uint8List.fromList(file.content as List<int>);
+  }
+  return (document: document, images: images);
+}
+
+/// Desserializa os bytes de um `.folha`. Lança [FormatException] se o
+/// arquivo não for um ZIP válido com `manifest.json` versão 1.
+/// (Imagens embutidas são descartadas aqui; use [decodeFolhaArchive]
+/// quando precisar delas.)
+FolhaDocument decodeFolhaFile(List<int> bytes) =>
+    decodeFolhaArchive(bytes).document;
+
+/// Lado maior máximo de uma imagem ao inserir na folha (Sprint 24).
+/// Acima disso a imagem é reduzida, para o `.folha` não inflar.
+const folhaMaxImageSide = 1600;
+
+/// Reduz [bytes] (qualquer formato decodificável) para o lado maior
+/// ter no máximo [maxSide] px. Se já couber, devolve **os mesmos bytes**
+/// (a mesma instância, sem recompressão). A redução re-codifica em PNG;
+/// o formato original só é preservado quando não há redução.
+Future<Uint8List> downscaleImageBytes(
+  Uint8List bytes, {
+  int maxSide = folhaMaxImageSide,
+}) async {
+  final codec = await ui.instantiateImageCodec(bytes);
+  final frame = await codec.getNextFrame();
+  final image = frame.image;
+  final width = image.width;
+  final height = image.height;
+  image.dispose();
+  if (math.max(width, height) <= maxSide) return bytes;
+  final scale = maxSide / math.max(width, height);
+  final targetWidth = math.max(1, (width * scale).round());
+  final targetHeight = math.max(1, (height * scale).round());
+  final smallCodec = await ui.instantiateImageCodec(
+    bytes,
+    targetWidth: targetWidth,
+    targetHeight: targetHeight,
+  );
+  final smallFrame = await smallCodec.getNextFrame();
+  final small = smallFrame.image;
+  final data = await small.toByteData(format: ui.ImageByteFormat.png);
+  small.dispose();
+  if (data == null) {
+    throw StateError('Não foi possível reduzir a imagem.');
+  }
+  return data.buffer.asUint8List();
+}
+
+/// Decodifica os bytes de uma imagem embutida para desenhar no canvas.
+/// Devolve null se os bytes não forem uma imagem válida.
+Future<ui.Image?> decodeFolhaImage(Uint8List bytes) async {
+  try {
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    return frame.image;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Simplificação de pontos: guarda o primeiro ponto e depois só os que
+/// estão a pelo menos [minDistance] do último guardado (sempre guarda o
+/// último). É o que mantém o documento leve com milhares de traços: o
+/// dedo gera dezenas de pontos por segundo e a maioria é redundante.
+List<ui.Offset> simplifyPoints(
+  List<ui.Offset> points, {
+  double minDistance = 2.0,
+}) {
+  if (points.length <= 2) return List.of(points);
+  final kept = <ui.Offset>[points.first];
+  var last = points.first;
+  for (var i = 1; i < points.length - 1; i++) {
+    final p = points[i];
+    final dx = p.dx - last.dx;
+    final dy = p.dy - last.dy;
+    if (dx * dx + dy * dy >= minDistance * minDistance) {
+      kept.add(p);
+      last = p;
+    }
+  }
+  kept.add(points.last);
+  return kept;
+}
+
+/// Culling: só os traços cujo [FolhaStroke.bounds] cruza [viewport].
+/// Chamado pelo pintor a cada frame; com milhares de traços fora da
+/// tela, o custo do desenho fica proporcional ao que se vê.
+List<FolhaStroke> visibleStrokes(
+  List<FolhaStroke> strokes,
+  ui.Rect viewport,
+) {
+  return strokes.where((s) => s.bounds.overlaps(viewport)).toList();
+}
+
+/// Distância de um ponto a um segmento (para a borracha).
+double _distanceToSegment(ui.Offset p, ui.Offset a, ui.Offset b) {
+  final dx = b.dx - a.dx;
+  final dy = b.dy - a.dy;
+  final lenSq = dx * dx + dy * dy;
+  var t = 0.0;
+  if (lenSq > 0) {
+    t = ((p.dx - a.dx) * dx + (p.dy - a.dy) * dy) / lenSq;
+    t = t.clamp(0.0, 1.0);
+  }
+  final closest = ui.Offset(a.dx + t * dx, a.dy + t * dy);
+  final ex = p.dx - closest.dx;
+  final ey = p.dy - closest.dy;
+  return math.sqrt(ex * ex + ey * ey);
+}
+
+/// True se o traço passa a até [tolerance] do [point].
+bool strokeHitByPoint(FolhaStroke stroke, ui.Offset point, double tolerance) {
+  if (!stroke.bounds
+      .inflate(tolerance)
+      .contains(point)) {
+    return false;
+  }
+  final points = stroke.points;
+  if (points.length == 1) {
+    final d = (points.first - point).distance;
+    return d <= tolerance + stroke.width / 2;
+  }
+  for (var i = 0; i < points.length - 1; i++) {
+    if (_distanceToSegment(point, points[i], points[i + 1]) <=
+        tolerance + stroke.width / 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Apaga só a parte do [stroke] que passa pela borracha em [point]:
+/// devolve os pedaços que sobraram (0 se o traço foi apagado por
+/// inteiro, 1 se nada foi apagado — nesse caso devolve o próprio
+/// traço, com o mesmo id — ou 2+ se o traço foi cortado no meio).
+/// Os pontos são adensados antes do corte (no máximo 2 unidades entre
+/// eles), para um segmento longo não ser apagado além do círculo da
+/// borracha só porque seus extremos estão fora dele. Cada pedaço vira
+/// um traço novo, com a mesma cor e espessura do original.
+List<FolhaStroke> eraseStrokePart(
+  FolhaStroke stroke,
+  ui.Offset point,
+  double tolerance,
+) {
+  final radius = tolerance + stroke.width / 2 + 1;
+  final points = stroke.points;
+  if (points.isEmpty) return const [];
+  if (points.length == 1) {
+    return (points.first - point).distance <= radius ? const [] : [stroke];
+  }
+  final dense = <ui.Offset>[];
+  for (var i = 0; i < points.length - 1; i++) {
+    final a = points[i];
+    final b = points[i + 1];
+    dense.add(a);
+    final distance = (b - a).distance;
+    if (distance > 2) {
+      final steps = (distance / 2).floor();
+      for (var s = 1; s <= steps; s++) {
+        dense.add(ui.Offset.lerp(a, b, s / (steps + 1))!);
+      }
+    }
+  }
+  dense.add(points.last);
+  final parts = <List<ui.Offset>>[];
+  var run = <ui.Offset>[];
+  for (final p in dense) {
+    if ((p - point).distance <= radius) {
+      if (run.isNotEmpty) {
+        parts.add(run);
+        run = <ui.Offset>[];
+      }
+    } else {
+      run.add(p);
+    }
+  }
+  if (run.isNotEmpty) parts.add(run);
+  // Nada apagado: devolve o traço original, sem trocar o id.
+  if (parts.length == 1 && parts.first.length == dense.length) {
+    return [stroke];
+  }
+  return parts
+      .map(
+        (part) => FolhaStroke(
+          points: simplifyPoints(part),
+          color: stroke.color,
+          width: stroke.width,
+        ),
+      )
+      .toList();
+}
+
+/// Desfazer/refazer do editor, com pilha limitada (estados completos do
+/// documento; cada estado guarda só pontos simplificados, então o custo
+/// em memória é proporcional ao desenho, não aos eventos de ponteiro).
+class FolhaHistory {
+  static const int maxStates = 100;
+
+  final List<List<FolhaStroke>> _undo = [];
+  final List<List<FolhaStroke>> _redo = [];
+
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+  int get undoDepth => _undo.length;
+  int get redoDepth => _redo.length;
+
+  /// Registra o estado **antes** de uma mutação.
+  void push(List<FolhaStroke> before) {
+    _undo.add(List.of(before));
+    if (_undo.length > maxStates) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  List<FolhaStroke>? undo(List<FolhaStroke> current) {
+    if (_undo.isEmpty) return null;
+    _redo.add(List.of(current));
+    return _undo.removeLast();
+  }
+
+  List<FolhaStroke>? redo(List<FolhaStroke> current) {
+    if (_redo.isEmpty) return null;
+    _undo.add(List.of(current));
+    return _redo.removeLast();
+  }
+
+  void clear() {
+    _undo.clear();
+    _redo.clear();
+  }
+}
+
+/// Desfazer/refazer do editor sobre o documento **inteiro** (Sprint 24).
+///
+/// Cobre traços, textos, imagens, mover, redimensionar, girar, remover
+/// e z-order: cada operação empilha o documento anterior (imutável, só
+/// referências — o custo é proporcional ao número de elementos, não aos
+/// eventos de ponteiro). Pilha limitada a 100 estados, como
+/// [FolhaHistory].
+class FolhaDocumentHistory {
+  static const int maxStates = 100;
+
+  final List<FolhaDocument> _undo = [];
+  final List<FolhaDocument> _redo = [];
+
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+  int get undoDepth => _undo.length;
+  int get redoDepth => _redo.length;
+
+  /// Registra o estado **antes** de uma mutação.
+  void push(FolhaDocument before) {
+    _undo.add(before);
+    if (_undo.length > maxStates) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  FolhaDocument? undo(FolhaDocument current) {
+    if (_undo.isEmpty) return null;
+    _redo.add(current);
+    return _undo.removeLast();
+  }
+
+  FolhaDocument? redo(FolhaDocument current) {
+    if (_redo.isEmpty) return null;
+    _undo.add(current);
+    return _redo.removeLast();
+  }
+
+  void clear() {
+    _undo.clear();
+    _redo.clear();
+  }
+}
+
+/// Desenha um documento num [Canvas]. Quando [viewport] é informado, só
+/// desenha o que cruza a área visível (culling). [images] traz as
+/// imagens decodificadas por nome de arquivo (`images/<nome>`); imagens
+/// sem bytes decodificados são ignoradas. Usado pelo pintor do editor e
+/// pela geração da miniatura.
+void drawFolhaDocument(
+  ui.Canvas canvas,
+  FolhaDocument doc, {
+  ui.Rect? viewport,
+  Map<String, ui.Image> images = const {},
+}) {
+  // Traços com culling (só eles são numerosos): pré-filtra antes de
+  // percorrer a ordem de pintura.
+  final visibleStrokeIds = viewport == null
+      ? null
+      : visibleStrokes(doc.strokes, viewport).map((s) => s.id).toSet();
+  for (final element in doc.orderedElements) {
+    if (element is FolhaStrokeElement) {
+      final stroke = element.stroke;
+      if (visibleStrokeIds != null &&
+          !visibleStrokeIds.contains(stroke.id)) {
+        continue;
+      }
+      _drawStroke(canvas, stroke);
+    } else if (element is FolhaTextElement) {
+      final box = element.box;
+      if (box.text.isEmpty) continue;
+      final paragraph = buildTextParagraph(box);
+      if (viewport != null) {
+        final bounds = ui.Rect.fromLTWH(
+          box.position.dx,
+          box.position.dy,
+          paragraph.width,
+          paragraph.height,
+        );
+        if (!bounds.overlaps(viewport)) continue;
+      }
+      canvas.drawParagraph(paragraph, box.position);
+    } else if (element is FolhaImageElement) {
+      final image = element.image;
+      final uiImage = images[image.fileName];
+      if (uiImage == null) continue;
+      if (viewport != null && !imageBounds(image).overlaps(viewport)) {
+        continue;
+      }
+      final center = imageCenter(image);
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(image.rotation);
+      canvas.drawImageRect(
+        uiImage,
+        ui.Rect.fromLTWH(
+          0,
+          0,
+          uiImage.width.toDouble(),
+          uiImage.height.toDouble(),
+        ),
+        ui.Rect.fromLTWH(
+          -image.width / 2,
+          -image.height / 2,
+          image.width,
+          image.height,
+        ),
+        ui.Paint(),
+      );
+      canvas.restore();
+    }
+  }
+}
+
+void _drawStroke(ui.Canvas canvas, FolhaStroke stroke) {
+  final paint = ui.Paint()
+    ..color = ui.Color(stroke.color)
+    ..strokeWidth = stroke.width
+    ..strokeCap = ui.StrokeCap.round
+    ..strokeJoin = ui.StrokeJoin.round
+    ..style = ui.PaintingStyle.stroke;
+  final points = stroke.points;
+  if (points.length == 1) {
+    canvas.drawCircle(points.first, stroke.width / 2, paint);
+    return;
+  }
+  final path = ui.Path()..moveTo(points.first.dx, points.first.dy);
+  for (var i = 1; i < points.length; i++) {
+    path.lineTo(points[i].dx, points[i].dy);
+  }
+  canvas.drawPath(path, paint);
+}
+
+/// Renderiza o documento para um PNG (miniatura em `media_thumbs`,
+/// lado maior com no máximo [maxDimension] px). Devolve null se o
+/// documento estiver vazio. [images] traz as imagens decodificadas por
+/// nome de arquivo; sem elas, as imagens não aparecem na miniatura.
+/// Best-effort: quem chama ignora falhas.
+Future<Uint8List?> renderFolhaThumbnailPng(
+  FolhaDocument doc, {
+  int maxDimension = 440,
+  Map<String, ui.Image> images = const {},
+}) async {
+  if (doc.isEmpty) return null;
+  final bounds = doc.contentBounds.inflate(12);
+  final scale =
+      maxDimension / math.max(bounds.width, bounds.height);
+  final width = math.max(1, (bounds.width * scale).round());
+  final height = math.max(1, (bounds.height * scale).round());
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  canvas.scale(scale, scale);
+  canvas.translate(-bounds.left, -bounds.top);
+  // Fundo branco de papel: sem ele o PNG saía transparente e, no
+  // modo escuro, o desenho aparecia sobre o fundo escuro do balão,
+  // parecendo foto. Com o fundo branco, miniatura e PNG exportado
+  // parecem uma folha de papel.
+  canvas.drawRect(bounds, ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+  drawFolhaDocument(canvas, doc, images: images);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(width, height);
+  final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+  picture.dispose();
+  image.dispose();
+  return byteData?.buffer.asUint8List();
+}

@@ -4,6 +4,7 @@ import '../models/message.dart';
 import '../models/tag.dart';
 import '../providers/conversation_providers.dart';
 import '../providers/tag_providers.dart';
+import '../utils/tag_colors.dart';
 import 'tag_chip.dart';
 import 'tag_editor_dialog.dart';
 
@@ -138,6 +139,12 @@ class _TagPickerSheet extends ConsumerWidget {
                   children: [
                     for (final tag in tags)
                       ListTile(
+                        // ITEM 5 — ícone identificador na cor da tag;
+                        // o chip continua sendo o título.
+                        leading: Icon(
+                          Icons.label,
+                          color: tagColorFromHex(tag.cor),
+                        ),
                         title: Align(
                           alignment: Alignment.centerLeft,
                           child: TagChip(tag: tag, maxWidth: 220),

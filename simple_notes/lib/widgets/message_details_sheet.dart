@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../screens/file_viewer_screen.dart';
+import '../screens/folha_editor_screen.dart';
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../models/tag.dart';
@@ -65,6 +66,8 @@ class _MessageDetailsSheet extends ConsumerWidget {
         return 'Documento';
       case MessageType.envelope:
         return 'Envelope';
+      case MessageType.folha:
+        return 'Folha';
     }
   }
 
@@ -72,6 +75,21 @@ class _MessageDetailsSheet extends ConsumerWidget {
     if (message.arquivoPath == null) return;
     final nav = Navigator.of(context);
     nav.pop(); // fecha o sheet
+    // Sprint 23: a folha não abre no visualizador genérico — abre no
+    // editor de desenho (a folha é editável, diferente do visualizador
+    // somente leitura do invariante 47). Usa o `NavigatorState`
+    // capturado antes do `pop`, como o ramo do visualizador.
+    if (message.tipo == MessageType.folha) {
+      nav.push(
+        MaterialPageRoute(
+          builder: (_) => FolhaEditorScreen(
+            conversationId: message.conversationId,
+            message: message,
+          ),
+        ),
+      );
+      return;
+    }
     nav.push(
       MaterialPageRoute(builder: (_) => FileViewerScreen(message: message)),
     );
