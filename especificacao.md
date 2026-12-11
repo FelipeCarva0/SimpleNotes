@@ -1,6 +1,6 @@
 # Especificação da Aplicação — Simple Notes
 
-**Versão:** 6.0
+**Versão:** 7.0
 **Plataforma:** Mobile (Flutter)
 
 > **Nota de versão (5.0 → 5.1) — decisões confirmadas:** (1) cada Mensagem
@@ -78,6 +78,25 @@
 > recorrentes. Backups de conversa estão no formato 3; incluem marcações e
 > lembretes vinculados, mas não marcações avulsas nem o vínculo biométrico
 > do aparelho. Foram acrescentados os invariantes 44–61.
+
+> **Nota de versão (6.0 → 7.0) — Sprints 18–26 entregues:** RF20 a RF28
+> cobrem a barra inferior de navegação (Calendário · Notas · Eu) e a tela
+> de Configurações (RF21, RF22), a lista de conversas com fixar, ordenação,
+> lista/grade/detalhes e prévia, e a conversa sem título (RF23, RF24), os
+> modos de visualização Padrão/Caderno e ocultar nome de mídia (RF25), o
+> pop-up universal de mensagem no calendário (RF26), a Folha — desenho,
+> texto e imagens num arquivo `.folha` (RF27) — e os estilos de tema com
+> as cores CARVOAK e a roda de cores (RF28). O schema evolui de v6 para
+> v7: `Conversations` ganha `fixadaEm`, `modoVisualizacao`,
+> `ocultarNomesMidia` e `tituloAutomatico`. `MessageType` ganha `folha`
+> (índice 6). Backups de conversa passam ao formato 4 (modo de
+> visualização e ocultar nome de mídia, opcionais; restauração aceita
+> v1–v3; `fixadaEm` não entra no backup). A edição de mensagem de texto
+> passa a ser **inline, no próprio balão/linha**, e a tela cheia de
+> edição (`MessageEditorScreen`) foi removida. Foram acrescentados os
+> invariantes 62–77. Não entregues: colar imagem da área de transferência
+> na Folha (depende de aprovar o plugin `super_clipboard`) e exportação
+> de Folha em PDF (a Folha é compartilhada como PNG).
 ---
 
 ## Visão geral
@@ -107,6 +126,15 @@ criar e restaurar backups ZIP de conversas, organizar mensagens em envelopes
 aninhados e marcar mensagens ou datas no calendário com recorrência e
 lembretes locais. O aplicativo continua funcionando offline.
 
+Na versão 7.0, o usuário também pode fixar conversas no topo da lista,
+ordená-las e vê-las em lista, grade ou detalhes com prévia da última
+mensagem; criar conversas sem título pelo "+" e nomeá-las tocando no título;
+ver a conversa como caderno de texto corrido ou esconder o nome de
+foto/vídeo/folha; abrir qualquer mensagem num pop-up a partir do calendário;
+criar Folhas — páginas de desenho, texto e imagens — dentro da conversa; e
+escolher o estilo visual do app (Padrão, CARVOAK ou Personalizado, com roda
+de cores).
+
 ---
 
 ## Requisitos funcionais
@@ -119,7 +147,7 @@ mensagens.
 
 ### RF02 — CRUD de Mensagem
 Cada Mensagem pertence a exatamente uma Conversa e é de um dos tipos:
-`texto`, `imagem`, `vídeo`, `áudio` ou `documento`.
+`texto`, `imagem`, `vídeo`, `áudio`, `documento`, `envelope` ou `folha`.
 
 **RF02.1 — Rascunho persistente** *(herdado da v4.0)*: o texto ainda em
 composição no campo de digitação é salvo automaticamente, em um campo de
@@ -145,13 +173,23 @@ Mensagem, recebendo a data do momento da inclusão.
 - São armazenados metadados do arquivo: nome original, nome de exibição
   (editável), tipo/MIME, tamanho e caminho local do arquivo físico.
 
-**RF02.4 — Edição de mensagem:** o conteúdo textual de uma Mensagem de texto
-já enviada pode ser reescrito **sem alterar sua data original**. Para
-Mensagens de arquivo, é possível editar o nome de exibição sem alterar a
-data; a substituição do próprio arquivo (nova versão do anexo) também não
-altera a data — apenas exclusão seguida de novo envio gera uma data nova
-(mesma regra de imutabilidade de data da v4.0, generalizada de Linha para
-Mensagem).
+**RF02.4 — Edição de mensagem** *(alterado em 7.0 — edição inline)*: o
+conteúdo textual de uma Mensagem de texto já enviada pode ser reescrito
+**sem alterar sua data original**, **dentro do próprio balão/linha**
+(`InlineTextEditor`): ao editar, o balão vira um campo editável no lugar,
+com autofocus e teclado, e ações Salvar/Cancelar ali mesmo. Não há mais
+tela cheia de edição de mensagem (`MessageEditorScreen` removida) e a
+edição inline **não tem** formatação de lista, desfazer/refazer nem
+rascunho automático com diálogo de alterações não salvas — tocar noutra
+mensagem enquanto se edita **descarta a edição sem perguntar**. O botão
+Salvar só fica ativo quando o texto mudou. Para Mensagens de arquivo, é
+possível editar o nome de exibição sem alterar a data; a substituição do
+próprio arquivo (nova versão do anexo) também não altera a data — apenas
+exclusão seguida de novo envio gera uma data nova (mesma regra de
+imutabilidade de data da v4.0, generalizada de Linha para Mensagem).
+Desfazer/refazer continua existindo no **compositor** (campo de digitação),
+via `UndoHistoryController`, com o histórico limpo ao enviar e ao carregar
+o rascunho.
 
 **RF02.5 — Exclusão de mensagem:** remove o registro da Mensagem e, quando
 aplicável, o arquivo físico correspondente do armazenamento local.
@@ -184,6 +222,10 @@ ação de **definir a tag** dessa mensagem.
   (ou remove a tag, caso o usuário escolha "sem tag").
 - CRUD completo de Tag: criar, renomear, alterar cor e excluir (excluir uma
   Tag remove a tag das mensagens que a usavam, mas não as mensagens em si).
+  **Novo em 7.0:** a cor pode ser escolhida numa **roda de cores**
+  (`ColorWheel`, construída só com Flutter, sem dependência nova), que
+  grava a cor como hex `#RRGGBB` em maiúsculas, o mesmo formato de
+  `Tags.cor`.
 - **Escopo por Conversa:** cada Tag pertence a **uma Conversa** e só é
   visível e selecionável para as Mensagens dessa Conversa. O nome é único
   dentro da Conversa (normalizado em maiúsculas); o mesmo nome pode existir
@@ -218,6 +260,19 @@ existentes, cada uma identificada por título.
 Conversas pelo título. Essa é a **única forma de busca que atravessa
 Conversas** — ela filtra apenas quais Conversas aparecem na lista, e não dá
 acesso a conteúdo (mensagens/arquivos) de dentro delas sem antes abri-las.
+
+**RF06.2 — Prévia, fixar, ordenação e modos de exibição** *(novo em 7.0,
+ver RF23)*: a lista mostra a prévia da última mensagem de cada Conversa
+(conversa protegida mostra "Conteúdo protegido" e nunca decifra para montar
+a prévia), permite fixar conversas no topo, ordenar por atividade, título
+ou criação, e exibir a lista como lista, grade ou detalhes. Isso fecha a
+pendência de prévia da v6.0.
+
+**RF06.3 — Menu `⋮` em dois níveis** *(novo em 7.0)*: o menu da tela
+inicial é um bottom sheet com dois níveis — o primeiro só tem **Ordenar**
+e **Exibir**; tocar numa delas mostra as opções daquele grupo, cada uma
+com seu ícone e um check na opção atual. Voltar no segundo nível retorna
+ao primeiro.
 
 ### RF07 — Armazenamento interno
 O conteúdo é armazenado em um **banco de dados local próprio** (metadados de
@@ -500,6 +555,237 @@ informando nome, extensão livre e conteúdo inicial opcional.
 - A extensão define o nome e a forma de visualização reconhecida pelo app; a
   criação não converte texto em formatos binários (por exemplo, PDF ou
   imagem).
+
+### RF20 (Sprint 18, substituído em 7.0) — Editor de mensagem e contagem de seleção
+A Sprint 18 entregou um editor de mensagem de texto em **tela cheia**
+(`MessageEditorScreen`), com desfazer/refazer (`UndoHistoryController`),
+formatação de **listas em texto puro** (`- `, `• `, `1. `, em
+`lib/utils/text_lists.dart`, com continuação automática ao pressionar Enter
+e ação "Renumerar") e rascunho automático com confirmação ao sair com
+alterações não salvas, além de uma AppBar própria no modo seleção com **X**
+e **"N selecionada(s)"**.
+
+Na v7.0 esse editor foi **substituído pela edição inline no balão/linha**
+(ver RF02.4): a tela cheia foi removida e, com ela, a formatação de lista,
+o desfazer/refazer e o rascunho automático do editor. `text_lists.dart`
+permanece no código e nos testes, mas **nenhuma tela o usa**. O
+desfazer/refazer do **compositor** (campo de digitação) continua existindo.
+A contagem de seleção ("N selecionada(s)") continua na AppBar de seleção.
+
+Em conversa protegida, o editor antigo não gravava rascunho em disco
+(`EditDraftStore` guarda texto puro) e, ao bloquear em segundo plano,
+fechava sem gravar; a edição inline atual também não persiste rascunho —
+sair da edição descarta o texto digitado.
+
+### RF21 (novo em 7.0) — Barra inferior de navegação
+A navegação principal é um `MainShell` com `NavigationBar` de três abas —
+**Calendário · Notas · Eu** — com **Notas como aba inicial** e
+`IndexedStack` (a aba preservada ao trocar). A barra aparece **só nas
+telas raiz** das abas; as demais telas são empilhadas com `Navigator.push`
+por cima do shell e a cobrem. `CalendarScreen` vira aba (sem botão voltar);
+o ícone do calendário sai da AppBar da Home e **Restaurar backup** continua
+na AppBar de Notas. `popUntil((r) => r.isFirst)` passa a voltar ao shell
+(aba atual preservada). O bloqueio em segundo plano não expõe conteúdo de
+conversa protegida na aba Calendário.
+
+### RF22 (novo em 7.0) — Configurações (tela Eu)
+A aba **Eu** é a tela de Configurações (`SettingsScreen`), com
+`SettingsRepository` + `settingsProvider` em `shared_preferences`:
+
+- **Tema:** claro · escuro · sistema; **paleta** (seed de cor, 5 paletas
+  fixas); **preto AMOLED** (surface preta, só no escuro);
+- **Estilo:** Padrão · CARVOAK · Personalizado (ver RF28);
+- **Tamanho da fonte:** controle deslizante (0,85×–1,5×), aplicado via
+  `textScaler` no `MaterialApp.builder`;
+- **Visualização padrão das conversas:** Padrão (default) ou Caderno;
+- **Ocultar nome de foto, vídeo e folha** (global);
+- acesso a **Lembretes do calendário** (tela existente).
+
+As preferências são locais; nenhuma abre conexão de rede (invariante 69).
+
+### RF23 (novo em 7.0) — Lista de conversas: fixar, ordenação, lista/grade/detalhes, prévia
+- **Fixar:** "Fixar/Desafixar" no menu da conversa (e no menu de contexto);
+  fixadas sempre no topo, **em qualquer ordenação**, com ícone de pin;
+  entre si, as fixadas ordenam pela data de fixação (mais recente primeiro).
+  Fixar, ordenar e trocar o modo de exibição **não alteram** dados de
+  conversa nem `atualizadoEm` (invariante 62).
+- **Ordenar:** atividade (padrão), título A–Z, criação. Preferência global
+  (`ConversationSort`, em `AppSettings`). Ordem manual por arrasto fica no
+  backlog.
+- **Modos:** lista, grade e detalhes (preferência global,
+  `ConversationListMode`).
+  - Detalhes: prévia da última mensagem, quantidade de mensagens, ícones
+    de pin/cadeado.
+  - Conversa protegida mostra **"Conteúdo protegido"** e **nunca decifra**
+    para montar a prévia (invariante 63).
+  - Consulta única de resumo (contagem + última mensagem do nível raiz),
+    em stream, sem N+1.
+- **Prévia:** a última mensagem do nível raiz (fora de envelopes) aparece
+  na lista; para folha, a prévia é "Folha: \<nome\>". A busca por nome de
+  conversa (RF06.1) continua sendo a única busca que atravessa Conversas.
+
+### RF24 (novo em 7.0) — Conversa sem título
+- "+" cria a conversa com título padrão (**"Sem título"**) e
+  `tituloAutomatico = true`, e abre o chat direto.
+- Ao abrir, um **`MaterialBanner`** informa que a conversa está sem título,
+  com ação **"Nomear"**. O banner fica visível enquanto o título for
+  automático (não tem botão de dispensar); tocar no título da AppBar
+  também abre o diálogo de renomear.
+  - Dentro de um envelope, o primeiro item do breadcrumb navega para a
+    raiz; por isso o menu `⋮` ganha **"Renomear conversa"** em qualquer
+    nível.
+  - Ao renomear, `tituloAutomatico = false`. Confirmar o diálogo **sem
+    mudar o título não limpa a flag** nem toca em `atualizadoEm`.
+- **Descarte:** conversa com `tituloAutomatico = true`, **0 mensagens e
+  rascunho vazio** é excluída (`discardIfEmptyAutoTitled`, chamado pela
+  Home após o `await Navigator.push`). O descarte vale **só** para
+  conversas criadas por "+" que continuam com o título automático; se o
+  usuário renomear, a conversa nunca é descartada automaticamente.
+  "Totalmente vazia" = zero mensagens (em qualquer envelope) **e**
+  `rascunho` vazio. Com rascunho, a conversa persiste (mesmo sem
+  mensagens). Qualquer rascunho, mensagem ou renomeação impede o descarte
+  (invariante 64).
+  - Corrida evitada: o `ChatScreen` **aguarda `saveDraft` ao sair**
+    (`PopScope`) antes de a Home avaliar o descarte.
+  - **Varredura na abertura** do app (`discardAllEmptyAutoTitled`, junto
+    de `LostCaptureGate`) cobre a morte do processo com uma "Sem título"
+    aberta.
+
+### RF25 (novo em 7.0) — Modos de visualização da conversa e ocultar nome de mídia
+- **Refatoração preparatória:** o item da lista do `ChatScreen` foi
+  extraído para widgets próprios (`ChatMessageRow`, `NotebookEntry`), sem
+  mudança de comportamento.
+- **Modo Caderno:** texto corrido ocupando a tela toda, alinhado à
+  esquerda, **sem balão, sem data e sem tag**. Mídia, documento, envelope
+  e folha aparecem como linhas compactas alinhadas à esquerda. Seleção,
+  mover, reordenar, detalhes, busca/destaque e calendário (pin) continuam
+  funcionando. O swipe de tag/detalhes fica **só no modo Padrão**; no
+  Caderno, tag e detalhes pelo menu de seleção (`⋮`).
+- **Escolha do modo:** `⋮` da conversa → "Modo de visualização" (Seguir
+  global · Padrão · Caderno). Resolução: conversa > global > Padrão.
+  O modo é renderização apenas: **não altera** dados de mensagem
+  (invariante 66).
+- **Ocultar nome de foto, vídeo e folha** (global e por conversa; a
+  conversa pode herdar, forçar ocultar ou forçar mostrar): oculta a
+  legenda no balão; a **busca continua achando pelo nome** e os
+  **detalhes continuam mostrando o nome**. No Caderno, a linha mostra o
+  rótulo genérico ("Foto", "Vídeo", "Folha") + tamanho quando ocultar está
+  ativo. A Folha segue o mesmo padrão de foto/vídeo (invariante 73):
+  balão com padding de mídia (4 px) e legenda só com o nome.
+- Backup **formato 4** (ver "Modelo de dados").
+
+### RF26 (novo em 7.0) — Pop-up universal de mensagem no calendário
+O diálogo de detalhes da marcação usa o `MessageContentView` reutilizável
+(extraído de `file_viewers.dart`):
+
+- **Texto:** completo e rolável;
+- **Imagem/SVG:** com zoom;
+- **Vídeo:** miniatura + play que abre o `FileViewerScreen`;
+- **Áudio:** player compacto (pausa em segundo plano);
+- **Documento:** ícone, nome, tamanho e abrir;
+- **Envelope:** nome e contagem de itens;
+- **Folha:** miniatura + "Abrir no editor".
+- "Ir para a mensagem" continua disponível.
+
+O desbloqueio antes de exibir e a guarda `_protectedDetailsConversationId`
+são preservados (invariantes 56–59).
+
+### RF27 (novo em 7.0) — Folha (desenho, texto, imagens, canvas infinito)
+A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
+índice 6), com canvas infinito.
+
+**Modelo**
+- Arquivo `.folha` = **ZIP** (pacote `archive`, já presente) com
+  `manifest.json` (traços, caixas de texto, imagens) e `images/`
+  (arquivos embutidos, copiados — nunca referenciados). Caminho relativo,
+  salvo via `MediaStorage`; sobrescrita atômica com `overwrite`.
+- Miniatura em `media_thumbs` (fundo branco), reaproveitando
+  `thumbnailFileFor`; `overwrite` já invalida a miniatura.
+- Mensagem criada via `appendMessages` (cifra metadados em conversa
+  protegida; bytes em claro, como no D7).
+
+**Editor (`FolhaEditorScreen`)**
+- Canvas infinito com pan e zoom (`InteractiveViewer`); caneta, borracha,
+  cor e espessura; **desfazer/refazer** (pilha limitada). Guarda só pontos
+  simplificados por traço, `RepaintBoundary` e culling do que está fora da
+  área visível.
+- **Caixas de texto** posicionáveis (mover, redimensionar, editar,
+  remover), com tamanho de fonte e cor; **imagens** da galeria (mover,
+  redimensionar, girar, remover), com o lado maior reduzido ao inserir
+  para não inflar o `.folha`. Seleção de elementos, z-order básico e
+  desfazer/refazer cobrindo todas as operações.
+- **Borracha com dois modos** (segmented control, só com a borracha
+  ativa): **"Só a parte"** (padrão — corta só o pedaço do traço por onde
+  a borracha passa, dividindo o traço) e **"Tudo"** (apaga o traço
+  inteiro). A borracha só apaga traços de caneta; texto e imagens são
+  excluídos via seleção.
+- Entrada: **"Criar folha"** na folha de anexos.
+- Rascunho recuperável (`FolhaDraftStore`); em conversa protegida o
+  rascunho fica **só em memória** e se perde com a morte do processo
+  (invariante 67). O bloqueio em segundo plano **fecha o editor**.
+- **Colar imagem da área de transferência NÃO está implementado**: o
+  `Clipboard` do Flutter só trata texto e o plugin `super_clipboard` não
+  foi aprovado (ver "Pendências").
+
+**Integração**
+- **Balão** com miniatura em moldura de papel (`FolhaPaperFrame`: fundo
+  branco, borda fina, sombra suave, canto superior direito dobrado e
+  selo "Folha" com ícone de desenho nos tamanhos grandes), em retrato
+  200×240 com o desenho inteiro (contain) sobre branco, para não ser
+  confundido com foto. Toque abre o editor (a folha é editável, diferente
+  do visualizador somente leitura — invariante 47). O Caderno mostra a
+  mesma moldura em 36×36; o pop-up do calendário também.
+- A **miniatura atualiza após edição e salvamento**: `evictFolhaThumbnail`
+  + `FileImage.evict` após gravar a miniatura (salvamento no editor e
+  `ensureFolhaThumbnail`), o widget re-executa quando
+  `arquivoTamanhoBytes` muda e a imagem é chaveada pelo mtime do arquivo
+  da miniatura; o balão e o pop-up do calendário recriam a miniatura
+  quando o editor retorna salvo (`openFolhaEditor` devolve
+  `Future<bool?>`) (invariante 72).
+- `file_kind`, detalhes (tipo "Folha", tamanho), busca (por nome),
+  `MessageContentView` com miniatura. Envelopes, mover, copiar, duplicar
+  e excluir funcionam para folha.
+- **Encaminhar** gera cópia física independente (invariante 15);
+  **compartilhar** exporta **PNG** da área com conteúdo, com teto de
+  2048 px (`folhaExportMaxDimension`); se a exportação falhar, compartilha
+  o próprio `.folha`. **Não há exportação em PDF** (ver "Pendências").
+- **Backup/restauração:** o `.folha` viaja como mídia; restaurar e validar.
+- **Conversa protegida:** bloqueio em segundo plano fecha o editor
+  (rascunho só em memória), `shield.run` em exportação.
+
+### RF28 (novo em 7.0) — Estilos de tema, cores CARVOAK e roda de cores
+- **Estilos** (`AppStyle {padrao, carvoak, personalizado}`, em
+  `AppSettings`, com seletor na tela Eu): **Padrão** é o tema atual, sem
+  nenhuma mudança visual; **CARVOAK** usa as cores medidas da identidade
+  CARVOAK; **Personalizado** usa a cor da roda
+  (`AppSettings.customPaletteColor`, ARGB) como seed do tema — sem cor
+  definida, cai para o seed das paletas fixas. O estilo padrão inicial é
+  **Padrão** (CARVOAK é opt-in). Escolher uma cor personalizada **não**
+  muda o estilo automaticamente para Personalizado.
+- **Cores CARVOAK exatas** (`AppTheme`, esquemas explícitos, não gerados
+  por seed; os demais tons — containers, contornos, variantes — são
+  derivados destes quatro valores de cada modo):
+  - escuro — Carvão `#272425` (fundo), Creme `#F8F2ED` (texto),
+    Âmbar `#F89300`, Brasa `#F56900`;
+  - claro — Branco `#FFFFFF` (fundo), Marrom `#432212` (texto/contorno),
+    Âmbar `#E99806`, Brasa `#F16400`.
+  - Âmbar/Brasa **não foram padronizados** num único código entre os
+    modos — cada modo mantém seus valores medidos (decisão em aberto).
+- **Temas escuros montados do zero a partir do esquema escuro**
+  (`_build(scheme)`): montar por `copyWith` a partir do tema claro
+  herdava o `textTheme` claro (texto escuro) e todo texto sem cor
+  explícita — seções das Configurações, datas do calendário — sumia no
+  fundo escuro (invariante 74). Com AMOLED, o fundo vai para preto; no
+  claro o AMOLED não tem efeito.
+- **Roda de cores** (`ColorWheel`, só Flutter — `CustomPainter` +
+  `HSVColor`, sem dependência nova): disco matiz/saturação + slider de
+  brilho, amostra e hex da cor selecionada. Usada na cor personalizada de
+  **tag**, na **paleta do tema** (Personalizado) e na **caneta da Folha**.
+- **Ícone em todo item de escolha/opção** (ícone + opção sempre): menu
+  ⋮ da Home em dois níveis, menu da conversa, diálogos de
+  `RadioListTile`, Configurações, folhas de tag, filtro de busca, editor
+  de marcação do calendário e outros. Exceções deliberadas: botões de ação
+  de diálogos de confirmação e chips de dia da semana.
 ---
 
 ## Requisitos não funcionais
@@ -552,6 +838,10 @@ Conversa (antiga Página)
 - protegido_por_senha (bool)
 - senha_hash / salt
 - rascunho (texto ainda não enviado, sem data associada)
+- fixada_em (nullable — não nulo = fixada; v7)
+- modo_visualizacao (nullable — null = seguir global; 0 = Padrão; 1 = Caderno; v7)
+- ocultar_nomes_midia (nullable — null = seguir global; 0 = mostrar; 1 = ocultar; v7)
+- titulo_automatico (bool, default false — true enquanto o título é o padrão gerado pelo "+"; v7)
 
 Mensagem (antiga Linha, generalizada)
 - id
@@ -559,7 +849,7 @@ Mensagem (antiga Linha, generalizada)
 - envelope_id (nullable — FK para a Mensagem que representa o envelope pai)
 - tag_id (nullable — no máximo uma Tag por Mensagem)
 - position (posição de envio dentro da conversa; ESPARSA — gaps de 1000)
-- tipo (enum: texto | imagem | video | audio | documento | envelope)
+- tipo (enum: texto | imagem | video | audio | documento | envelope | folha — `folha` é o índice 6, adicionado ao final do enum na v7; persistido por índice)
 - conteudo_texto (nullable — usado quando tipo = texto)
 - arquivo_path (nullable — caminho local RELATIVO do arquivo físico)
 - arquivo_nome_original (nullable)
@@ -600,15 +890,25 @@ O conteúdo de uma Conversa é reconstruído ordenando as Mensagens por
 sobre seu `id`. O rascunho continua persistido separadamente, sem afetar as
 Mensagens já enviadas.
 
-O schema Drift atual é **v6**. A migração v4→v5 adiciona
+O schema Drift atual é **v7**. A migração v4→v5 adiciona
 `Messages.envelope_id`; a migração v5→v6 cria `CalendarMarks` e
-`MarkReminders`. Migrações usam blocos `if (from < N)` e preservam os dados
-anteriores; a restauração continua aceitando backups de formatos anteriores.
+`MarkReminders`; a migração v6→v7 (bloco `if (from < 7)`) adiciona quatro
+colunas a `Conversations` (`fixada_em`, `modo_visualizacao`,
+`ocultar_nomes_midia`, `titulo_automatico` com default 0). Migrações usam
+blocos `if (from < N)` e preservam os dados anteriores; a restauração
+continua aceitando backups de formatos anteriores.
 
-### Invariantes (v6.0)
+**Backup formato 4** (novo em 7.0, Sprint 21): o manifest v4 acrescenta
+`modoVisualizacao` e `ocultarNomesMidia` (opcionais) à conversa. A
+restauração continua aceitando formatos 1–3 (os campos ausentes caem em
+`null` = seguir global) e grava `tituloAutomatico = false` na conversa
+restaurada. `fixadaEm` **não** entra no backup (organização do aparelho).
+
+### Invariantes (v7.0)
 
 Os invariantes 1–46 das versões anteriores continuam válidos. A lista abaixo
-consolida os itens 15–61; os itens 47–61 foram acrescentados na versão 6.0.
+consolida os itens 15–77; os itens 47–61 foram acrescentados na versão 6.0
+e os itens 62–77 na versão 7.0.
 
 15. Encaminhar gera **novo `id`** e **novo arquivo físico** por mensagem;
     nenhum arquivo é referenciado por mais de uma Mensagem.
@@ -714,6 +1014,47 @@ consolida os itens 15–61; os itens 47–61 foram acrescentados na versão 6.0.
 59. Notificação de conversa protegida nunca contém título ou prévia sensível.
 60. Alterações e exclusões de marcações reagendam ou cancelam lembretes.
 61. O APK de release não declara a permissão `INTERNET`.
+62. Fixar, ordenar e trocar o modo de exibição da lista **não alteram**
+    dados de conversa nem `atualizadoEm`.
+63. A prévia de conversa protegida na lista **nunca decifra** conteúdo.
+64. Conversa com título automático, sem mensagens e sem rascunho é
+    descartada; **qualquer rascunho, mensagem ou renomeação impede o
+    descarte**. O descarte vale só para conversas criadas por "+" que
+    continuam com o título automático.
+65. A home bar existe **apenas nas telas raiz** das abas; telas empilhadas
+    a cobrem.
+66. Modo de visualização e ocultar nome de mídia **não alteram** dados de
+    mensagem; só afetam a renderização.
+67. Em conversa protegida, rascunhos de editores (mensagem e folha)
+    **não são gravados em disco** (o rascunho da Folha fica só em memória).
+68. O arquivo da folha usa caminho relativo, passa por `MediaStorage` e
+    `appendMessages`, e é substituído de forma atômica.
+69. Preferências (tema, fonte, ordenação, modos) são locais; nenhuma abre
+    conexão de rede.
+70. A edição inline descarta o texto digitado ao sair da edição **sem
+    perguntar**; não há rascunho automático de edição de mensagem.
+71. O banner "Sem título" fica visível enquanto o título for automático
+    (não tem botão de dispensar); renomear para o mesmo título não limpa
+    a flag nem toca em `atualizadoEm`.
+72. A miniatura da folha **atualiza após edição e salvamento**: a
+    miniatura é regravada e o cache de imagem é invalidado (`evict`), o
+    widget re-executa quando `arquivoTamanhoBytes` muda e o balão/pop-up
+    recriam a miniatura quando o editor retorna salvo.
+73. A Folha segue o padrão de ocultar nome de foto/vídeo: balão com
+    padding de mídia, legenda só com o nome, oculta quando
+    `ocultarNomesMidia` está ativo (global ou por conversa); a busca
+    continua achando pelo nome e os detalhes continuam mostrando o nome.
+74. Os temas escuros são montados **do zero a partir do esquema escuro**
+    (`_build(scheme)`): nenhum texto padrão herda cor do tema claro.
+    Com AMOLED, só o fundo vai para preto; no claro o AMOLED não tem
+    efeito.
+75. O estilo padrão inicial é **Padrão**; CARVOAK é opt-in. Escolher uma
+    cor personalizada na roda não muda o estilo para Personalizado.
+76. Compartilhar uma Folha exporta PNG (teto de 2048 px); se a exportação
+    falhar, compartilha o próprio `.folha`. Não há exportação em PDF.
+77. Colar imagem da área de transferência na Folha **não está
+    implementado** (depende do plugin `super_clipboard`, não aprovado);
+    o `Clipboard` do Flutter só trata texto.
 
 ---
 
@@ -744,6 +1085,15 @@ consolida os itens 15–61; os itens 47–61 foram acrescentados na versão 6.0.
 | 15 — Calendário I | Marcações ligadas a mensagens e marcações avulsas, editor e abertura da mensagem marcada |
 | 16 — Calendário II | Recorrência, lembretes locais, permissões Android e notificações protegidas genéricas |
 | 17 — Consolidação | Especificação v6.0, mapa e bússola atualizados, revisão Android e validação da suíte |
+| 18 — Editor de mensagem e seleção | Editor de texto em tela cheia com desfazer/refazer e listas em texto puro; contagem de seleção na AppBar *(editor substituído pela edição inline na v7.0 — ver RF20)* |
+| 19 — Home bar e Configurações | `MainShell` (Calendário · Notas · Eu), tela Eu com tema, paleta, AMOLED, fonte e padrões de visualização |
+| 20 — Lista de conversas e conversa sem título | Schema v7 (4 colunas em `Conversations`); fixar, ordenação, lista/grade/detalhes, prévia; título automático, banner e descarte de vazia |
+| 21 — Visualização da conversa | Modo Caderno, ocultar nome de foto/vídeo/folha, backup formato 4 |
+| 22 — Pop-up universal no calendário | `MessageContentView` reutilizável por tipo de mensagem |
+| 23 — Folha I | Modelo `.folha` (ZIP), editor com desenho e canvas infinito |
+| 24 — Folha II | Caixas de texto e imagens; colar da área de transferência **não** implementado (plugin não aprovado) |
+| 25 — Folha III | Balão com miniatura, encaminhar/compartilhar PNG, backup, conversa protegida |
+| 26 — Consolidação | Especificação v7.0, mapa e bússola atualizados; suíte completa verde; smoke test de upgrade v6→v7; APK de release sem `INTERNET` |
 
 ---
 
@@ -765,9 +1115,20 @@ consolida os itens 15–61; os itens 47–61 foram acrescentados na versão 6.0.
   (novo em 5.2); barra de seleção do `SearchResultsScreen` continua
   funcionando
 - **Compartilhar para fora:** `share_plus` (novo em 5.2)
-- **Backup ZIP:** `archive` (formatos 1–3; Sprint 12).
+- **Backup ZIP:** `archive` (formatos 1–4; Sprint 12; formato 4 na Sprint 21).
 - **Calendário:** `table_calendar` (Sprint 15); `flutter_local_notifications`,
   `timezone`, `flutter_timezone` e `shared_preferences` (Sprint 16).
+- **Formatação de datas e textos:** `intl` (adicionado na v7.0).
+- **Configurações e navegação (novo em 7.0):** `MainShell` com
+  `NavigationBar` (Sprint 19); `SettingsRepository` em
+  `shared_preferences`; `AppTheme` com estilos Padrão/CARVOAK/Personalizado
+  e temas escuros montados do zero a partir do esquema escuro.
+- **Roda de cores (novo em 7.0):** construída só com Flutter
+  (`CustomPainter` + `HSVColor`); nenhuma dependência nova. O plugin
+  `super_clipboard` (colar imagem na Folha) **não** foi adicionado.
+- **Folha (novo em 7.0):** pacote `archive` (já presente) para o ZIP
+  `.folha`; `InteractiveViewer` para pan/zoom do canvas infinito;
+  `FolhaDraftStore` para rascunhos (só em memória em conversa protegida).
 - **Recebimento de compartilhamento e "Abrir com" (5.5):** código nativo
   próprio no `MainActivity` (Kotlin), com dois `MethodChannel`
   (`arquivo/share_in`, `arquivo/open_with`); `ContentResolver` para copiar
@@ -802,16 +1163,31 @@ lib/
 ├── app.dart                      # MaterialApp, theme, routes;
 │                                 # home: LockOnBackground >
 │                                 #   LostCaptureGate > ShareReceiverGate >
-│                                 #   OpenWithGate > HomeScreen
+│                                 #   OpenWithGate > MainShell (novo em 7.0;
+│                                 #   antes: HomeScreen)
+│
+├── theme/
+│   └── app_theme.dart            # novo em 7.0 — AppTheme (light/dark,
+│                                 # paletas, AMOLED, estilos Padrão/CARVOAK/
+│                                 # Personalizado, cores CARVOAK)
 │
 ├── database/
 │   ├── app_database.dart         # drift instance, migrations,
 │   │                             # AppDatabase.forTesting (novo em 5.2)
 │   └── tables.dart               # Conversations, Messages, Tags,
 │                                 # CalendarMarks, MarkReminders
+│                                 # (v7: fixadaEm, modoVisualizacao,
+│                                 # ocultarNomesMidia, tituloAutomatico;
+│                                 # MessageType.folha, índice 6)
 │
 ├── backup/
 │   └── backup_manifest.dart      # versões, validação e remapeamento
+│                                 # (formato 4 em 7.0)
+│
+├── folha/                         # novo em 7.0 — RF27
+│   ├── folha_document.dart       # modelo, manifest.json, ZIP, undo/redo
+│   ├── folha_thumbnail.dart      # miniatura, FolhaPaperFrame, exportação PNG
+│   └── folha_draft_store.dart    # rascunhos (só em memória se protegida)
 │
 ├── calendar/
 │   ├── calendar_mark.dart
@@ -828,6 +1204,9 @@ lib/
 │   │                                  # forwardMessages + getMessagesByIds +
 │   │                                  # getMessageIds + *Many com blocagem
 │   ├── calendar_repository.dart       # marcações, recorrência e lembretes
+│   ├── settings_repository.dart       # novo em 7.0 — AppSettings
+│   │                                  # (tema, paleta, AMOLED, fonte, estilo,
+│   │                                  # ordenação, modos, ocultar nomes)
 │   ├── new_message.dart               # novo em 5.2 — formato de entrada do
 │   │                                  # appendMessages
 │   └── tag_repository.dart
@@ -859,19 +1238,33 @@ lib/
 │   └── tag_providers.dart
 │
 ├── screens/
-│   ├── home_screen.dart          # lista de Conversas
+│   ├── main_shell.dart           # novo em 7.0 — NavigationBar
+│   │                             # (Calendário · Notas · Eu)
+│   ├── home_screen.dart          # lista de Conversas (aba Notas)
 │   ├── chat_screen.dart          # conversa (antiga editor_screen)
 │   ├── tags_screen.dart
+│   ├── settings_screen.dart      # novo em 7.0 — tela Eu (Configurações)
 │   ├── search_results_screen.dart
 │   ├── destination_picker_screen.dart  # novo em 5.2 — escolha de destino
 │   ├── file_viewer_screen.dart   # + ExternalViewerScreen (5.5)
 │   ├── file_editor_screen.dart   # editor textual e rascunhos
+│   ├── folha_editor_screen.dart  # novo em 7.0 — editor da Folha
 │   ├── calendar_screen.dart
 │   ├── calendar_mark_editor.dart
 │   └── calendar_settings_screen.dart
 │
+│   # (removido em 7.0: message_editor_screen.dart — a edição de mensagem
+│   # de texto passou a ser inline no balão/linha; ver RF02.4/RF20.)
+│
 ├── widgets/
 │   ├── message_bubble.dart       # balão (com selectionMode a partir de 5.2)
+│   ├── chat_message_row.dart     # novo em 7.0 — linha da conversa
+│   │                             # (balão + gestos, modo Padrão)
+│   ├── notebook_entry.dart       # novo em 7.0 — linha do modo Caderno
+│   ├── inline_text_editor.dart   # novo em 7.0 — edição inline no balão/linha
+│   ├── color_wheel.dart          # novo em 7.0 — roda de cores (só Flutter)
+│   ├── message_content_view.dart # novo em 7.0 — prévia reutilizável
+│   │                             # por tipo (pop-up do calendário)
 │   ├── message_details_sheet.dart
 │   ├── tag_chip.dart
 │   ├── tag_ribbon.dart
@@ -896,16 +1289,26 @@ lib/
 │                                 #   Markdown/Csv/Unsupported
 │
 ├── utils/
+│   ├── conversation_view.dart    # novo em 7.0 — resolução do modo
+│   │                             # (conversa > global > Padrão) e de
+│   │                             # ocultar nomes
 │   ├── file_kind.dart            # novo em 5.4 — FileKind, fileKindOf(),
 │   │                             # codeLanguageOf(), isTsv()
-│   └── text_encoding.dart        # BOM, line endings e UTF-8 (Sprint 11)
+│   ├── text_encoding.dart        # BOM, line endings e UTF-8 (Sprint 11)
+│   └── text_lists.dart           # listas em texto puro (Sprint 18);
+│                                 # nenhuma tela o usa desde a remoção da
+│                                 # MessageEditorScreen (ver RF20)
 │
 └── test/
     ├── backup/
     ├── calendar/
+    ├── conversation/             # Sprints 20–25, home, estilos, roda de cores
     ├── envelope/
-    ├── security/
-    └── utils/
+    ├── search/
+    ├── settings/
+    ├── theme/
+    ├── utils/
+    └── widgets/
 
 android/app/src/main/kotlin/com/example/simple_notes/
 │   └── MainActivity.kt           # canais, onNewIntent, copyOne()
@@ -929,15 +1332,28 @@ android/app/src/main/kotlin/com/example/simple_notes/
   padrão de compatibilidade JVM permanece ativa.
 ---
 
-## Pendências e limitações conhecidas (v6.0)
+## Pendências e limitações conhecidas (v7.0)
 
+- **Folha — colar imagem da área de transferência: não implementado.**
+  Exige o plugin `super_clipboard` (o `Clipboard` do Flutter só trata
+  texto) e Felipe **não aprovou** o plugin. A Folha recebe imagens só da
+  galeria.
+- **Folha — exportação em PDF: não implementado.** Não há dependência de
+  geração de PDF no projeto; a Folha é compartilhada como PNG exportado
+  (teto de 2048 px) e, se a exportação falhar, como o próprio `.folha`.
+- **Verificações que só podem ser confirmadas na máquina do Felipe:**
+  - suíte completa de testes verde (`flutter test`, após
+    `flutter pub get`, a partir de `simple_notes`);
+  - smoke test de upgrade **v6→v7 com cópia do banco real** (a suíte
+    automatizada não substitui);
+  - APK de release sem `INTERNET` (verificar com
+    `aapt dump permissions`).
 - **"Abrir com"**: a cópia usa espaço temporário igual ao arquivo e não há
   indicador de progresso; `file://` é restrito pelo Android 7+; o Arquivo
   aparece na própria lista "Abrir em outro app".
 - **Recebimento**: arquivo que falhar na cópia é ignorado e só aparece no
   log; legenda com vários nomes concatenados não é reconhecida como nome de
   arquivo.
-- A prévia da última mensagem na Home (RF06) ainda não está implementada.
 - Backup de todas as conversas, restauração da biometria, encaminhamento de
   subárvores de envelope e edição de RTF/CSV/PDF/mídia não fazem parte do
   escopo atual.
@@ -946,3 +1362,10 @@ android/app/src/main/kotlin/com/example/simple_notes/
 - O upgrade de banco com dados reais deve ser validado após gerar uma cópia
   de segurança do arquivo local. A validação desta entrega cobre a suíte
   automatizada e o APK, não substitui esse smoke test de dados do usuário.
+- Decisões em aberto: padronizar Âmbar/Brasa num único código entre os
+  modos claro e escuro do CARVOAK (hoje cada modo tem seus valores
+  medidos); ordem manual de conversas por arrasto (backlog); inverter o
+  eixo da conversa (descartado por ora); renderização Markdown das listas.
+- `Conversations.rascunho` é gravado **em claro** mesmo em conversa
+  protegida (comportamento atual). Avaliar cifrar o rascunho numa sprint
+  futura.

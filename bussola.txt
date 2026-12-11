@@ -16,6 +16,21 @@ CONVERSAS (criar, listar, renomear, excluir, busca por título)
 - lib/repositories/conversation_repository.dart
 - lib/providers/conversation_providers.dart
 - lib/database/tables.dart e lib/database/app_database.dart somente se mudar dados/schema.
+- Pin ("Fixar/Desafixar" no menu da conversa; fixadas sempre no topo, com
+  ícone), ordenação global (atividade, título A–Z, criação) e modos de
+  exibição da lista (lista, grade, detalhes) em home_screen.dart.
+- "Sem título": "+" cria a conversa com `tituloAutomatico = true`; o
+  descarte de vazias é `discardIfEmptyAutoTitled`/`discardAllEmptyAutoTitled`
+  em conversation_repository.dart, chamado pela Home e por
+  `lib/widgets/lost_capture_gate.dart` na abertura.
+
+MENU DA TELA PRINCIPAL (dois níveis)
+- O `⋮` da Home abre um bottom sheet em dois níveis: raiz só com
+  "Ordenar" e "Exibir"; tocar numa delas mostra as opções do nível, cada
+  uma com ícone próprio e marcação (check) na opção atual.
+- Arquivo: lib/screens/home_screen.dart (menu em dois níveis e ordenação/
+  modos); preferências globais em lib/repositories/settings_repository.dart.
+- Toda opção de escolha do app leva ícone + texto (ver INVARIANTES).
 
 CHAT, COMPOSIÇÃO E ENVIO DE TEXTO
 - lib/screens/chat_screen.dart (métodos de rascunho/envio relevantes)
@@ -38,12 +53,30 @@ VISUALIZAÇÃO / ABERTURA DE ANEXOS (Sprint 9/10)
 - lib/widgets/message_bubble.dart e/ou lib/widgets/message_details_sheet.dart para pontos de entrada.
 - lib/storage/media_storage.dart e lib/security/app_lock_shield.dart se mexer em resolução/abertura protegida.
 - lib/services/open_with_receiver.dart e lib/widgets/open_with_gate.dart somente se mudar o fluxo "Abrir com" (Sprint 10).
+- Renderização das mensagens: `lib/widgets/chat_message_row.dart` (modo
+  Padrão) e `lib/widgets/notebook_entry.dart` (modo Caderno); resolução do
+  modo em `lib/utils/conversation_view.dart`.
+- Folha NÃO abre no visualizador: o toque abre o editor; ver FOLHA
+  (Sprints 23–25).
 
 MENSAGENS: EDITAR, EXCLUIR, RENOMEAR OU SUBSTITUIR ARQUIVO
-- lib/screens/chat_screen.dart (ação e diálogo acionado)
+- Edição de texto é INLINE no balão/linha — não há tela cheia nem diálogo;
+  a antiga `MessageEditorScreen` foi REMOVIDA. Ver EDIÇÃO INLINE DE MENSAGEM.
+- lib/screens/chat_screen.dart (ação acionada; _editMessage)
 - lib/widgets/message_bubble.dart ou message_details_sheet.dart se mudar interação.
 - lib/repositories/conversation_repository.dart
 - lib/storage/media_storage.dart para operações físicas de arquivo.
+
+EDIÇÃO INLINE DE MENSAGEM
+- `lib/widgets/inline_text_editor.dart` (`InlineTextEditor`): o balão vira
+  campo editável no lugar, com Salvar/Cancelar ali mesmo; salvar persiste
+  via `updateMessageContent` no repositório. Usado em
+  `lib/widgets/message_bubble.dart` (Padrão) e `lib/widgets/notebook_entry.dart`
+  (Caderno), via `lib/widgets/chat_message_row.dart`.
+- Sem desfazer/refazer, sem listas de formatação e sem rascunho automático:
+  sair da edição sem salvar descarta o texto digitado, sem perguntar.
+  (O compositor mantém `UndoHistoryController` e listas em texto puro —
+  `lib/utils/text_lists.dart` — mas isso NÃO existe na edição inline.)
 
 TAGS
 - lib/screens/tags_screen.dart ou lib/screens/chat_screen.dart, conforme o ponto de uso
@@ -61,8 +94,11 @@ EDIÇÃO DE ARQUIVOS E BACKUP (Sprints 11/12)
   `lib/storage/media_storage.dart` salvam bytes de anexo atomicamente.
 - `lib/backup/backup_manifest.dart` define formato/validação/remapeamento;
   `lib/services/backup_service.dart` exporta/restaura ZIP com progresso.
-- O schema atual é v6; migrações v4→v5→v6 estão em
-  `lib/database/app_database.dart`.
+- O schema atual é v7; migração v6→v7 está em
+  `lib/database/app_database.dart` (fixadaEm, modoVisualizacao,
+  ocultarNomesMidia, tituloAutomatico). Backup formato 4 (Sprint 21):
+  acrescenta modoVisualizacao e ocultarNomesMidia; restauração aceita
+  formatos 1–4; fixadaEm NÃO entra no backup.
 
 ENVELOPES (Sprint 13)
 - `MessageType.envelope` é uma mensagem sem anexo; o nome fica em
@@ -98,10 +134,13 @@ ENVELOPES (Sprint 14)
   está pendente para evolução futura.
 
 CALENDÁRIO E LEMBRETES (Sprints 15/16)
-- Schema v6: CalendarMarks e MarkReminders; marcações ligadas seguem a
+- Schema v7: CalendarMarks e MarkReminders; marcações ligadas seguem a
   conversa/mensagem por FK com exclusão em cascata.
 - `lib/calendar/mark_preview.dart` monta a prévia textual/arquivo em uma linha;
   pin visual da mensagem está em `lib/widgets/message_bubble.dart`.
+- O pop-up de detalhes da marcação usa `lib/widgets/message_content_view.dart`
+  (`MessageContentView`, Sprint 22): texto rolável, imagem com zoom, vídeo,
+  áudio, documento, envelope e folha (miniatura + abrir no editor).
 - Telas: `calendar_screen.dart`, `calendar_mark_editor.dart`,
   `calendar_settings_screen.dart`; gate de notificação em
   `lib/widgets/calendar_notification_gate.dart`.
@@ -119,6 +158,27 @@ CALENDÁRIO E LEMBRETES (Sprints 15/16)
   após mais de 90 dias sem abrir o app, a janela só se estende na próxima
   abertura. Android usa permissão de notificações, boot receiver e fallback
   para alarme inexato; o app não declara INTERNET.
+
+FOLHA (Sprints 23–25)
+- `MessageType.folha` (último do enum). O arquivo `.folha` é um ZIP com
+  `manifest.json` (traços, textos, imagens) e `images/`; caminho relativo,
+  salvo via `MediaStorage` e criado por `appendMessages`; sobrescrita atômica.
+- Modelo: `lib/folha/folha_document.dart` (documento, elementos, histórico
+  de desfazer/refazer); rascunho em `lib/folha/folha_draft_store.dart`
+  (em conversa protegida, só em memória — invariante 67).
+- Editor: `lib/screens/folha_editor_screen.dart` (canvas infinito,
+  caneta/borracha/texto/imagem, Mover para pan/zoom; borracha com modos
+  "Só a parte" e "Tudo"); miniatura em `lib/folha/folha_thumbnail.dart`
+  (`ensureFolhaThumbnail`, `FolhaThumbnail`, `FolhaPaperFrame`).
+- Balão com miniatura em moldura de papel (retrato, selo "Folha") e linha
+  compacta no Caderno: `lib/widgets/message_bubble.dart`,
+  `lib/widgets/notebook_entry.dart`. Tipo em `lib/utils/file_kind.dart`;
+  detalhes em `lib/widgets/message_details_sheet.dart`.
+- Encaminhar cria cópia física independente; compartilhar exporta PNG da
+  área com conteúdo (`lib/services/share_service.dart`). NÃO há colar imagem
+  da área de transferência (plugin `super_clipboard` não aprovado) nem
+  exportação em PDF.
+- Backup: o `.folha` viaja como mídia; a miniatura NÃO viaja (é regenerada).
 
 BUSCA E FILTROS
 - lib/screens/chat_screen.dart para busca dentro da conversa
@@ -174,12 +234,35 @@ BANCO, MODELOS E MIGRAÇÕES
 - lib/database/app_database.g.dart é gerado: nunca editar manualmente.
 
 TEMA, FORMATAÇÃO E UTILITÁRIOS
+- lib/theme/app_theme.dart EXISTE e é central: estilos, paletas e CARVOAK;
+  ver ESTILOS, TEMA E RODA DE CORES. lib/app.dart aplica o tema global.
 - lib/utils/format.dart para datas/tamanhos
 - lib/utils/tag_colors.dart para cores de tags
 - lib/utils/text_normalize.dart para normalização textual
 - lib/utils/text_encoding.dart para BOM, line endings e validação UTF-8
 - lib/utils/file_kind.dart para classificação de anexos
-- lib/app.dart para configuração global. Não presumir que exista theme/app_theme.dart.
+- lib/utils/text_lists.dart para listas em texto puro (compositor)
+- lib/utils/conversation_view.dart para resolução de modo de visualização
+  e ocultar nome de mídia (conversa > global > padrão).
+
+ESTILOS, TEMA E RODA DE CORES
+- `AppStyle {padrao, carvoak, personalizado}` em
+  `lib/repositories/settings_repository.dart` (`AppSettings`, persistido em
+  SharedPreferences); Padrão é o default, CARVOAK é opt-in. Escolha do
+  estilo em `lib/screens/settings_screen.dart`.
+- `lib/theme/app_theme.dart`: `AppTheme.light/dark` (paleta + AMOLED),
+  `carvoakLight/carvoakDark` com esquemas explícitos — claro: Branco
+  #FFFFFF, Marrom #432212, Âmbar #E99806, Brasa #F16400; escuro: Carvão
+  #272425, Creme #F8F2ED, Âmbar #F89300, Brasa #F56900. Personalizado usa a
+  cor da roda como seed. Temas escuros são montados DO ZERO a partir do
+  esquema escuro (`_build`); nunca por `copyWith` do tema claro.
+- Roda de cores (`lib/widgets/color_wheel.dart`, só Flutter, sem dependência
+  nova): `showColorWheelDialog` usada no editor de tag
+  (`tag_editor_dialog.dart`), na paleta do tema (`settings_screen.dart`) e
+  na caneta da Folha (`folha_editor_screen.dart`).
+- Modo Caderno e ocultar nome de foto/vídeo/folha: global e por conversa
+  (schema v7); resolução em `lib/utils/conversation_view.dart`; renderização
+  em `lib/widgets/chat_message_row.dart` e `lib/widgets/notebook_entry.dart`.
 
 INTEGRAÇÃO ANDROID NATIVA (Sprint 10)
 - android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt
@@ -218,6 +301,35 @@ INVARIANTES CRÍTICOS — CONFERIR QUANDO A ÁREA FOR AFETADA
 - (Sprint 10) Legenda só é descartada se igual ao nome (com/sem extensão) de um dos arquivos.
 - (Sprint 10) dispose() não usa ref (ChatScreen e gates).
 - (Sprint 10) MainActivity DEVE estender FlutterFragmentActivity; cópia de content:// em thread de fundo (copyOne); ExternalViewerScreen não grava Message sintética no banco.
+- (Sprint 20) Fixar, ordenar e trocar o modo de exibição da lista NÃO alteram
+  dados de conversa nem `atualizadoEm`.
+- (Sprint 20) A prévia de conversa protegida na lista NUNCA decifra conteúdo.
+- (Sprint 20) Conversa com título automático, sem mensagens e sem rascunho é
+  descartada; qualquer rascunho, mensagem ou renomeação impede o descarte.
+- (Sprint 19) A home bar (MainShell) existe apenas nas telas raiz das abas;
+  telas empilhadas a cobrem.
+- (Sprint 21) Modo de visualização e ocultar nome de mídia NÃO alteram dados
+  de mensagem; só afetam a renderização. Resolução: conversa > global > Padrão.
+- (Sprints 18/23) Em conversa protegida, rascunhos de editores (mensagem e
+  folha) NÃO são gravados em disco.
+- (Sprint 23) O arquivo da folha usa caminho relativo, passa por MediaStorage
+  e `appendMessages`, e é substituído de forma atômica.
+- (Sprints 19–25) Preferências (tema, fonte, ordenação, modos) são locais;
+  nenhuma abre conexão de rede.
+- (Sprint 25) A folha segue o mesmo padrão de ocultar nome de foto/vídeo:
+  some no balão e no Caderno quando ocultar nomes de mídia está ativo.
+- (Sprint 25) A miniatura da folha atualiza após edição e salvamento: a
+  escrita evicta a miniatura e o tamanho do arquivo invalida o cache.
+- (Sprints 19–25) Temas escuros são montados do zero a partir do esquema
+  escuro; montar por `copyWith` do tema claro herdava texto escuro e
+  camuflava textos no fundo escuro.
+- Edição inline de mensagem NÃO tem desfazer/refazer nem rascunho automático;
+  sair sem salvar descarta o texto, sem perguntar.
+- (Sprint 24) Colar imagem da área de transferência na Folha NÃO está
+  implementado (plugin `super_clipboard` não aprovado); Folha compartilha
+  PNG, nunca PDF.
+- Todo item de escolha/opção do app tem ícone + texto (menus, diálogos,
+  seletores, configurações).
 
 REGRA FINAL
 Não abra o projeto inteiro “por garantia”. Use este mapa como índice inicial, confirme os nomes reais no código e leia arquivos adicionais apenas quando uma referência, dependência ou teste tornar isso necessário.

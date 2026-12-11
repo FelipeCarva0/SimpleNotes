@@ -141,20 +141,15 @@ abstract final class AppTheme {
     final scheme = amoled
         ? _carvoakDarkScheme.copyWith(surface: const Color(0xFF000000))
         : _carvoakDarkScheme;
-    final lightTheme = carvoakLight();
-    return lightTheme.copyWith(
-      colorScheme: scheme,
-      scaffoldBackgroundColor: scheme.surface,
-      appBarTheme: lightTheme.appBarTheme.copyWith(
-        backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
-      ),
+    // Monta do zero a partir do esquema escuro: montar por copyWith a
+    // partir do tema claro herdava o textTheme claro (texto escuro), e
+    // todo texto sem cor explícita — seções das configurações, datas
+    // do calendário — sumia no fundo carvão.
+    final theme = _build(scheme);
+    return theme.copyWith(
       canvasColor: scheme.surface,
-      dialogTheme: lightTheme.dialogTheme.copyWith(
+      dialogTheme: theme.dialogTheme.copyWith(
         backgroundColor: scheme.surfaceContainerHigh,
-      ),
-      bottomSheetTheme: lightTheme.bottomSheetTheme.copyWith(
-        backgroundColor: scheme.surface,
       ),
     );
   }
@@ -295,20 +290,14 @@ abstract final class AppTheme {
       brightness: Brightness.dark,
       surface: amoled ? const Color(0xFF000000) : null,
     );
-    final lightTheme = lightWithPalette(palette);
-    return lightTheme.copyWith(
-      colorScheme: scheme,
-      scaffoldBackgroundColor: scheme.surface,
-      appBarTheme: lightTheme.appBarTheme.copyWith(
-        backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
-      ),
+    // Mesmo motivo do carvoakDark: montar por copyWith a partir do
+    // tema claro herdava o textTheme claro (texto escuro) no fundo
+    // escuro. Monta do zero a partir do esquema escuro.
+    final theme = _build(scheme);
+    return theme.copyWith(
       canvasColor: scheme.surface,
-      dialogTheme: lightTheme.dialogTheme.copyWith(
+      dialogTheme: theme.dialogTheme.copyWith(
         backgroundColor: scheme.surfaceContainerHigh,
-      ),
-      bottomSheetTheme: lightTheme.bottomSheetTheme.copyWith(
-        backgroundColor: scheme.surface,
       ),
     );
   }
