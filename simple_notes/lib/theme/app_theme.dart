@@ -13,13 +13,14 @@ abstract final class AppTheme {
 
   // --- Cores medidas da identidade CARVOAK (item 3) ---
   //
-  // Modo claro: fundo branco, texto/contorno marrom, destaques âmbar
-  // e brasa. Modo escuro: fundo carvão, texto creme, destaques âmbar
-  // e brasa. Os demais tons (containers, contornos, variantes) são
-  // derivados destes quatro valores de cada modo.
+  // Modo claro: fundo creme, texto/contorno marrom, brasa como
+  // cor primária e âmbar como secundária. Modo escuro: fundo
+  // carvão, texto creme, brasa primária e âmbar secundária. Os
+  // demais tons (containers, contornos, variantes) são derivados
+  // destes quatro valores de cada modo.
 
-  /// CARVOAK claro: fundo.
-  static const carvoakLightSurface = Color(0xFFFFFFFF);
+  /// CARVOAK claro: fundo creme.
+  static const carvoakLightSurface = Color(0xFFF8F2ED);
 
   /// CARVOAK claro: texto e contorno.
   static const carvoakLightOnSurface = Color(0xFF432212);
@@ -45,11 +46,11 @@ abstract final class AppTheme {
   /// Esquema CARVOAK claro, explícito (não gerado por seed).
   static const _carvoakLightScheme = ColorScheme(
     brightness: Brightness.light,
-    primary: carvoakLightAmber,
+    primary: carvoakLightEmber,
     onPrimary: Color(0xFFFFFFFF),
     primaryContainer: Color(0xFFFCF0DA),
     onPrimaryContainer: carvoakLightOnSurface,
-    secondary: carvoakLightEmber,
+    secondary: carvoakLightAmber,
     onSecondary: Color(0xFFFFFFFF),
     secondaryContainer: Color(0xFFFDE8DA),
     onSecondaryContainer: carvoakLightOnSurface,
@@ -77,18 +78,18 @@ abstract final class AppTheme {
     scrim: Color(0xFF000000),
     inverseSurface: carvoakLightOnSurface,
     onInverseSurface: Color(0xFFF8F2ED),
-    inversePrimary: carvoakLightAmber,
-    surfaceTint: carvoakLightAmber,
+    inversePrimary: carvoakLightEmber,
+    surfaceTint: carvoakLightEmber,
   );
 
   /// Esquema CARVOAK escuro, explícito (não gerado por seed).
   static const _carvoakDarkScheme = ColorScheme(
     brightness: Brightness.dark,
-    primary: carvoakDarkAmber,
+    primary: carvoakDarkEmber,
     onPrimary: carvoakDarkSurface,
     primaryContainer: Color(0xFF6B3E00),
     onPrimaryContainer: Color(0xFFFFD9A0),
-    secondary: carvoakDarkEmber,
+    secondary: carvoakDarkAmber,
     onSecondary: carvoakDarkSurface,
     secondaryContainer: Color(0xFF6B2A00),
     onSecondaryContainer: Color(0xFFFFC9A8),
@@ -116,8 +117,8 @@ abstract final class AppTheme {
     scrim: Color(0xFF000000),
     inverseSurface: carvoakDarkOnSurface,
     onInverseSurface: carvoakDarkSurface,
-    inversePrimary: carvoakLightAmber,
-    surfaceTint: carvoakDarkAmber,
+    inversePrimary: carvoakLightEmber,
+    surfaceTint: carvoakDarkEmber,
   );
 
   static ThemeData get light => lightWithPalette(const Color(0xFF6750A4));
