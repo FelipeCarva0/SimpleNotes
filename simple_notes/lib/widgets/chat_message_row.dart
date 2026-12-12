@@ -56,12 +56,17 @@ class ChatMessageRow extends StatelessWidget {
   /// ou abrir o anexo. `null` em seleção.
   final VoidCallback? onContentTap;
 
-  /// Edição inline em andamento nesta mensagem: desliga o swipe e o
-  /// arrastar (o gesto não pode disputar com o campo de texto) e faz
-  /// o balão/linha virar o campo editável no lugar.
-  final bool editing;
-  final Future<void> Function(String newText)? onSaveEdit;
-  final VoidCallback? onCancelEdit;
+  /// Edição inline em andamento nesta mensagem (controller do
+  /// `ChatScreen`): desliga o swipe e o arrastar (o gesto não pode
+  /// disputar com o campo de texto) e faz o balão/linha virar o
+  /// campo editável no lugar. As opções Cancelar/Salvar ficam na
+  /// barra de edição, no lugar do campo de nova mensagem.
+  final TextEditingController? editController;
+
+  /// Salvamento da edição em andamento: trava o campo do balão/linha.
+  final bool editSaving;
+
+  bool get editing => editController != null;
 
   final void Function(LongPressStartDetails)? onLongPressStart;
   final void Function(LongPressMoveUpdateDetails)? onLongPressMoveUpdate;
@@ -90,9 +95,8 @@ class ChatMessageRow extends StatelessWidget {
     required this.calendarMarked,
     this.onTap,
     this.onContentTap,
-    this.editing = false,
-    this.onSaveEdit,
-    this.onCancelEdit,
+    this.editController,
+    this.editSaving = false,
     this.onLongPressStart,
     this.onLongPressMoveUpdate,
     this.onLongPressEnd,
@@ -166,9 +170,8 @@ class ChatMessageRow extends StatelessWidget {
       hitTargetKey: hitTargetKey,
       calendarMarked: calendarMarked,
       hideMediaName: hideMediaName,
-      editing: editing,
-      onSaveEdit: onSaveEdit,
-      onCancelEdit: onCancelEdit,
+      editController: editController,
+      editSaving: editSaving,
     );
   }
 
@@ -181,9 +184,8 @@ class ChatMessageRow extends StatelessWidget {
       calendarMarked: calendarMarked,
       hideMediaName: hideMediaName,
       onTap: selecting ? null : onContentTap,
-      editing: editing,
-      onSaveEdit: onSaveEdit,
-      onCancelEdit: onCancelEdit,
+      editController: editController,
+      editSaving: editSaving,
     );
   }
 }

@@ -34,12 +34,15 @@ class NotebookEntry extends ConsumerWidget {
   /// abrir o anexo. `null` em seleção (o toque é tratado por fora).
   final VoidCallback? onTap;
 
-  /// Edição inline: quando `true` e a mensagem é de texto, a linha
-  /// vira um campo editável no lugar (ver [InlineTextEditor]) em vez
-  /// de abrir outra tela. Só vale com [onSaveEdit]/[onCancelEdit].
-  final bool editing;
-  final Future<void> Function(String newText)? onSaveEdit;
-  final VoidCallback? onCancelEdit;
+  /// Edição inline: quando não é `null` e a mensagem é de texto, a
+  /// linha vira um campo editável no lugar (ver [InlineTextEditor])
+  /// em vez de abrir outra tela. O controller é do `ChatScreen`; as
+  /// opções Cancelar/Salvar ficam na barra de edição, no lugar do
+  /// campo de nova mensagem — não aqui dentro.
+  final TextEditingController? editController;
+
+  /// Salvamento da edição em andamento: trava o campo da linha.
+  final bool editSaving;
 
   const NotebookEntry({
     super.key,
@@ -50,9 +53,8 @@ class NotebookEntry extends ConsumerWidget {
     this.calendarMarked = false,
     this.hideMediaName = false,
     this.onTap,
-    this.editing = false,
-    this.onSaveEdit,
-    this.onCancelEdit,
+    this.editController,
+    this.editSaving = false,
   });
 
   @override
@@ -115,14 +117,14 @@ class NotebookEntry extends ConsumerWidget {
   Widget _content(BuildContext context, TextStyle textStyle) {
     switch (message.tipo) {
       case MessageType.texto:
-        // Edição inline: a linha vira o campo editável no lugar.
-        if (editing && onSaveEdit != null && onCancelEdit != null) {
+        // Edição inline: a linha vira o campo editável no lugar; as
+        // opções Cancelar/Salvar ficam na barra de edição (no lugar
+        // do campo de nova mensagem), não aqui dentro.
+        if (editController != null) {
           return InlineTextEditor(
-            initialText: message.conteudoTexto ?? '',
+            controller: editController!,
             textStyle: textStyle,
-            actionColor: Theme.of(context).colorScheme.onSurface,
-            onSave: onSaveEdit!,
-            onCancel: onCancelEdit!,
+            enabled: !editSaving,
           );
         }
         return highlightedText(

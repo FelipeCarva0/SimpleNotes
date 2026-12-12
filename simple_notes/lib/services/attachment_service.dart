@@ -83,26 +83,46 @@ class AttachmentService {
     }
   }
 
+  /// Mantém só os anexos cujo tipo está em [allowed].
+  ///
+  /// Por que filtrar aqui se o seletor já foi aberto "só galeria" ou
+  /// "só áudio"? Porque o seletor do Android pode cair no gerenciador
+  /// de arquivos em aparelhos sem o seletor de fotos/mídia (visto no
+  /// moto g53): aí dá para escolher qualquer arquivo, e sem este
+  /// filtro um PDF escolhido pela "galeria" entraria como documento.
+  /// O filtro garante o resultado por tipo, mostre o Android o que
+  /// mostrar; o que não é do tipo certo é descartado em silêncio.
+  static List<PickedAttachment> onlyTypes(
+    List<PickedAttachment> items,
+    Set<MessageType> allowed,
+  ) => items.where((a) => allowed.contains(a.tipo)).toList();
+
   /// Abre o picker nativo com fotos **e** vídeos juntos, permitindo
   /// seleção múltipla. O `MessageType` de cada item é inferido por
-  /// [inferType] (a partir do MIME).
+  /// [inferType] (a partir do MIME) e só imagem/vídeo passam pelo
+  /// filtro de [onlyTypes] — ver o comentário lá.
   ///
   /// Devolve `[]` se o usuário cancelar. **Não** distingue
   /// "cancelei" de "não escolhi nada" — quem chama trata ambos como no-op.
   Future<List<PickedAttachment>> pickMultipleMedia() async {
     try {
       final xs = await _imagePicker.pickMultipleMedia();
-      return xs
+      final picked = xs
           .map((x) => _fromXFile(x, inferType(x.path)))
           .whereType<PickedAttachment>()
           .toList();
+      return onlyTypes(picked, {MessageType.imagem, MessageType.video});
     } catch (e) {
       throw _mapPickerError(e, 'galeria');
     }
   }
 
-  Future<List<PickedAttachment>> pickMultipleAudioFiles() =>
-      pickMultipleFiles(FileType.audio);
+  /// Áudios do dispositivo: só itens de tipo áudio passam (ver
+  /// [onlyTypes] — o seletor pode cair no gerenciador de arquivos).
+  Future<List<PickedAttachment>> pickMultipleAudioFiles() async => onlyTypes(
+    await pickMultipleFiles(FileType.audio),
+    {MessageType.audio},
+  );
   Future<List<PickedAttachment>> pickMultipleDocuments() =>
       pickMultipleFiles(FileType.any);
 
@@ -173,8 +193,13 @@ class AttachmentService {
     return _pickWithFilePicker(FileType.any);
   }
 
+  /// Um áudio do dispositivo. Se o arquivo escolhido não for áudio
+  /// (seletor caiu no gerenciador de arquivos — ver [onlyTypes]),
+  /// devolve null, como se nada tivesse sido escolhido.
   Future<PickedAttachment?> pickAudioFile() async {
-    return _pickWithFilePicker(FileType.audio);
+    final picked = await _pickWithFilePicker(FileType.audio);
+    if (picked == null || picked.tipo != MessageType.audio) return null;
+    return picked;
   }
 
   /// Escolhe um arquivo. O tipo da Mensagem é inferido pelo MIME, mas

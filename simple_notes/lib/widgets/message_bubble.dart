@@ -47,12 +47,15 @@ class MessageBubble extends ConsumerWidget {
   /// mostrando o nome; só a renderização muda (invariante 66).
   final bool hideMediaName;
 
-  /// Edição inline: quando `true` e a mensagem é de texto, o balão
-  /// vira um campo editável no lugar (ver [InlineTextEditor]) em vez
-  /// de abrir outra tela. Só vale com [onSaveEdit]/[onCancelEdit].
-  final bool editing;
-  final Future<void> Function(String newText)? onSaveEdit;
-  final VoidCallback? onCancelEdit;
+  /// Edição inline: quando não é `null` e a mensagem é de texto, o
+  /// balão vira um campo editável no lugar (ver [InlineTextEditor])
+  /// em vez de abrir outra tela. O controller é do `ChatScreen`; as
+  /// opções Cancelar/Salvar ficam na barra de edição, no lugar do
+  /// campo de nova mensagem — não aqui dentro.
+  final TextEditingController? editController;
+
+  /// Salvamento da edição em andamento: trava o campo do balão.
+  final bool editSaving;
 
   const MessageBubble({
     super.key,
@@ -66,9 +69,8 @@ class MessageBubble extends ConsumerWidget {
     this.hitTargetKey,
     this.calendarMarked = false,
     this.hideMediaName = false,
-    this.editing = false,
-    this.onSaveEdit,
-    this.onCancelEdit,
+    this.editController,
+    this.editSaving = false,
   });
 
   @override
@@ -117,11 +119,21 @@ class MessageBubble extends ConsumerWidget {
                     color: selected
                         ? scheme.secondaryContainer
                         : scheme.primaryContainer,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(14),
-                      topRight: Radius.circular(14),
-                      bottomLeft: Radius.circular(14),
-                      bottomRight: Radius.circular(2),
+                    // Editando, as quinas ficam menos arredondadas
+                    // (raio 8) para o campo interno não parecer
+                    // espremido nas curvas do balão; fora da edição
+                    // o balão é exatamente como sempre (raio 14).
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(
+                        editController != null ? 8 : 14,
+                      ),
+                      topRight: Radius.circular(
+                        editController != null ? 8 : 14,
+                      ),
+                      bottomLeft: Radius.circular(
+                        editController != null ? 8 : 14,
+                      ),
+                      bottomRight: const Radius.circular(2),
                     ),
                     border: moveTarget
                         ? Border.all(color: scheme.primary, width: 3)
@@ -208,14 +220,14 @@ class MessageBubble extends ConsumerWidget {
     final textStyle = TextStyle(color: scheme.onPrimaryContainer);
     switch (message.tipo) {
       case MessageType.texto:
-        // Edição inline: o balão vira o campo editável no lugar.
-        if (editing && onSaveEdit != null && onCancelEdit != null) {
+        // Edição inline: o balão vira o campo editável no lugar; as
+        // opções Cancelar/Salvar ficam na barra de edição (no lugar
+        // do campo de nova mensagem), não aqui dentro.
+        if (editController != null) {
           return InlineTextEditor(
-            initialText: message.conteudoTexto ?? '',
+            controller: editController!,
             textStyle: textStyle,
-            actionColor: scheme.onPrimaryContainer,
-            onSave: onSaveEdit!,
-            onCancel: onCancelEdit!,
+            enabled: !editSaving,
           );
         }
         return highlightedText(

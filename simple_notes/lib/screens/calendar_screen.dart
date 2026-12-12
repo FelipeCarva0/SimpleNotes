@@ -464,6 +464,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
   Widget build(BuildContext context) {
     final marksAsync = ref.watch(calendarMarksProvider);
     final scheme = Theme.of(context).colorScheme;
+    // Tamanho da fonte das configurações (textScaler): as alturas
+    // fixas da biblioteca (dias da semana 16, linha 52) cortavam os
+    // rótulos dom/seg/ter... com a fonte maior. Acompanham a escala,
+    // com teto para o calendário não deformar.
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.isTab,
@@ -507,6 +512,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
             children: [
               TableCalendar<CalendarMarkOccurrence>(
                 locale: 'pt_BR',
+                // 20 = altura de linha do texto padrão; escala com a
+                // fonte para os dias da semana não cortarem (o padrão
+                // da biblioteca é 16 fixo). Linha do dia escala com
+                // teto menor, só para o número respirar.
+                daysOfWeekHeight: 20 * fontScale.clamp(1.0, 2.0),
+                rowHeight: 52 * fontScale.clamp(1.0, 1.25),
                 firstDay: DateTime(1900),
                 lastDay: DateTime(2200),
                 focusedDay: _focusedDay,

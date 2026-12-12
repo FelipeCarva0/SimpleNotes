@@ -14,13 +14,25 @@ class TagRibbon extends StatelessWidget {
 
   const TagRibbon({super.key, required this.date, this.tag});
 
-  static const double height = 30;
+  /// Altura da faixa com a fonte em 100%. A altura real acompanha o
+  /// `textScaler` (tamanho da fonte das configurações): com altura
+  /// fixa, nome da tag + data passavam da faixa com a fonte maior e
+  /// davam "overflowed by X pixels".
+  static const double baseHeight = 30;
+
+  /// Linha reservada do título quando não há tag (11 × 1.1), para a
+  /// data ficar na mesma posição com e sem tag.
+  static const double _titleLineHeight = 12.1;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final tag = this.tag;
     final color = tag != null ? tagColorFromHex(tag.cor) : null;
+    // Só cresce: com a fonte menor que 100% a faixa continua como
+    // sempre foi; o teto evita exagero fora da faixa das
+    // configurações (0.85–1.5).
+    final fontScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
 
     final baseText = color == null
         ? scheme.onSurfaceVariant
@@ -33,7 +45,7 @@ class TagRibbon extends StatelessWidget {
         final labelMaxWidth = constraints.maxWidth * 0.25;
 
         return Container(
-          height: height,
+          height: baseHeight * fontScale,
           width: double.infinity,
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.only(left: 8),
@@ -62,8 +74,10 @@ class TagRibbon extends StatelessWidget {
                     ),
                   )
                 else
-                  // Reserva a linha do título para a data ficar no mesmo lugar.
-                  const SizedBox(height: 12.1),
+                  // Reserva a linha do título (escalada com a fonte,
+                  // igual ao título de verdade) para a data ficar no
+                  // mesmo lugar com e sem tag.
+                  SizedBox(height: _titleLineHeight * fontScale),
                 Text(
                   formatDate(date),
                   maxLines: 1,

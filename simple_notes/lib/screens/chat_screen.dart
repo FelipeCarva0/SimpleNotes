@@ -95,6 +95,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Edição inline (item 1): id da mensagem de texto cujo balão/linha
   /// está virado em campo editável no lugar. `null` = ninguém editando.
   String? _editingMessageId;
+
+  /// Controller do campo de edição (no balão/linha), criado ao começar
+  /// a editar com o texto atual da mensagem e descartado ao
+  /// salvar/cancelar. É o mesmo estado que a barra de edição lê para
+  /// saber se o texto mudou — campo e barra nunca divergem.
+  TextEditingController? _editController;
+
+  /// Texto da mensagem quando a edição começou (para o "mudou ou
+  /// não" que habilita o Salvar da barra de edição).
+  String? _editingInitialText;
+
+  /// Salvamento da edição em andamento: a barra mostra progresso e
+  /// desativa os botões; o campo do balão/linha trava.
+  bool _savingEdit = false;
   bool _draftLoaded = false;
   bool _sendingAttachment = false;
   int _batchTotal = 0;
@@ -2620,6 +2634,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     _controller.dispose();
     _composerUndo.dispose();
+    _editController?.dispose();
     _move.dispose();
     super.dispose();
   }
@@ -2661,31 +2676,85 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
     if (message.tipo != MessageType.texto) return;
     if (!mounted) return;
-    setState(() => _editingMessageId = message.id);
+    _startInlineEdit(message);
+  }
+
+  /// Começa a edição inline: o balão/linha vira o campo editável e,
+  /// no lugar do campo de nova mensagem (composer), entra a barra de
+  /// edição com Cancelar/Salvar — os dois campos na tela ao mesmo
+  /// tempo confundiam o usuário. O rascunho de nova mensagem
+  /// ([_controller]) não é tocado: ao sair da edição ele volta como
+  /// estava. Tocar noutra mensagem enquanto edita troca a edição
+  /// para ela, descartando o texto em andamento (comportamento de
+  /// antes).
+  void _startInlineEdit(Message message) {
+    final previous = _editController;
+    final initialText = message.conteudoTexto ?? '';
+    setState(() {
+      _editingMessageId = message.id;
+      _editingInitialText = initialText;
+      _editController = TextEditingController(text: initialText);
+      _savingEdit = false;
+    });
+    // O campo da edição anterior desmonta neste rebuild; descartar o
+    // controller só depois do frame evita "usado após dispose".
+    if (previous != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => previous.dispose(),
+      );
+    }
+  }
+
+  /// Encerra a edição inline (salvou ou cancelou): a barra de edição
+  /// sai, o composer volta com o rascunho preservado e o balão/linha
+  /// é reconstruído com o conteúdo do banco.
+  void _endInlineEdit() {
+    final controller = _editController;
+    setState(() {
+      _editingMessageId = null;
+      _editingInitialText = null;
+      _editController = null;
+      _savingEdit = false;
+    });
+    // Idem [_startInlineEdit]: o campo do balão/linha ainda desmonta
+    // neste rebuild, então o dispose espera o fim do frame.
+    if (controller != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => controller.dispose(),
+      );
+    }
   }
 
   /// Salva a edição inline: o mesmo caminho de persistência do antigo
   /// editor em tela cheia — só o `conteudoTexto` muda; data, tag e
   /// posição ficam intactas (ver `updateMessageContent`). Em caso de
-  /// erro, relança para o editor manter o campo aberto.
-  Future<void> _saveInlineEdit(String messageId, String newText) async {
+  /// erro, avisa e continua editando para tentar de novo.
+  Future<void> _saveInlineEdit() async {
+    final messageId = _editingMessageId;
+    final controller = _editController;
+    if (messageId == null || controller == null || _savingEdit) return;
+    if (controller.text == _editingInitialText) return;
+    setState(() => _savingEdit = true);
     try {
       await ref
           .read(conversationRepositoryProvider)
-          .updateMessageContent(messageId, newText.trim());
+          .updateMessageContent(messageId, controller.text.trim());
     } catch (e) {
       debugPrint('Erro ao salvar mensagem: $e');
-      if (mounted) _showSnack('Não foi possível salvar a mensagem.');
-      rethrow;
+      if (!mounted) return;
+      _showSnack('Não foi possível salvar a mensagem.');
+      setState(() => _savingEdit = false);
+      return;
     }
     if (!mounted) return;
-    setState(() => _editingMessageId = null);
+    _endInlineEdit();
   }
 
   /// Cancela a edição inline: descarta o campo e o texto original
   /// volta (o balão é reconstruído com o conteúdo do banco).
   void _cancelInlineEdit() {
-    setState(() => _editingMessageId = null);
+    if (_savingEdit) return;
+    _endInlineEdit();
   }
 
   /// RF02.6 / RF03 — sobrescrita manual da data, independente do fluxo
@@ -3116,14 +3185,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 onContentTap: _selecting
                                     ? null
                                     : _contentTapFor(message, notebook),
-                                editing: isEditing,
-                                onSaveEdit: isEditing
-                                    ? (text) =>
-                                          _saveInlineEdit(message.id, text)
+                                editController: isEditing
+                                    ? _editController
                                     : null,
-                                onCancelEdit: isEditing
-                                    ? _cancelInlineEdit
-                                    : null,
+                                editSaving: _savingEdit,
                                 onLongPressStart: canDrag
                                     ? (_) => HapticFeedback.mediumImpact()
                                     : null,
@@ -3167,13 +3232,42 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 total: _batchTotal,
                 onCancel: _batchTotal > 0 ? _cancelBatch : null,
               ),
-            _Composer(
-              controller: _controller,
-              undoController: _composerUndo,
-              enabled: _draftLoaded,
-              onChanged: _onDraftChanged,
-              onSend: _send,
-              onAttach: _sendingAttachment ? null : _onAttachPressed,
+            // Editando uma mensagem, o campo de nova mensagem sai de
+            // cena e as opções de edição ocupam o lugar dele (os dois
+            // campos na tela ao mesmo tempo confundiam o usuário).
+            // Troca com animação simples e rápida: fade + altura,
+            // ancorada embaixo. O rascunho de nova mensagem vive em
+            // [_controller] e volta intacto ao sair da edição.
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: SizeTransition(
+                  sizeFactor: animation,
+                  axisAlignment: 1,
+                  child: child,
+                ),
+              ),
+              child: _editingMessageId != null && _editController != null
+                  ? _EditBar(
+                      key: const ValueKey('edit-bar'),
+                      controller: _editController!,
+                      initialText: _editingInitialText ?? '',
+                      saving: _savingEdit,
+                      onSave: _saveInlineEdit,
+                      onCancel: _cancelInlineEdit,
+                    )
+                  : _Composer(
+                      key: const ValueKey('composer'),
+                      controller: _controller,
+                      undoController: _composerUndo,
+                      enabled: _draftLoaded,
+                      onChanged: _onDraftChanged,
+                      onSend: _send,
+                      onAttach: _sendingAttachment
+                          ? null
+                          : _onAttachPressed,
+                    ),
             ),
           ],
         ),
@@ -3238,6 +3332,7 @@ class _Composer extends StatefulWidget {
   final VoidCallback? onAttach;
 
   const _Composer({
+    super.key,
     required this.controller,
     required this.undoController,
     required this.enabled,
@@ -3290,6 +3385,82 @@ class _ComposerState extends State<_Composer> {
             IconButton.filled(
               onPressed: widget.enabled ? widget.onSend : null,
               icon: const Icon(Icons.send),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Barra de edição inline: ocupa o lugar do campo de nova mensagem
+/// ([_Composer]) enquanto uma mensagem está sendo editada no
+/// balão/linha, para os dois campos não ficarem na tela ao mesmo
+/// tempo confundindo o usuário.
+///
+/// - Indicador "Editando mensagem" (ícone + texto) à esquerda;
+/// - Cancelar e Salvar (ícone + texto) à direita;
+/// - Salvar só fica ativo quando o texto mudou ([initialText]) —
+///   escuta o [controller] para reagir a cada tecla sem reconstruir
+///   a tela inteira;
+/// - Durante o salvamento ([saving]), mostra progresso no Salvar e
+///   desativa os dois botões; em erro, a edição continua aberta.
+class _EditBar extends StatelessWidget {
+  final TextEditingController controller;
+  final String initialText;
+  final bool saving;
+  final VoidCallback onSave;
+  final VoidCallback onCancel;
+
+  const _EditBar({
+    super.key,
+    required this.controller,
+    required this.initialText,
+    required this.saving,
+    required this.onSave,
+    required this.onCancel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+        child: Row(
+          children: [
+            Icon(Icons.edit_outlined, color: scheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Editando mensagem',
+                style: Theme.of(context).textTheme.titleSmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: saving ? null : onCancel,
+              icon: const Icon(Icons.close),
+              label: const Text('Cancelar'),
+            ),
+            const SizedBox(width: 8),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) {
+                final dirty = value.text != initialText;
+                return FilledButton.icon(
+                  onPressed: (dirty && !saving) ? onSave : null,
+                  icon: saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.check),
+                  label: const Text('Salvar'),
+                );
+              },
             ),
           ],
         ),

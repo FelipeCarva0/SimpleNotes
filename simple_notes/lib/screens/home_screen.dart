@@ -887,13 +887,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ConversationListMode.grid) {
                   return GridView.builder(
                     padding: const EdgeInsets.all(12),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          childAspectRatio: 1.35,
-                          crossAxisSpacing: 8,
-                          mainAxisSpacing: 8,
-                        ),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      // A célula cresce em altura com o tamanho da
+                      // fonte (textScaler): com proporção fixa, título
+                      // + prévia estouravam a célula ("overflowed")
+                      // com a fonte maior em telas estreitas. Teto
+                      // para a grade não deformar.
+                      childAspectRatio:
+                          1.35 /
+                          MediaQuery.textScalerOf(
+                            context,
+                          ).scale(1).clamp(1.0, 1.25),
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                    ),
                     itemCount: conversations.length,
                     itemBuilder: (context, index) {
                       final summary = conversations[index];
