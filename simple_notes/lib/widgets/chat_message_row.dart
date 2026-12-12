@@ -44,6 +44,11 @@ class ChatMessageRow extends StatelessWidget {
   /// Ocultar o nome de foto e vídeo (resolução conversa > global).
   final bool hideMediaName;
 
+  /// Mídia em miniatura (configuração global): ligado, foto e vídeo
+  /// aparecem com a prévia; desligado, só o ícone do arquivo. Vale
+  /// para os dois modos de visualização.
+  final bool mediaThumbnail;
+
   /// Esta mensagem é alvo de soltar num envelope durante o mover.
   final bool moveTarget;
   final GlobalKey? hitTargetKey;
@@ -90,6 +95,7 @@ class ChatMessageRow extends StatelessWidget {
     required this.canDrag,
     required this.notebook,
     required this.hideMediaName,
+    this.mediaThumbnail = true,
     required this.moveTarget,
     this.hitTargetKey,
     required this.calendarMarked,
@@ -170,6 +176,7 @@ class ChatMessageRow extends StatelessWidget {
       hitTargetKey: hitTargetKey,
       calendarMarked: calendarMarked,
       hideMediaName: hideMediaName,
+      mediaThumbnail: mediaThumbnail,
       editController: editController,
       editSaving: editSaving,
     );
@@ -183,6 +190,7 @@ class ChatMessageRow extends StatelessWidget {
       selected: selected,
       calendarMarked: calendarMarked,
       hideMediaName: hideMediaName,
+      mediaThumbnail: mediaThumbnail,
       onTap: selecting ? null : onContentTap,
       editController: editController,
       editSaving: editSaving,

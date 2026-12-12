@@ -21,6 +21,14 @@ class AppSettings {
   final double fontScale;
   final ConversationViewMode conversationView;
   final bool hideMediaNames;
+
+  /// Mídia em miniatura: ligado, foto, vídeo e folha aparecem com a
+  /// prévia na conversa (no Caderno, prévia grande no fluxo do
+  /// texto, visível sem abrir); desligado, foto e vídeo viram só o
+  /// ícone do arquivo e a folha fica na miniatura pequena. Vale para
+  /// os dois modos de visualização (Padrão e Caderno). O padrão é
+  /// ligado: o Padrão continua como sempre foi.
+  final bool mediaThumbnail;
   final ConversationSort conversationSort;
   final ConversationListMode conversationListMode;
   final AppStyle appStyle;
@@ -37,6 +45,7 @@ class AppSettings {
     this.fontScale = 1,
     this.conversationView = ConversationViewMode.standard,
     this.hideMediaNames = false,
+    this.mediaThumbnail = true,
     this.conversationSort = ConversationSort.activity,
     this.conversationListMode = ConversationListMode.list,
     this.appStyle = AppStyle.padrao,
@@ -50,6 +59,7 @@ class AppSettings {
     double? fontScale,
     ConversationViewMode? conversationView,
     bool? hideMediaNames,
+    bool? mediaThumbnail,
     ConversationSort? conversationSort,
     ConversationListMode? conversationListMode,
     AppStyle? appStyle,
@@ -63,6 +73,7 @@ class AppSettings {
       fontScale: fontScale ?? this.fontScale,
       conversationView: conversationView ?? this.conversationView,
       hideMediaNames: hideMediaNames ?? this.hideMediaNames,
+      mediaThumbnail: mediaThumbnail ?? this.mediaThumbnail,
       conversationSort: conversationSort ?? this.conversationSort,
       conversationListMode: conversationListMode ?? this.conversationListMode,
       appStyle: appStyle ?? this.appStyle,
@@ -80,6 +91,7 @@ class SettingsRepository {
   static const _fontScaleKey = 'settings.fontScale';
   static const _conversationViewKey = 'settings.conversationView';
   static const _hideMediaNamesKey = 'settings.hideMediaNames';
+  static const _mediaThumbnailKey = 'settings.mediaThumbnail';
   static const _conversationSortKey = 'settings.conversationSort';
   static const _conversationListModeKey = 'settings.conversationListMode';
   static const _appStyleKey = 'settings.appStyle';
@@ -95,6 +107,7 @@ class SettingsRepository {
       conversationView:
           ConversationViewMode.values[prefs.getInt(_conversationViewKey) ?? 0],
       hideMediaNames: prefs.getBool(_hideMediaNamesKey) ?? false,
+      mediaThumbnail: prefs.getBool(_mediaThumbnailKey) ?? true,
       conversationSort:
           ConversationSort.values[prefs.getInt(_conversationSortKey) ?? 0],
       conversationListMode: ConversationListMode
@@ -115,6 +128,7 @@ class SettingsRepository {
     await prefs.setDouble(_fontScaleKey, settings.fontScale);
     await prefs.setInt(_conversationViewKey, settings.conversationView.index);
     await prefs.setBool(_hideMediaNamesKey, settings.hideMediaNames);
+    await prefs.setBool(_mediaThumbnailKey, settings.mediaThumbnail);
     await prefs.setInt(_conversationSortKey, settings.conversationSort.index);
     await prefs.setInt(
       _conversationListModeKey,

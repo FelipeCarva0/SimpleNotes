@@ -5,6 +5,10 @@ import '../providers/conversation_providers.dart';
 import '../repositories/new_message.dart';
 import '../utils/text_normalize.dart';
 
+/// Folha de seleção de envelope (buscar, criar novo, escolher da
+/// árvore). Devolve o id do envelope escolhido, ou `null` se a folha
+/// for fechada sem escolha. [excludedEnvelopeIds] ficam fora da
+/// lista (com as subárvores já resolvidas por quem chama).
 Future<String?> showEnvelopePickerSheet(
   BuildContext context, {
   required String conversationId,
@@ -15,34 +19,82 @@ Future<String?> showEnvelopePickerSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => _EnvelopePickerSheet(
+    builder: (_) => _EnvelopePickerSheet<String>(
       conversationId: conversationId,
       envelopes: envelopes,
       excludedEnvelopeIds: excludedEnvelopeIds,
+      resultFor: (envelopeId, copy) => envelopeId,
     ),
   );
 }
 
-class _EnvelopePickerSheet extends ConsumerStatefulWidget {
+/// Folha "Enviar para envelope": a mesma seleção de envelope, mas
+/// com a pergunta Mover/Copiar no topo (padrão: Mover) — a escolha
+/// que antes eram dois itens do menu de seleção mora aqui dentro, e
+/// tocar num envelope executa a ação escolhida. As exclusões da
+/// lista acompanham a escolha: mover não oferece
+/// [moveExcludedEnvelopeIds] (envelope atual e envelopes
+/// selecionados, com as subárvores já resolvidas por quem chama);
+/// copiar oferece qualquer envelope, inclusive o atual. Devolve o
+/// envelope e a ação, ou `null` se a folha for fechada sem escolha.
+Future<({String envelopeId, bool copy})?> showEnvelopeSendSheet(
+  BuildContext context, {
+  required String conversationId,
+  required List<Message> envelopes,
+  Set<String> moveExcludedEnvelopeIds = const {},
+}) {
+  return showModalBottomSheet<({String envelopeId, bool copy})>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _EnvelopePickerSheet<({String envelopeId, bool copy})>(
+      conversationId: conversationId,
+      envelopes: envelopes,
+      excludedEnvelopeIds: moveExcludedEnvelopeIds,
+      askMoveOrCopy: true,
+      resultFor: (envelopeId, copy) => (envelopeId: envelopeId, copy: copy),
+    ),
+  );
+}
+
+class _EnvelopePickerSheet<T> extends ConsumerStatefulWidget {
   final String conversationId;
   final List<Message> envelopes;
+
+  /// Envelopes fora da lista. Na folha "Enviar para envelope", são
+  /// as exclusões do Mover; no Copiar, qualquer envelope aparece.
   final Set<String> excludedEnvelopeIds;
+
+  /// Pergunta Mover/Copiar no topo da folha (só no fluxo "Enviar
+  /// para envelope"; os demais usos do picker não perguntam).
+  final bool askMoveOrCopy;
+
+  /// Monta o resultado da folha a partir do envelope tocado (ou
+  /// recém-criado) e da ação escolhida.
+  final T Function(String envelopeId, bool copy) resultFor;
 
   const _EnvelopePickerSheet({
     required this.conversationId,
     required this.envelopes,
     required this.excludedEnvelopeIds,
+    this.askMoveOrCopy = false,
+    required this.resultFor,
   });
 
   @override
-  ConsumerState<_EnvelopePickerSheet> createState() =>
-      _EnvelopePickerSheetState();
+  ConsumerState<_EnvelopePickerSheet<T>> createState() =>
+      _EnvelopePickerSheetState<T>();
 }
 
-class _EnvelopePickerSheetState extends ConsumerState<_EnvelopePickerSheet> {
+class _EnvelopePickerSheetState<T>
+    extends ConsumerState<_EnvelopePickerSheet<T>> {
   final _searchController = TextEditingController();
   String _query = '';
   bool _creating = false;
+
+  /// Ação escolhida na pergunta da folha "Enviar para envelope":
+  /// `false` = Mover (padrão), `true` = Copiar.
+  bool _copy = false;
 
   @override
   void dispose() {
@@ -50,13 +102,15 @@ class _EnvelopePickerSheetState extends ConsumerState<_EnvelopePickerSheet> {
     super.dispose();
   }
 
-  List<Message> get _eligibleEnvelopes =>
-      widget.envelopes
-          .where(
-            (envelope) => !widget.excludedEnvelopeIds.contains(envelope.id),
-          )
-          .toList()
-        ..sort(_compareMessages);
+  List<Message> get _eligibleEnvelopes {
+    // Copiar pode ir para qualquer envelope (inclusive o atual e os
+    // selecionados); mover respeita as exclusões de quem chamou.
+    final excluded = _copy ? const <String>{} : widget.excludedEnvelopeIds;
+    return widget.envelopes
+        .where((envelope) => !excluded.contains(envelope.id))
+        .toList()
+      ..sort(_compareMessages);
+  }
 
   static int _compareMessages(Message left, Message right) {
     final byPosition = left.position.compareTo(right.position);
@@ -149,7 +203,7 @@ class _EnvelopePickerSheetState extends ConsumerState<_EnvelopePickerSheet> {
         widget.conversationId,
         [NewMessage.envelope(name.trim())],
       )).single;
-      if (mounted) Navigator.pop(context, id);
+      if (mounted) Navigator.pop(context, widget.resultFor(id, _copy));
     } catch (error) {
       debugPrint('Erro ao criar envelope para seleção: $error');
       if (mounted) {
@@ -175,6 +229,38 @@ class _EnvelopePickerSheetState extends ConsumerState<_EnvelopePickerSheet> {
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: Column(
             children: [
+              if (widget.askMoveOrCopy) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Enviar para envelope',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(
+                        value: false,
+                        icon: Icon(Icons.drive_file_move_outline),
+                        label: Text('Mover'),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        icon: Icon(Icons.copy_all_outlined),
+                        label: Text('Copiar'),
+                      ),
+                    ],
+                    selected: {_copy},
+                    onSelectionChanged: (selection) =>
+                        setState(() => _copy = selection.single),
+                  ),
+                ),
+              ],
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: TextField(
@@ -234,8 +320,10 @@ class _EnvelopePickerSheetState extends ConsumerState<_EnvelopePickerSheet> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                            onTap: () =>
-                                Navigator.pop(context, option.message.id),
+                            onTap: () => Navigator.pop(
+                              context,
+                              widget.resultFor(option.message.id, _copy),
+                            ),
                           );
                         },
                       ),

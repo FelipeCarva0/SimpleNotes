@@ -56,30 +56,12 @@ class AttachmentService {
     }
   }
 
-  Future<PickedAttachment?> pickImageFromGallery() async {
-    try {
-      final x = await _imagePicker.pickImage(source: ImageSource.gallery);
-      return _fromXFile(x, MessageType.imagem);
-    } catch (e) {
-      throw _mapPickerError(e, 'galeria');
-    }
-  }
-
   Future<PickedAttachment?> recordVideo() async {
     try {
       final x = await _imagePicker.pickVideo(source: ImageSource.camera);
       return _fromXFile(x, MessageType.video);
     } catch (e) {
       throw _mapPickerError(e, 'câmera');
-    }
-  }
-
-  Future<PickedAttachment?> pickVideoFromGallery() async {
-    try {
-      final x = await _imagePicker.pickVideo(source: ImageSource.gallery);
-      return _fromXFile(x, MessageType.video);
-    } catch (e) {
-      throw _mapPickerError(e, 'galeria');
     }
   }
 
@@ -202,12 +184,8 @@ class AttachmentService {
     return picked;
   }
 
-  /// Escolhe um arquivo. O tipo da Mensagem é inferido pelo MIME, mas
-  /// [forceType] permite impor um tipo (ex.: "áudio" no seletor de áudio).
-  Future<PickedAttachment?> _pickWithFilePicker(
-    FileType type, {
-    MessageType? forceType,
-  }) async {
+  /// Escolhe um arquivo. O tipo da Mensagem é inferido pelo MIME.
+  Future<PickedAttachment?> _pickWithFilePicker(FileType type) async {
     final result = await FilePicker.platform.pickFiles(
       type: type,
       allowMultiple: false,
@@ -220,7 +198,7 @@ class AttachmentService {
     return PickedAttachment(
       file: file,
       nomeOriginal: name,
-      tipo: forceType ?? inferType(path),
+      tipo: inferType(path),
     );
   }
 
@@ -288,38 +266,6 @@ class AttachmentService {
   Future<void> dispose() async {
     await _recorder.dispose();
   }
-
-  /// Escolhe um arquivo do MESMO tipo da mensagem (usado em "Substituir").
-  Future<PickedAttachment?> pickForReplace(MessageType tipo) async {
-    switch (tipo) {
-      case MessageType.imagem:
-        return pickImageFromGallery();
-      case MessageType.video:
-        return pickVideoFromGallery();
-      case MessageType.audio:
-        return _pickWithFilePicker(
-          FileType.audio,
-          // A categoria da mensagem não deve mudar só porque o MIME/extensão
-          // do novo arquivo não foi reconhecido pelo seletor.
-          forceType: MessageType.audio,
-        );
-      case MessageType.documento:
-        return _pickWithFilePicker(
-          FileType.any,
-          forceType: MessageType.documento,
-        );
-      case MessageType.texto:
-      case MessageType.envelope:
-        return null;
-      case MessageType.folha:
-        // Sprint 23: a folha não é substituída por um arquivo do
-        // seletor — ela é reeditada no próprio editor de desenho
-        // (o balão/detalhes abrem o editor). A Sprint 25 completa a
-        // integração; por ora, "Substituir arquivo" não faz nada.
-        return null;
-    }
-  }
-
 
   Future<File> _pendingFile() async {
     final dir = await getApplicationSupportDirectory();

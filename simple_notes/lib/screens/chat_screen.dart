@@ -526,33 +526,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .renameAttachment(message.id, newName);
   }
 
-  /// RF02.4: troca o arquivo físico mantendo data, posição e tipo.
-  Future<void> _replaceAttachment(Message message) async {
-    if (_sendingAttachment) return;
-    final service = ref.read(attachmentServiceProvider);
-
-    try {
-      final picked = await service.pickForReplace(message.tipo);
-      if (picked == null || !mounted) return; // cancelado
-
-      setState(() => _sendingAttachment = true);
-      await ref
-          .read(conversationRepositoryProvider)
-          .replaceAttachmentFile(
-            messageId: message.id,
-            newFile: picked.file,
-            nomeOriginal: picked.nomeOriginal,
-          );
-    } on AttachmentPermissionException catch (e) {
-      _showSnack(e.message);
-    } catch (e) {
-      _showSnack('Não foi possível substituir o arquivo.');
-      debugPrint('Erro ao substituir: $e');
-    } finally {
-      if (mounted) setState(() => _sendingAttachment = false);
-    }
-  }
-
   Future<void> _sendPicked(PickedAttachment picked) async {
     setState(() => _sendingAttachment = true);
     try {
@@ -1389,21 +1362,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  Future<void> _moveSelectionToEnvelope() async {
+  /// "Enviar para envelope…": abre a folha de seleção de envelope
+  /// com a pergunta Mover/Copiar dentro dela (padrão: Mover) e
+  /// executa a ação escolhida no envelope tocado. Fechar a folha
+  /// sem escolher não faz nada.
+  Future<void> _sendSelectionToEnvelope() async {
     if (_selectedIds.isEmpty) return;
     final ids = _selectedIds.toList();
+    final List<Message> selected;
+    final List<Message> messages;
     try {
-      final selected = await _repo.getMessagesByIds(ids);
-      if (!mounted) return;
-      final targetId = await _pickEnvelope(
-        excludedEnvelopeIds: [
-          if (widget.envelopeId != null) widget.envelopeId!,
-          ...selected
-              .where((message) => message.tipo == MessageType.envelope)
-              .map((message) => message.id),
-        ],
-      );
-      if (targetId == null || !mounted) return;
+      selected = await _repo.getMessagesByIds(ids);
+      messages = await _loadAllMessages();
+    } catch (error) {
+      debugPrint('Erro ao preparar envio para envelope: $error');
+      if (mounted) _showSnack('Não foi possível enviar os itens.');
+      return;
+    }
+    if (!mounted) return;
+    final envelopes = messages
+        .where((message) => message.tipo == MessageType.envelope)
+        .toList();
+    final result = await showEnvelopeSendSheet(
+      context,
+      conversationId: widget.conversationId,
+      envelopes: envelopes,
+      // Mover: fora da lista o envelope atual e os envelopes
+      // selecionados (com as subárvores). Copiar: qualquer
+      // envelope, inclusive o atual — a folha troca a lista
+      // conforme a ação escolhida.
+      moveExcludedEnvelopeIds: _envelopeSubtrees(messages, [
+        if (widget.envelopeId != null) widget.envelopeId!,
+        ...selected
+            .where((message) => message.tipo == MessageType.envelope)
+            .map((message) => message.id),
+      ]),
+    );
+    if (result == null || !mounted) return;
+    if (result.copy) {
+      await _copySelectionToEnvelope(selected, result.envelopeId);
+    } else {
+      await _moveSelectionToEnvelope(ids, result.envelopeId);
+    }
+  }
+
+  Future<void> _moveSelectionToEnvelope(
+    List<String> ids,
+    String targetId,
+  ) async {
+    try {
       final locations = await _repo.moveToEnvelope(ids, targetId);
       if (!mounted || locations.isEmpty) return;
       _showEnvelopeUndoSnack('Itens movidos para o envelope.', locations);
@@ -1526,23 +1533,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  Future<void> _copySelectionToEnvelope() async {
-    if (_selectedIds.isEmpty) return;
+  /// Copiar da folha "Enviar para envelope": envelopes da seleção
+  /// são ignorados (com aviso na contagem), a cópia mantém a data
+  /// original e a tag.
+  Future<void> _copySelectionToEnvelope(
+    List<Message> selected,
+    String targetId,
+  ) async {
     try {
-      final selected = await _repo.getMessagesByIds(_selectedIds);
       final copyableIds = selected
           .where((message) => message.tipo != MessageType.envelope)
           .map((message) => message.id)
           .toList();
-      if (!mounted) return;
       if (copyableIds.isEmpty) {
         _showSnack('Envelopes ainda não podem ser copiados.');
         return;
       }
       final skippedEnvelopes = selected.length - copyableIds.length;
 
-      final targetId = await _pickEnvelope();
-      if (targetId == null || !mounted) return;
       final result = await _repo.forwardMessages(
         destinationConversationId: widget.conversationId,
         messageIds: copyableIds,
@@ -1640,10 +1648,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Sprint 7 (7.2a-fix) — itens do `⋮` durante a seleção.
   /// Regras:
-  /// - Ações em lote (Copiar/Compartilhar/Mover/Excluir/Data/Calendário)
-  ///   só fazem sentido com pelo menos 1 mensagem selecionada.
-  /// - Ações individuais (Editar texto/Renomear/Substituir) só com
-  ///   exatamente 1 selecionada, e conforme o tipo dela.
+  /// - Ações em lote (Copiar/Compartilhar/Enviar para
+  ///   envelope/Excluir/Data/Calendário) só fazem sentido com pelo
+  ///   menos 1 mensagem selecionada. Mover ou copiar para o envelope
+  ///   é perguntado dentro da folha de seleção de envelope.
+  /// - Ações individuais (Editar texto/Renomear) só com exatamente 1
+  ///   selecionada, e conforme o tipo dela.
   /// - Sprint 21 (RF25): no modo Caderno o swipe de tag/detalhes não
   ///   existe, então "Definir tag" e "Detalhes" entram neste menu.
   List<PopupMenuEntry<String>> _buildSelectionMenuItems({
@@ -1715,21 +1725,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           contentPadding: EdgeInsets.zero,
         ),
       ),
+      // Uma entrada só para envelope: mover ou copiar é perguntado
+      // dentro da folha de seleção de envelope.
       PopupMenuItem(
-        value: 'move_to_envelope',
+        value: 'send_to_envelope',
         enabled: n > 0,
         child: const ListTile(
-          leading: Icon(Icons.drive_file_move_outline),
-          title: Text('Mover para envelope…'),
-          contentPadding: EdgeInsets.zero,
-        ),
-      ),
-      PopupMenuItem(
-        value: 'copy_to_envelope',
-        enabled: n > 0,
-        child: const ListTile(
-          leading: Icon(Icons.create_new_folder_outlined),
-          title: Text('Adicionar como cópia…'),
+          leading: Icon(Icons.outbox_outlined),
+          title: Text('Enviar para envelope…'),
           contentPadding: EdgeInsets.zero,
         ),
       ),
@@ -1822,7 +1825,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       ],
       if (onlyOne != null &&
           onlyOne.tipo != MessageType.texto &&
-          onlyOne.tipo != MessageType.envelope) ...[
+          onlyOne.tipo != MessageType.envelope)
         const PopupMenuItem(
           value: 'rename_file',
           child: ListTile(
@@ -1831,20 +1834,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             contentPadding: EdgeInsets.zero,
           ),
         ),
-        // Sprint 25: a folha não é substituída por um arquivo do
-        // seletor — ela é reeditada no próprio editor de desenho
-        // (ver `pickForReplace`); por isso o item não aparece para
-        // ela. "Renomear arquivo" continua valendo.
-        if (onlyOne.tipo != MessageType.folha)
-          const PopupMenuItem(
-            value: 'replace_file',
-            child: ListTile(
-              leading: Icon(Icons.swap_horiz),
-              title: Text('Substituir arquivo'),
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-      ],
       const PopupMenuDivider(),
       PopupMenuItem(
         value: 'delete',
@@ -1879,12 +1868,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         await _selectAll();
         return;
 
-      case 'move_to_envelope':
-        await _moveSelectionToEnvelope();
+      case 'send_to_envelope':
+        await _sendSelectionToEnvelope();
       case 'remove_from_envelope':
         await _removeSelectionFromEnvelope();
-      case 'copy_to_envelope':
-        await _copySelectionToEnvelope();
       case 'duplicate':
         await _duplicateSelection();
       case 'edit_text':
@@ -1902,9 +1889,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       case 'rename_file':
         final m = _selectedSingleMessage();
         if (m != null) await _renameAttachment(m);
-      case 'replace_file':
-        final m = _selectedSingleMessage();
-        if (m != null) await _replaceAttachment(m);
       case 'date':
         await _editDateMany();
       case 'tag':
@@ -3174,6 +3158,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 canDrag: canDrag,
                                 notebook: notebook,
                                 hideMediaName: hideMediaName,
+                                mediaThumbnail: settings.mediaThumbnail,
                                 moveTarget:
                                     _move.value?.envelopeTargetId == message.id,
                                 hitTargetKey: envelopeTargetKey,

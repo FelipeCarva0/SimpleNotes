@@ -268,6 +268,18 @@ class SettingsScreen extends ConsumerWidget {
             onChanged: (value) =>
                 notifier.update(settings.copyWith(hideMediaNames: value)),
           ),
+          SwitchListTile(
+            secondary: const Icon(Icons.photo_size_select_small_outlined),
+            title: const Text('Mídia em miniatura'),
+            subtitle: const Text(
+              'Ligado: foto, vídeo e folha aparecem em prévia grande; '
+              'desligado: só o ícone do arquivo '
+              '(a folha, em miniatura pequena)',
+            ),
+            value: settings.mediaThumbnail,
+            onChanged: (value) =>
+                notifier.update(settings.copyWith(mediaThumbnail: value)),
+          ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.notifications_outlined),

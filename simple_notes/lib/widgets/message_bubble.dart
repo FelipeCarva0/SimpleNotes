@@ -47,6 +47,12 @@ class MessageBubble extends ConsumerWidget {
   /// mostrando o nome; só a renderização muda (invariante 66).
   final bool hideMediaName;
 
+  /// Mídia em miniatura (configuração global): ligado, foto e vídeo
+  /// aparecem com a prévia no balão; desligado, viram um cartão de
+  /// ícone (como áudio/documento). A folha não muda: a miniatura é o
+  /// conteúdo do desenho.
+  final bool mediaThumbnail;
+
   /// Edição inline: quando não é `null` e a mensagem é de texto, o
   /// balão vira um campo editável no lugar (ver [InlineTextEditor])
   /// em vez de abrir outra tela. O controller é do `ChatScreen`; as
@@ -69,6 +75,7 @@ class MessageBubble extends ConsumerWidget {
     this.hitTargetKey,
     this.calendarMarked = false,
     this.hideMediaName = false,
+    this.mediaThumbnail = true,
     this.editController,
     this.editSaving = false,
   });
@@ -79,10 +86,14 @@ class MessageBubble extends ConsumerWidget {
     // A folha é mídia como foto e vídeo: mesmo preenchimento fino do
     // balão (4 px) — antes ela caía no preenchimento de texto (12/8),
     // e a margem da folha no balão ficava desproporcional à da foto.
+    // Com "Mídia em miniatura" desligado, foto e vídeo viram cartão de
+    // ícone e usam o preenchimento de cartão de arquivo (12/8), como
+    // áudio e documento.
     final isMedia =
-        message.tipo == MessageType.imagem ||
-        message.tipo == MessageType.video ||
-        message.tipo == MessageType.folha;
+        message.tipo == MessageType.folha ||
+        (mediaThumbnail &&
+            (message.tipo == MessageType.imagem ||
+                message.tipo == MessageType.video));
     final bubblePadding = isMedia
         ? const EdgeInsets.all(4)
         : calendarMarked
@@ -236,12 +247,32 @@ class MessageBubble extends ConsumerWidget {
           highlight,
         );
       case MessageType.imagem:
+        // "Mídia em miniatura" desligado: cartão de ícone (como
+        // áudio/documento), respeitando o ocultar nome.
+        if (!mediaThumbnail) {
+          return _FileCard(
+            message: message,
+            icon: Icons.image_outlined,
+            highlight: highlight,
+            hideName: hideMediaName,
+            fallbackLabel: 'Foto',
+          );
+        }
         return _ImageContent(
           message: message,
           highlight: highlight,
           hideName: hideMediaName,
         );
       case MessageType.video:
+        if (!mediaThumbnail) {
+          return _FileCard(
+            message: message,
+            icon: Icons.videocam_outlined,
+            highlight: highlight,
+            hideName: hideMediaName,
+            fallbackLabel: 'Vídeo',
+          );
+        }
         return _VideoContent(
           message: message,
           highlight: highlight,
@@ -765,15 +796,24 @@ class _Chip extends StatelessWidget {
   }
 }
 
+/// Cartão de arquivo: ícone + nome + tamanho, tocável para abrir o
+/// visualizador. Usado por áudio e documento e, com "Mídia em
+/// miniatura" desligado, também por foto e vídeo — nesses, [hideName]
+/// troca o nome pelo rótulo genérico ([fallbackLabel]: "Foto" ou
+/// "Vídeo"), como no Caderno. Áudio e documento nunca ocultam o nome.
 class _FileCard extends ConsumerStatefulWidget {
   final Message message;
   final IconData icon;
   final SearchHighlight? highlight;
+  final bool hideName;
+  final String fallbackLabel;
 
   const _FileCard({
     required this.message,
     required this.icon,
     this.highlight,
+    this.hideName = false,
+    this.fallbackLabel = 'Arquivo',
   });
 
   @override
@@ -807,7 +847,11 @@ class _FileCardState extends ConsumerState<_FileCard> {
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.onPrimaryContainer;
-    final name = widget.message.arquivoNomeExibicao ?? 'Arquivo';
+    final rawName =
+        widget.hideName ? null : widget.message.arquivoNomeExibicao;
+    final name = (rawName == null || rawName.isEmpty)
+        ? widget.fallbackLabel
+        : rawName;
     final size = formatBytes(widget.message.arquivoTamanhoBytes);
 
     return FutureBuilder<File?>(

@@ -1577,51 +1577,6 @@ class ConversationRepository {
     return found;
   }
 
-  /// RF02.4 — troca o arquivo físico mantendo id, posição, tag, tipo, nome de
-  /// exibição e `data`. O arquivo antigo só é apagado depois que o banco
-  /// aceitou a atualização.
-  Future<void> replaceAttachmentFile({
-    required String messageId,
-    required File newFile,
-    required String nomeOriginal,
-  }) async {
-    _plaintextCache.remove(messageId);
-    final row = await (db.select(
-      db.messages,
-    )..where((m) => m.id.equals(messageId))).getSingle();
-
-    final stored = await storage.saveFile(newFile, row.conversationId);
-
-    // Cifra os metadados novos, conforme o estado da conversa.
-    final storedNomeOriginal = await _encodeForStorage(
-      row.conversationId,
-      nomeOriginal,
-    );
-    final storedMime = await _encodeForStorage(
-      row.conversationId,
-      stored.mimeType,
-    );
-
-    try {
-      await (db.update(
-        db.messages,
-      )..where((m) => m.id.equals(messageId))).write(
-        MessagesCompanion(
-          arquivoPath: Value(stored.relativePath),
-          arquivoNomeOriginal: Value(storedNomeOriginal),
-          arquivoMimeType: Value(storedMime),
-          arquivoTamanhoBytes: Value(stored.sizeBytes),
-        ),
-      );
-    } catch (_) {
-      await storage.delete(stored.relativePath);
-      rethrow;
-    }
-
-    final oldPath = row.arquivoPath;
-    if (oldPath != null) await storage.delete(oldPath);
-  }
-
   /// RF04 — define, substitui ou remove (tagId == null) a Tag de uma
   /// Mensagem. Cada Mensagem tem no máximo uma Tag.
   ///
