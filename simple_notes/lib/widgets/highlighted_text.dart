@@ -5,6 +5,12 @@ import '../utils/text_normalize.dart';
 class SearchHighlight {
   final List<MatchRange> matches;
 
+  /// Consulta que gerou [matches]. Permite recalcular o destaque
+  /// quando a tela mostra um texto diferente do nome real (ex.:
+  /// rótulo genérico `foto.png` no Caderno com nomes ocultos), sem
+  /// reaproveitar intervalos que apontam para outro texto.
+  final String query;
+
   /// Índice, em [matches], da ocorrência atual (-1 = nenhuma neste balão).
   final int currentMatch;
 
@@ -13,6 +19,7 @@ class SearchHighlight {
 
   const SearchHighlight({
     required this.matches,
+    this.query = '',
     this.currentMatch = -1,
     this.originalNameOnly = false,
   });
@@ -25,9 +32,16 @@ Widget highlightedText(
   SearchHighlight? h, {
   int? maxLines,
   TextOverflow? overflow,
+  TextAlign? textAlign,
 }) {
   if (h == null || h.matches.isEmpty) {
-    return Text(text, style: style, maxLines: maxLines, overflow: overflow);
+    return Text(
+      text,
+      style: style,
+      maxLines: maxLines,
+      overflow: overflow,
+      textAlign: textAlign,
+    );
   }
 
   final spans = <InlineSpan>[];
@@ -54,5 +68,6 @@ Widget highlightedText(
     TextSpan(style: style, children: spans),
     maxLines: maxLines,
     overflow: overflow,
+    textAlign: textAlign,
   );
 }

@@ -20,6 +20,13 @@ class AppSettings {
   final bool amoled;
   final double fontScale;
   final ConversationViewMode conversationView;
+
+  /// Ocultar nome de foto, vídeo, folha e áudio: ligado, a conversa
+  /// não mostra o nome do arquivo (foto/vídeo/folha ficam só com a
+  /// prévia ou o rótulo genérico no Caderno compacto; o áudio mostra
+  /// a faixa de barrinhas no lugar do nome). O padrão é LIGADO:
+  /// instalação nova nasce com os nomes ocultos. Quem já tem valor
+  /// salvo mantém o seu.
   final bool hideMediaNames;
 
   /// Mídia em miniatura: ligado, foto, vídeo e folha aparecem com a
@@ -44,7 +51,7 @@ class AppSettings {
     this.amoled = false,
     this.fontScale = 1,
     this.conversationView = ConversationViewMode.standard,
-    this.hideMediaNames = false,
+    this.hideMediaNames = true,
     this.mediaThumbnail = true,
     this.conversationSort = ConversationSort.activity,
     this.conversationListMode = ConversationListMode.list,
@@ -106,7 +113,7 @@ class SettingsRepository {
       fontScale: prefs.getDouble(_fontScaleKey) ?? 1,
       conversationView:
           ConversationViewMode.values[prefs.getInt(_conversationViewKey) ?? 0],
-      hideMediaNames: prefs.getBool(_hideMediaNamesKey) ?? false,
+      hideMediaNames: prefs.getBool(_hideMediaNamesKey) ?? true,
       mediaThumbnail: prefs.getBool(_mediaThumbnailKey) ?? true,
       conversationSort:
           ConversationSort.values[prefs.getInt(_conversationSortKey) ?? 0],

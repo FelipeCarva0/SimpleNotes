@@ -140,7 +140,7 @@ class ConversationRepository {
     );
   }
 
-  /// Sprint 21 (RF25) — ocultar nome de foto e vídeo nesta conversa.
+  /// Sprint 21 (RF25) — ocultar nome de foto, vídeo, folha e áudio nesta conversa.
   /// `null` = seguir o padrão global; `0` = mostrar; `1` = ocultar.
   /// Não toca em `atualizadoEm` (invariantes 62 e 66).
   Future<void> setOcultarNomesMidia(String id, int? ocultar) async {

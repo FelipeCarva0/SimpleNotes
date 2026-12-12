@@ -41,7 +41,7 @@ class ChatMessageRow extends StatelessWidget {
   /// Modo Caderno ativo (resolução conversa > global > Padrão).
   final bool notebook;
 
-  /// Ocultar o nome de foto e vídeo (resolução conversa > global).
+  /// Ocultar o nome de foto, vídeo, folha e áudio (conversa > global).
   final bool hideMediaName;
 
   /// Mídia em miniatura (configuração global): ligado, foto e vídeo

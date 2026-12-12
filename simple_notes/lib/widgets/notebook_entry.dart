@@ -11,6 +11,8 @@ import '../folha/folha_thumbnail.dart';
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
+import '../utils/text_normalize.dart';
+import 'audio_message_player.dart';
 import 'highlighted_text.dart';
 import 'inline_text_editor.dart';
 
@@ -36,11 +38,15 @@ class NotebookEntry extends ConsumerWidget {
   final bool selected;
   final bool calendarMarked;
 
-  /// Ocultar a identificação de foto, vídeo e folha (RF25). No
-  /// Caderno, ocultar esconde tudo: sem nome, sem rótulo genérico e
-  /// sem tamanho — fica só a prévia, o ícone ou a moldura da folha.
-  /// A busca continua achando pelo nome e os detalhes continuam
-  /// mostrando o nome.
+  /// Ocultar a identificação de foto, vídeo, folha e áudio (RF25).
+  /// No Caderno com miniatura ligada, ocultar esconde tudo: sem
+  /// nome, sem rótulo genérico e sem tamanho — fica só a prévia
+  /// grande. Com miniatura desligada, a linha compacta mostra só o
+  /// tipo e a extensão (`foto.png`, `video.mp4`, `folha.folha`),
+  /// sem o nome real e sem tamanho. O áudio, nos dois estados da
+  /// miniatura, mostra botão de play/pausa + faixa de barrinhas +
+  /// duração no lugar do nome. A busca continua achando pelo nome
+  /// e os detalhes continuam mostrando o nome.
   final bool hideMediaName;
 
   /// Mídia em miniatura (configuração global): ligado, foto e vídeo
@@ -172,16 +178,23 @@ class NotebookEntry extends ConsumerWidget {
           highlight: highlight,
         );
       case MessageType.audio:
-        return _FileLine(
+        // Áudio tocável na própria linha (play/pausa inline); com
+        // ocultar nome ativo, faixa de barrinhas no lugar do nome
+        // — nos dois estados da miniatura (na configuração
+        // compacta oculta, a faixa substitui o rótulo `audio.mp3`
+        // só para o áudio).
+        return AudioMessageContent(
           message: message,
-          icon: Icons.audiotrack_outlined,
+          hideName: hideMediaName,
           highlight: highlight,
+          notebook: true,
         );
       case MessageType.documento:
         return _FileLine(
           message: message,
           icon: Icons.insert_drive_file_outlined,
           highlight: highlight,
+          compactHidden: hideMediaName && !mediaThumbnail,
         );
       case MessageType.envelope:
         return _EnvelopeLine(message: message, highlight: highlight);
@@ -190,8 +203,9 @@ class NotebookEntry extends ConsumerWidget {
         // (encaminhar/duplicar/restaurar não levam a miniatura
         // junto). "Mídia em miniatura" ligado: folha grande, como no
         // balão; desligado: miniatura pequena de sempre (folha nunca
-        // vira só ícone). Com ocultar nomes ativo, some a
-        // identificação inteira (nome e tamanho): fica só a moldura.
+        // vira só ícone). Com ocultar nomes ativo e miniatura
+        // desligada, a moldura pequena fica à esquerda com o rótulo
+        // genérico folha.folha, sem nome real e sem tamanho.
         return _FolhaLine(
           message: message,
           highlight: highlight,
@@ -209,9 +223,12 @@ class NotebookEntry extends ConsumerWidget {
 /// do balão do Padrão, com o selo "Folha" da moldura) e legenda
 /// embaixo; desligado, continua a miniatura pequena de 36×36 com o
 /// nome ao lado (folha nunca vira só ícone). Com ocultar nomes
-/// ativo, some a identificação inteira (nome e tamanho) nos dois
-/// estados: fica só a moldura — o selo "Folha" da folha grande
-/// continua, porque marca o tipo, não o arquivo. Sem miniatura
+/// ativo e miniatura ligada, some a identificação inteira (nome e
+/// tamanho): fica só a moldura grande — o selo "Folha" continua,
+/// porque marca o tipo, não o arquivo. Com miniatura desligada e
+/// ocultar ativo, a moldura pequena fica fixa à esquerda (36×36,
+/// sem esticar) ao lado do rótulo genérico `folha.folha`, sem
+/// tamanho. Sem miniatura
 /// (folha vazia ou arquivo ausente), o placeholder do
 /// [FolhaThumbnail] ocupa o lugar da imagem.
 class _FolhaLine extends StatelessWidget {
@@ -233,16 +250,39 @@ class _FolhaLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Ocultar nomes no Caderno esconde a identificação inteira
-    // (nome e tamanho): fica só a moldura, grande ou pequena.
-    if (hideName) {
-      return showThumbnail
-          ? FolhaThumbnail(
-              message: message,
-              width: _largeWidth,
-              height: _largeHeight,
-            )
-          : FolhaThumbnail(message: message, width: 36, height: 36);
+    if (hideName && showThumbnail) {
+      // Ocultar nomes com a prévia grande esconde a identificação
+      // inteira (nome e tamanho): fica só a moldura. O Align impede
+      // que a largura forçada da linha estique a moldura.
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: FolhaThumbnail(
+          message: message,
+          width: _largeWidth,
+          height: _largeHeight,
+        ),
+      );
+    }
+    if (hideName && !showThumbnail) {
+      // Configuração compacta oculta: moldura pequena fixa à
+      // esquerda (36×36 — dentro da Row ela recebe largura livre e
+      // não estica) + rótulo genérico tipo.extensão, sem tamanho.
+      final label = _genericFileLabel(message, 'folha');
+      return Row(
+        children: [
+          FolhaThumbnail(message: message, width: 36, height: 36),
+          const SizedBox(width: 8),
+          Expanded(
+            child: highlightedText(
+              label,
+              TextStyle(color: Theme.of(context).colorScheme.onSurface),
+              _genericHighlight(label, highlight),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
     }
     final name = message.arquivoNomeExibicao;
     final label = (name == null || name.isEmpty) ? 'Folha' : name;
@@ -284,9 +324,11 @@ class _FolhaLine extends StatelessWidget {
 /// Foto/vídeo no Caderno: com "Mídia em miniatura" ligado, prévia
 /// GRANDE no fluxo do texto (ver [_LargeMediaPreview]), visível sem
 /// abrir; desligado, linha compacta com ícone + nome + tamanho,
-/// como sempre foi. Com ocultar nomes ativo, some a identificação
-/// inteira (nome e tamanho) nos dois estados: a prévia grande fica
-/// só a imagem e a linha fica só o ícone.
+/// como sempre foi. Com ocultar nomes ativo e miniatura ligada,
+/// some a identificação inteira: a prévia grande fica só a imagem.
+/// Com miniatura desligada e ocultar ativo, a linha mostra ícone
+/// maior + rótulo genérico tipo.extensão (`foto.png`,
+/// `video.mp4`), sem nome real e sem tamanho.
 class _MediaLine extends StatelessWidget {
   final Message message;
   final IconData icon;
@@ -306,21 +348,30 @@ class _MediaLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Ocultar nomes no Caderno esconde a identificação inteira
-    // (nome e tamanho): legenda nula, sem rótulo genérico.
+    final compactHidden = hideName && !showThumbnail;
     String? caption;
-    if (!hideName) {
+    if (compactHidden) {
+      caption = _genericFileLabel(
+        message,
+        message.tipo == MessageType.video ? 'video' : 'foto',
+      );
+    } else if (!hideName) {
       final name = message.arquivoNomeExibicao;
       final label = (name == null || name.isEmpty) ? fallbackLabel : name;
       final size = formatBytes(message.arquivoTamanhoBytes);
       caption = size.isEmpty ? label : '$label  ·  $size';
     }
+    // Com miniatura ligada e ocultar ativo, caption continua nula:
+    // a prévia grande fica só a imagem, sem legenda nenhuma.
     if (!showThumbnail) {
       return _iconLine(
         context,
         icon: icon,
         caption: caption,
-        highlight: highlight,
+        highlight: compactHidden
+            ? _genericHighlight(caption!, highlight)
+            : highlight,
+        iconSize: compactHidden ? 28 : 20,
       );
     }
     return _LargeMediaPreview(
@@ -330,6 +381,42 @@ class _MediaLine extends StatelessWidget {
       highlight: highlight,
     );
   }
+}
+
+/// Rótulo genérico da configuração compacta oculta do Caderno
+/// (miniatura desligada + ocultar nome ligado): palavra do tipo +
+/// extensão real do arquivo em minúsculas — `foto.png`,
+/// `video.mp4`, `documento.pdf`, `folha.folha`. (O áudio, nessa
+/// configuração, mostra a faixa de barrinhas em vez do rótulo.)
+/// Sem extensão aproveitável, fica só a palavra do tipo. Nunca
+/// usa o nome real nem mostra tamanho.
+String _genericFileLabel(Message message, String typeWord) {
+  for (final name in [
+    message.arquivoNomeOriginal,
+    message.arquivoPath,
+    message.arquivoNomeExibicao,
+  ]) {
+    if (name == null || name.trim().isEmpty) continue;
+    final extension = p.extension(name.trim()).replaceFirst('.', '');
+    final normalized = extension.toLowerCase();
+    if (RegExp(r'^[a-z0-9]+$').hasMatch(normalized)) {
+      return '$typeWord.$normalized';
+    }
+  }
+  return typeWord;
+}
+
+/// Destaque de busca para o rótulo genérico: os intervalos do
+/// [SearchHighlight] apontam para o nome real exibido, não para o
+/// rótulo — reaproveitá-los destacaria letras erradas (e vazaria
+/// posição do nome oculto). Recalcula a partir da consulta sobre o
+/// próprio rótulo; a ocorrência atual não é mapeável, então nenhuma
+/// ganha o destaque forte. A busca continua achando pelo nome real.
+SearchHighlight? _genericHighlight(String label, SearchHighlight? highlight) {
+  if (highlight == null || highlight.query.trim().isEmpty) return null;
+  final matches = findMatches(label, highlight.query);
+  if (matches.isEmpty) return null;
+  return SearchHighlight(matches: matches, query: highlight.query);
 }
 
 /// Legenda pequena sob a prévia grande (foto/vídeo/folha no Caderno
@@ -356,26 +443,28 @@ Widget _previewCaption(
   );
 }
 
-/// Linha com ícone + identificação (nome · tamanho): o visual do
-/// Caderno com "Mídia em miniatura" desligado e o fallback quando a
-/// prévia grande não pode ser gerada (arquivo ou miniatura ausente).
-/// Com ocultar nomes ativo, [caption] vem nula e a linha fica só o
-/// ícone — sem nome, sem rótulo genérico, sem tamanho.
+/// Linha com ícone + identificação: o visual do Caderno com "Mídia
+/// em miniatura" desligado (nome · tamanho, ou rótulo genérico
+/// tipo.extensão com ícone maior quando ocultar nomes está ativo)
+/// e o fallback quando a prévia grande não pode ser gerada (arquivo
+/// ou miniatura ausente; nesse caso, com ocultar ativo, [caption]
+/// vem nula e a linha fica só o ícone).
 Widget _iconLine(
   BuildContext context, {
   required IconData icon,
   required String? caption,
   SearchHighlight? highlight,
+  double iconSize = 20,
 }) {
   final scheme = Theme.of(context).colorScheme;
   if (caption == null) {
     return Row(
-      children: [Icon(icon, size: 20, color: scheme.onSurfaceVariant)],
+      children: [Icon(icon, size: iconSize, color: scheme.onSurfaceVariant)],
     );
   }
   return Row(
     children: [
-      Icon(icon, size: 20, color: scheme.onSurfaceVariant),
+      Icon(icon, size: iconSize, color: scheme.onSurfaceVariant),
       const SizedBox(width: 8),
       Expanded(
         child: highlightedText(
@@ -665,33 +754,52 @@ class _PreviewData {
   bool get isSvg => file != null;
 }
 
-/// Linha compacta de áudio/documento: ícone + nome + tamanho.
-/// O nome de áudio e documento nunca é oculto (RF25 só oculta foto e vídeo).
+/// Linha compacta de documento: ícone + nome + tamanho. O nome do
+/// documento só é oculto na configuração compacta do Caderno
+/// (miniatura desligada + ocultar nome ligado): aí a linha mostra
+/// ícone maior + rótulo genérico tipo.extensão (`documento.pdf`),
+/// sem nome real e sem tamanho. Fora dessa configuração, nada
+/// muda. (O áudio tem widget próprio, [AudioMessageContent].)
 class _FileLine extends StatelessWidget {
   final Message message;
   final IconData icon;
   final SearchHighlight? highlight;
+  final bool compactHidden;
 
   const _FileLine({
     required this.message,
     required this.icon,
     this.highlight,
+    this.compactHidden = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final name = message.arquivoNomeExibicao ?? 'Arquivo';
-    final size = formatBytes(message.arquivoTamanhoBytes);
+    final String caption;
+    final SearchHighlight? captionHighlight;
+    if (compactHidden) {
+      caption = _genericFileLabel(message, 'documento');
+      captionHighlight = _genericHighlight(caption, highlight);
+    } else {
+      final name = message.arquivoNomeExibicao ?? 'Arquivo';
+      final size = formatBytes(message.arquivoTamanhoBytes);
+      caption = size.isEmpty ? name : '$name  ·  $size';
+      captionHighlight = highlight;
+    }
     return Row(
       children: [
-        Icon(icon, size: 20, color: scheme.onSurfaceVariant),
+        Icon(
+          icon,
+          size: compactHidden ? 28 : 20,
+          color: scheme.onSurfaceVariant,
+        ),
         const SizedBox(width: 8),
         Expanded(
           child: highlightedText(
-            size.isEmpty ? name : '$name  ·  $size',
+            caption,
             TextStyle(color: scheme.onSurface),
-            highlight,
+            captionHighlight,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

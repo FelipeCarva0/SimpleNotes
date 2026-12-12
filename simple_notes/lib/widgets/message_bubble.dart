@@ -10,6 +10,7 @@ import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
 import '../models/tag.dart';
+import 'audio_message_player.dart';
 import 'inline_text_editor.dart';
 import 'tag_ribbon.dart';
 import 'highlighted_text.dart';
@@ -42,9 +43,11 @@ class MessageBubble extends ConsumerWidget {
   final GlobalKey? hitTargetKey;
   final bool calendarMarked;
 
-  /// Sprint 21 (RF25) — ocultar o nome (legenda) de foto e vídeo no
-  /// balão. A busca continua achando pelo nome e os detalhes continuam
-  /// mostrando o nome; só a renderização muda (invariante 66).
+  /// Sprint 21 (RF25) — ocultar o nome (legenda) de foto, vídeo,
+  /// folha e áudio no balão (o áudio mostra a faixa de barrinhas no
+  /// lugar do nome). A busca continua achando pelo nome e os
+  /// detalhes continuam mostrando o nome; só a renderização muda
+  /// (invariante 66).
   final bool hideMediaName;
 
   /// Mídia em miniatura (configuração global): ligado, foto e vídeo
@@ -279,9 +282,11 @@ class MessageBubble extends ConsumerWidget {
           hideName: hideMediaName,
         );
       case MessageType.audio:
-        return _FileCard(
+        // Áudio tocável no próprio balão (play/pausa inline); com
+        // ocultar nome ativo, faixa de barrinhas no lugar do nome.
+        return AudioMessageContent(
           message: message,
-          icon: Icons.audiotrack_outlined,
+          hideName: hideMediaName,
           highlight: highlight,
         );
       case MessageType.documento:
@@ -471,7 +476,6 @@ class _FolhaContentState extends ConsumerState<_FolhaContent> {
   Widget build(BuildContext context) {
     const width = 200.0;
     const height = 240.0;
-    final scheme = Theme.of(context).colorScheme;
     final caption = widget.message.arquivoNomeExibicao ?? '';
 
     return Column(
@@ -506,15 +510,10 @@ class _FolhaContentState extends ConsumerState<_FolhaContent> {
         // iguais às da foto.
         if (caption.isNotEmpty && !widget.hideName) ...[
           const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: highlightedText(
-              caption,
-              TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
-              widget.highlight,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
+          _MediaCaption(
+            caption: caption,
+            highlight: widget.highlight,
+            width: width,
           ),
         ],
       ],
@@ -568,7 +567,6 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
   @override
   Widget build(BuildContext context) {
     const size = 200.0;
-    final scheme = Theme.of(context).colorScheme;
     final caption = widget.message.arquivoNomeExibicao ?? '';
 
     return Column(
@@ -616,15 +614,10 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
         ),
         if (caption.isNotEmpty && !widget.hideName) ...[
           const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: highlightedText(
-              caption,
-              TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
-              widget.highlight,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
+          _MediaCaption(
+            caption: caption,
+            highlight: widget.highlight,
+            width: size,
           ),
         ],
       ],
@@ -691,7 +684,6 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
   @override
   Widget build(BuildContext context) {
     const size = 200.0;
-    final scheme = Theme.of(context).colorScheme;
     final caption = widget.message.arquivoNomeExibicao ?? '';
 
     return Column(
@@ -754,15 +746,10 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
         ),
         if (caption.isNotEmpty && !widget.hideName) ...[
           const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: highlightedText(
-              caption,
-              TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
-              widget.highlight,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
+          _MediaCaption(
+            caption: caption,
+            highlight: widget.highlight,
+            width: size,
           ),
         ],
       ],
@@ -796,11 +783,56 @@ class _Chip extends StatelessWidget {
   }
 }
 
+/// Legenda (nome do arquivo) sob a prévia de foto, vídeo e folha.
+///
+/// A largura é travada na largura da mídia ([width]): sem isso, um
+/// nome muito longo e sem espaços (ex.: um UUID com extensão)
+/// alargava a coluna — e, com ela, o balão — para além da prévia de
+/// 200 px. Como a coluna alinha no fim, a prévia encostava à direita
+/// e sobrava uma margem enorme e desproporcional à esquerda dela,
+/// enquanto o nome quebrava numa largura maior que a da foto. Com a
+/// trava, o nome quebra (até 2 linhas, com reticências) dentro da
+/// largura da mídia e as margens do balão ficam iguais dos dois
+/// lados. O alinhamento no fim preserva a posição do nome curto,
+/// que já ficava encostado à direita, sob a prévia.
+class _MediaCaption extends StatelessWidget {
+  final String caption;
+  final SearchHighlight? highlight;
+  final double width;
+
+  const _MediaCaption({
+    required this.caption,
+    required this.highlight,
+    required this.width,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: highlightedText(
+          caption,
+          TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
+          highlight,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.end,
+        ),
+      ),
+    );
+  }
+}
+
 /// Cartão de arquivo: ícone + nome + tamanho, tocável para abrir o
-/// visualizador. Usado por áudio e documento e, com "Mídia em
-/// miniatura" desligado, também por foto e vídeo — nesses, [hideName]
-/// troca o nome pelo rótulo genérico ([fallbackLabel]: "Foto" ou
-/// "Vídeo"), como no Caderno. Áudio e documento nunca ocultam o nome.
+/// visualizador. Usado por documento e, com "Mídia em miniatura"
+/// desligado, também por foto e vídeo — nesses, [hideName] troca o
+/// nome pelo rótulo genérico ([fallbackLabel]: "Foto" ou "Vídeo"),
+/// como no Caderno. O áudio tem widget próprio
+/// ([AudioMessageContent], tocável no balão); documento nunca
+/// oculta o nome.
 class _FileCard extends ConsumerStatefulWidget {
   final Message message;
   final IconData icon;

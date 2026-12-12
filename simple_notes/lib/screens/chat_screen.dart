@@ -20,6 +20,7 @@ import '../providers/tag_providers.dart';
 import 'tags_screen.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../search/message_search.dart';
+import '../search/word_search_session.dart';
 import '../utils/format.dart';
 import '../widgets/search_options_sheet.dart';
 import '../widgets/message_details_sheet.dart';
@@ -52,11 +53,19 @@ class ChatScreen extends ConsumerStatefulWidget {
   final String? envelopeId;
   final String? initialMessageId;
 
+  /// Sessão da pesquisa simples compartilhada entre as telas da
+  /// mesma conversa (raiz e envelopes). Quando uma tela abre outra
+  /// da mesma conversa, ela passa a própria sessão adiante: a barra
+  /// de busca (consulta, contagem e setas) acompanha a navegação
+  /// para dentro e para fora dos envelopes, sem divergir.
+  final WordSearchSession? searchSession;
+
   const ChatScreen({
     super.key,
     required this.conversationId,
     this.envelopeId,
     this.initialMessageId,
+    this.searchSession,
   });
 
   @override
@@ -83,11 +92,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Timer? _autoScrollTimer;
   Offset? _lastPointer;
   int? _lastDropIndex;
-  bool _searchActive = false;
-  String _searchQuery = '';
-  List<SearchHit> _hits = const [];
-  int _currentHit = 0; // índice em _hits
-  int _currentOccurrence = 0; // índice em _hits[_currentHit].matches
+  /// Sessão da pesquisa simples, compartilhada com as outras telas
+  /// desta conversa (ver [ChatScreen.searchSession]). O estado da
+  /// busca mora nela, não nesta tela: entrar num envelope pela seta
+  /// da busca mantém consulta, contagem, setas e destaque, e fechar
+  /// a busca lá dentro fecha aqui também.
+  late final WordSearchSession _searchSession;
+  Route<dynamic>? _registeredRoute;
+
+  bool get _searchActive => _searchSession.active;
   bool _selecting = false;
   final Set<String> _selectedIds = {};
   String? _anchorId;
@@ -136,15 +149,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   void _enterSelection(Message message) {
     if (_selecting) return;
+    _searchSession.close();
     setState(() {
       _selecting = true;
       _selectedIds.add(message.id);
       _anchorId = message.id;
-      _searchActive = false;
-      _searchQuery = '';
-      _hits = const [];
-      _currentHit = 0;
-      _currentOccurrence = 0;
     });
     HapticFeedback.selectionClick();
   }
@@ -177,10 +186,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void initState() {
     super.initState();
     _repo = ref.read(conversationRepositoryProvider);
+    _searchSession = widget.searchSession ?? WordSearchSession();
+    _searchSession.addListener(_onSearchSessionChanged);
     WidgetsBinding.instance.addObserver(this);
     _loadInitialDraft();
     _loadEnvelopePath();
     _initPagination();
+  }
+
+  /// A sessão de busca mudou (nesta tela ou em outra da mesma
+  /// conversa): reconstrói para a barra/contagem/destaque ficarem
+  /// sincronizados ao ir e voltar entre envelopes.
+  void _onSearchSessionChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Registra esta tela na sessão para a navegação por ocorrências
+    // reutilizar a tela já aberta de um envelope (voltar para ela)
+    // em vez de empilhar uma duplicada.
+    final route = ModalRoute.of(context);
+    if (route != null && route != _registeredRoute) {
+      if (_registeredRoute != null) {
+        _searchSession.unregisterScreen(_registeredRoute!);
+      }
+      _registeredRoute = route;
+      _searchSession.registerScreen(
+        WordSearchScreenRegistration(
+          envelopeId: widget.envelopeId,
+          route: route,
+          revealMessage: _scrollToMessageById,
+        ),
+      );
+    }
   }
 
   Future<void> _loadEnvelopePath() async {
@@ -228,13 +268,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _envelopeUndoLocations = null;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ref.invalidate(messagesStreamProvider(widget.conversationId));
+    // A sessão guarda consulta e ocorrências (conteúdo decifrado):
+    // fecha junto, em todas as telas da conversa.
+    _searchSession.close();
     setState(() {
       _locked = true;
       _ordered.clear();
       _ids.clear();
-      _hits = const [];
-      _searchActive = false;
-      _searchQuery = '';
       _selecting = false;
       _selectedIds.clear();
       _anchorId = null;
@@ -696,79 +736,124 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _openInitialMessage(String messageId) async {
-    final total = await _repo.countMessages(
-      widget.conversationId,
-      envelopeId: widget.envelopeId,
-    );
-    if (!mounted || _disposed) return;
-    _totalCount = total;
-
-    while (!_ids.contains(messageId) && _limit < total) {
-      final signal = Completer<void>();
-      _pageSignal = signal;
-      _preloading = true;
-      _limit = (_limit + _pageSize).clamp(0, total).toInt();
-      _subscribe();
-      await signal.future.timeout(
-        const Duration(seconds: 10),
-        onTimeout: () {},
-      );
-      if (!mounted || _disposed) return;
+    final found = await _repo.getMessagesByIds([messageId]);
+    if (!mounted || _disposed || found.isEmpty) return;
+    if (found.first.envelopeId != widget.envelopeId) {
+      // A tela nasceu na raiz, mas a mensagem mora num envelope
+      // (ex.: "Ir para a mensagem" do calendário): navega até lá.
+      await _navigateToMessage(found.first);
+      return;
     }
-
-    final index = _ordered.indexWhere((m) => m.id == messageId);
-    if (index >= 0) {
-      await WidgetsBinding.instance.endOfFrame;
-      await _goToMessage(index: index, total: total, messageId: messageId);
-    }
+    await _scrollToMessageById(messageId);
   }
 
-  /// Sprint 6: se a mensagem alvo ainda não está carregada (página muito
-  /// distante), pagina até incluí-la, então rola.
+  /// Sprint 6: vai até a mensagem, esteja ela neste nível, dentro de
+  /// um envelope ou fora dele. A sessão de busca acompanha a tela
+  /// nova, então as setas e a contagem não somem ao entrar no
+  /// envelope — e voltar para um nível já aberto reutiliza a tela
+  /// que está na pilha, sem empilhar duplicada.
   Future<void> _goToMessage({
     required int index,
     required int total,
     required String messageId,
   }) async {
     if (_disposed || !mounted) return;
+    final found = await _repo.getMessagesByIds([messageId]);
+    if (!mounted || _disposed || found.isEmpty) return;
+    await _navigateToMessage(found.first);
+  }
 
-    if (!_ids.contains(messageId)) {
-      final found = await _repo.getMessagesByIds([messageId]);
-      if (!mounted || _disposed) return;
-      if (found.isNotEmpty && found.first.envelopeId != widget.envelopeId) {
-        await Navigator.push<void>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ChatScreen(
-              conversationId: widget.conversationId,
-              envelopeId: found.first.envelopeId,
-              initialMessageId: messageId,
-            ),
-          ),
-        );
-        return;
-      }
+  /// Navega até [target], trocando de tela só quando o envelope dela
+  /// é outro:
+  /// - mesmo nível: só rola até a mensagem;
+  /// - nível já aberto na pilha: volta para aquela tela (popUntil) e
+  ///   rola nela — nada de duplicada por cima;
+  /// - envelope descendente do atual: empilha a tela dele;
+  /// - qualquer outro nível (pai, irmão, outra ramificação) sem
+  ///   tela aberta: substitui a tela atual, sem fazer a pilha
+  ///   crescer a cada seta da busca.
+  Future<void> _navigateToMessage(Message target) async {
+    if (_disposed || !mounted) return;
+    if (target.envelopeId == widget.envelopeId) {
+      await _scrollToMessageById(target.id);
+      return;
     }
 
-    // Alvo fora da janela: amplia a janela até cobrir a conversa e espera
-    // a emissão + o frame em que a lista é reconstruída.
+    final existing = _searchSession.screenForEnvelope(target.envelopeId);
+    if (existing != null && existing.route != ModalRoute.of(context)) {
+      Navigator.popUntil(context, (route) => route == existing.route);
+      unawaited(existing.revealMessage(target.id));
+      return;
+    }
+
+    var isDescendant = false;
+    if (target.envelopeId != null) {
+      if (widget.envelopeId == null) {
+        isDescendant = true;
+      } else {
+        try {
+          final path = await _repo.getEnvelopePath(
+            widget.conversationId,
+            target.envelopeId,
+          );
+          isDescendant = path.any(
+            (envelope) => envelope.id == widget.envelopeId,
+          );
+        } catch (error) {
+          debugPrint('Erro ao abrir envelope da busca: $error');
+          if (mounted) _showSnack('Não foi possível abrir este envelope.');
+          return;
+        }
+      }
+    }
+    if (!mounted || _disposed) return;
+
+    final route = MaterialPageRoute<void>(
+      builder: (_) => ChatScreen(
+        conversationId: widget.conversationId,
+        envelopeId: target.envelopeId,
+        initialMessageId: target.id,
+        searchSession: _searchSession,
+      ),
+    );
+    if (isDescendant) {
+      await Navigator.push<void>(context, route);
+    } else {
+      await Navigator.pushReplacement<void, void>(context, route);
+    }
+  }
+
+  /// Rola até a mensagem neste nível, paginando a janela até
+  /// incluí-la se ela ainda não estiver carregada, e a destaca.
+  Future<void> _scrollToMessageById(String messageId) async {
+    if (_disposed || !mounted) return;
+
     if (!_ids.contains(messageId)) {
-      final signal = Completer<void>();
-      _pageSignal = signal;
-      _limit = _totalCount;
-      _preloading = true;
-      _subscribe();
-      await signal.future.timeout(
-        const Duration(seconds: 10),
-        onTimeout: () {},
+      final total = await _repo.countMessages(
+        widget.conversationId,
+        envelopeId: widget.envelopeId,
       );
-      if (_disposed || !mounted) return;
-      await WidgetsBinding.instance.endOfFrame;
-      if (_disposed || !mounted) return;
+      if (!mounted || _disposed) return;
+      _totalCount = total;
+
+      while (!_ids.contains(messageId) && _limit < total) {
+        final signal = Completer<void>();
+        _pageSignal = signal;
+        _preloading = true;
+        _limit = (_limit + _pageSize).clamp(0, total).toInt();
+        _subscribe();
+        await signal.future.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {},
+        );
+        if (!mounted || _disposed) return;
+      }
     }
 
     final idx = _ordered.indexWhere((m) => m.id == messageId);
     if (idx < 0) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (_disposed || !mounted) return;
     if (!_itemScrollController.isAttached) return;
 
     _itemScrollController.scrollTo(
@@ -1219,7 +1304,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     ref.invalidate(conversationByIdProvider(widget.conversationId));
   }
 
-  /// Sprint 21 (RF25) — ocultar nome de foto e vídeo nesta conversa:
+  /// Sprint 21 (RF25) — ocultar nome de foto, vídeo, folha e áudio nesta conversa:
   /// Seguir global · Mostrar · Ocultar.
   Future<void> _chooseHideMediaNames() async {
     final conversation = await _repo.getById(widget.conversationId);
@@ -1229,7 +1314,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Nome de foto, vídeo e folha'),
+          title: const Text('Nome de foto, vídeo, folha e áudio'),
           content: RadioGroup<int?>(
             groupValue: selected,
             onChanged: (value) =>
@@ -2453,110 +2538,42 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return;
     }
 
-    setState(() {
-      _searchActive = true;
-      _searchQuery = trimmed;
-      _hits = hits;
-      _currentHit = 0;
-      _currentOccurrence = 0;
-    });
+    _searchSession.start(trimmed, hits);
 
     _goToCurrentOccurrence();
   }
 
   void _closeWordSearch() {
-    if (!_searchActive) return;
-    setState(() {
-      _searchActive = false;
-      _searchQuery = '';
-      _hits = const [];
-      _currentHit = 0;
-      _currentOccurrence = 0;
-    });
-  }
-
-  /// Quantas ocorrências existem no total (soma de `steps` de cada hit).
-  int get _totalOccurrences {
-    var n = 0;
-    for (final h in _hits) {
-      n += h.steps;
-    }
-    return n;
-  }
-
-  /// Posição plana (1-based) da ocorrência atual dentro do total.
-  int get _currentOccurrenceFlat {
-    var n = 0;
-    for (var i = 0; i < _currentHit && i < _hits.length; i++) {
-      n += _hits[i].steps;
-    }
-    n += _currentOccurrence + 1;
-    return n;
+    _searchSession.close();
   }
 
   void _goToCurrentOccurrence() {
-    if (_hits.isEmpty) return;
-    final hit = _hits[_currentHit];
+    final hit = _searchSession.currentHit;
+    if (hit == null) return;
     final total =
         ref
             .read(messagesStreamProvider(widget.conversationId))
             .valueOrNull
             ?.length ??
-        _hits.length;
+        _searchSession.hits.length;
     _goToMessage(index: hit.index, total: total, messageId: hit.message.id);
   }
 
   void _nextOccurrence() {
-    if (_hits.isEmpty) return;
-    final hit = _hits[_currentHit];
-    if (_currentOccurrence + 1 < hit.steps) {
-      setState(() => _currentOccurrence++);
-    } else if (_currentHit + 1 < _hits.length) {
-      setState(() {
-        _currentHit++;
-        _currentOccurrence = 0;
-      });
-    } else {
-      setState(() {
-        _currentHit = 0;
-        _currentOccurrence = 0;
-      });
-    }
+    if (_searchSession.hits.isEmpty) return;
+    _searchSession.next();
     _goToCurrentOccurrence();
   }
 
   void _previousOccurrence() {
-    if (_hits.isEmpty) return;
-    if (_currentOccurrence > 0) {
-      setState(() => _currentOccurrence--);
-    } else if (_currentHit > 0) {
-      final prev = _hits[_currentHit - 1];
-      setState(() {
-        _currentHit--;
-        _currentOccurrence = prev.steps - 1;
-      });
-    } else {
-      final last = _hits.length - 1;
-      setState(() {
-        _currentHit = last;
-        _currentOccurrence = _hits[last].steps - 1;
-      });
-    }
+    if (_searchSession.hits.isEmpty) return;
+    _searchSession.previous();
     _goToCurrentOccurrence();
   }
 
-  /// Monta o [SearchHighlight] para uma mensagem. `null` se ela não casou.
-  SearchHighlight? _highlightFor(Message message) {
-    if (!_searchActive || _hits.isEmpty) return null;
-    final hitIdx = _hits.indexWhere((h) => h.message.id == message.id);
-    if (hitIdx < 0) return null;
-    final hit = _hits[hitIdx];
-    return SearchHighlight(
-      matches: hit.matches,
-      currentMatch: hitIdx == _currentHit ? _currentOccurrence : -1,
-      originalNameOnly: hit.matches.isEmpty,
-    );
-  }
+  /// Destaque de busca para uma mensagem (da sessão compartilhada).
+  SearchHighlight? _highlightFor(Message message) =>
+      _searchSession.highlightFor(message);
 
   Future<void> _openResultsList(MessageFilter filter) async {
     final messages = await _loadAllMessages();
@@ -2602,6 +2619,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   void dispose() {
     _disposed = true;
+    _searchSession.removeListener(_onSearchSessionChanged);
+    if (_registeredRoute != null) {
+      _searchSession.unregisterScreen(_registeredRoute!);
+    }
     _envelopeUndoLocations = null;
     _debounce?.cancel();
     _highlightTimer?.cancel();
@@ -2780,6 +2801,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           builder: (_) => ChatScreen(
             conversationId: widget.conversationId,
             envelopeId: message.id,
+            searchSession: _searchSession,
           ),
         ),
       );
@@ -2931,7 +2953,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               value: 'hide_media_names',
               child: ListTile(
                 leading: Icon(Icons.image_outlined),
-                title: Text('Nome de foto, vídeo e folha…'),
+                title: Text('Nome de foto, vídeo, folha e áudio…'),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -2980,21 +3002,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         builder: (_) => ChatScreen(
           conversationId: widget.conversationId,
           envelopeId: envelopeId,
+          searchSession: _searchSession,
         ),
       ),
     );
   }
 
   PreferredSizeWidget _buildSearchAppBar() {
-    final total = _totalOccurrences;
-    final current = _currentOccurrenceFlat;
+    final total = _searchSession.totalOccurrences;
+    final current = _searchSession.currentOccurrenceFlat;
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         tooltip: 'Fechar busca',
         onPressed: _closeWordSearch,
       ),
-      title: Text('"$_searchQuery"', overflow: TextOverflow.ellipsis),
+      title: Text(
+        '"${_searchSession.query}"',
+        overflow: TextOverflow.ellipsis,
+      ),
       actions: [
         Center(
           child: Padding(

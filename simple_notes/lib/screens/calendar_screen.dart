@@ -40,17 +40,17 @@ Future<void> createCalendarMarksForMessages(
             ),
           ),
           ListTile(
+            leading: const Icon(Icons.today_outlined),
+            title: const Text('Na data de hoje'),
+            onTap: () => Navigator.pop(
+              context,
+              const _MessageMarkDateChoice(useToday: true),
+            ),
+          ),
+          ListTile(
             leading: const Icon(Icons.calendar_month),
             title: const Text('Escolher data'),
             onTap: () => Navigator.pop(context, const _MessageMarkDateChoice()),
-          ),
-          ListTile(
-            leading: const Icon(Icons.alarm_add_outlined),
-            title: const Text('Marcação futura'),
-            onTap: () => Navigator.pop(
-              context,
-              const _MessageMarkDateChoice(futureOnly: true),
-            ),
           ),
         ],
       ),
@@ -59,13 +59,15 @@ Future<void> createCalendarMarksForMessages(
   if (dateChoice == null || !context.mounted) return;
 
   DateTime? commonDate;
-  if (!dateChoice.useMessageDate) {
-    final now = DateTime.now();
-    final tomorrow = CalendarMark.dateOnly(now).add(const Duration(days: 1));
+  if (dateChoice.useToday) {
+    // Sem date picker: todas as mensagens selecionadas são marcadas
+    // hoje, e o editor já abre com a data de hoje.
+    commonDate = CalendarMark.dateOnly(DateTime.now());
+  } else if (!dateChoice.useMessageDate) {
     commonDate = await showDatePicker(
       context: context,
-      initialDate: dateChoice.futureOnly ? tomorrow : messages.first.data,
-      firstDate: dateChoice.futureOnly ? tomorrow : DateTime(1900),
+      initialDate: messages.first.data,
+      firstDate: DateTime(1900),
       lastDate: DateTime(2200),
     );
     if (commonDate == null || !context.mounted) return;
@@ -127,11 +129,11 @@ Future<void> createCalendarMarksForMessages(
 
 class _MessageMarkDateChoice {
   final bool useMessageDate;
-  final bool futureOnly;
+  final bool useToday;
 
   const _MessageMarkDateChoice({
     this.useMessageDate = false,
-    this.futureOnly = false,
+    this.useToday = false,
   });
 }
 

@@ -260,9 +260,10 @@ class SettingsScreen extends ConsumerWidget {
           ),
           SwitchListTile(
             secondary: const Icon(Icons.visibility_off_outlined),
-            title: const Text('Ocultar nome de foto, vídeo e folha'),
+            title: const Text('Ocultar nome de foto, vídeo, folha e áudio'),
             subtitle: const Text(
-              'Vale para foto, vídeo e folha, salvo escolha da conversa',
+              'Vale para foto, vídeo, folha e áudio, salvo escolha '
+              'da conversa',
             ),
             value: settings.hideMediaNames,
             onChanged: (value) =>
@@ -273,7 +274,7 @@ class SettingsScreen extends ConsumerWidget {
             title: const Text('Mídia em miniatura'),
             subtitle: const Text(
               'Ligado: foto, vídeo e folha aparecem em prévia grande; '
-              'desligado: só o ícone do arquivo '
+              'desligado: ícone do arquivo '
               '(a folha, em miniatura pequena)',
             ),
             value: settings.mediaThumbnail,
