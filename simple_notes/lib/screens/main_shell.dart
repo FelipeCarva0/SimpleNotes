@@ -13,20 +13,34 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _index = 1;
 
+  // Abas construídas só na primeira visita: o IndexedStack mantém o
+  // estado de quem já foi construída, mas construir Calendário e Eu já
+  // na abertura (consulta de marcações, TableCalendar, configurações)
+  // era trabalho jogado fora, pois o app abre na aba Notas.
+  final Set<int> _visited = {1};
+
+  Widget _tab(int index) {
+    if (!_visited.contains(index)) return const SizedBox.shrink();
+    return switch (index) {
+      0 => const CalendarScreen(isTab: true),
+      2 => const SettingsScreen(),
+      _ => const HomeScreen(),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
         index: _index,
-        children: const [
-          CalendarScreen(isTab: true),
-          HomeScreen(),
-          SettingsScreen(),
-        ],
+        children: [_tab(0), _tab(1), _tab(2)],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() => _index = index),
+        onDestinationSelected: (index) => setState(() {
+          _index = index;
+          _visited.add(index);
+        }),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.calendar_month_outlined),

@@ -120,7 +120,13 @@ class MediaStorage {
 
   Future<String> _absolute(String relativePath) async {
     final base = await _baseDirProvider();
-    return p.join(base.path, relativePath);
+    final resolved = p.normalize(p.join(base.path, relativePath));
+    // O caminho vem do banco: um valor adulterado com `../` não pode
+    // fazer delete/overwrite atingirem arquivos fora da base.
+    if (!p.isWithin(base.path, resolved)) {
+      throw FileSystemException('Caminho de mídia inválido', relativePath);
+    }
+    return resolved;
   }
 
   /// Pasta de cache de thumbnails de vídeo (recriável, pode ser apagada).

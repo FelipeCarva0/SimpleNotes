@@ -105,6 +105,45 @@ class AppDatabase extends _$AppDatabase {
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
+      await customStatement('PRAGMA secure_delete = ON');
+      // Índices das consultas quentes, criados fora do schema (sem
+      // bump de versão): a Home (watchSummaries) filtra mensagens por
+      // conversa/envelope ordenando por position; envelopes listam por
+      // envelope_id; calendário filtra marcações por data, conversa e
+      // mensagem; lembretes e tags filtram pela chave do pai. Sem eles,
+      // cada consulta varria a tabela inteira.
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_messages_conversation '
+        'ON messages (conversation_id, envelope_id, position, id)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_messages_envelope '
+        'ON messages (envelope_id, position, id)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_messages_tag '
+        'ON messages (tag_id)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_tags_conversation '
+        'ON tags (conversation_id, nome)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_calendar_marks_data '
+        'ON calendar_marks (data, hora_minutos)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_calendar_marks_conversation '
+        'ON calendar_marks (conversation_id)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_calendar_marks_message '
+        'ON calendar_marks (message_id)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_mark_reminders_mark '
+        'ON mark_reminders (mark_id)',
+      );
     },
   );
 }

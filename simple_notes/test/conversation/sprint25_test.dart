@@ -1,9 +1,9 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_notes/database/app_database.dart';
@@ -44,6 +44,24 @@ Future<ui.Image> _decodePng(Uint8List bytes) async {
   final frame = await codec.getNextFrame();
   return frame.image;
 }
+
+
+/// Bomba um número fixo de quadros em vez de `pumpAndSettle`: nestes
+/// testes a folha depende de trabalho async real (renderização da
+/// miniatura com `toImage`, decodificação de `Image.file`, leitura do
+/// rascunho no disco), que nem sempre assenta no relógio fake do
+/// `flutter_test` — o spinner (`CircularProgressIndicator`) fica
+/// girando e o `pumpAndSettle` trava até o timeout. Bombear quadros
+/// com avanço de tempo deixa os futures completarem.
+Future<void> _pumpFrames(WidgetTester tester, [int count = 20]) async {
+  for (var i = 0; i < count; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+const _pathProviderChannel = MethodChannel(
+  'plugins.flutter.io/path_provider',
+);
 
 void main() {
   group('folha: miniatura (Sprint 25)', () {
@@ -110,9 +128,26 @@ void main() {
       expect(png, isNotNull);
       final image = await _decodePng(png!);
       final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      final bytes = data!.buffer.asUint8List();
-      // Canto superior esquerdo: branco (255, 255, 255).
-      expect(bytes.sublist(0, 3), [255, 255, 255]);
+      // `ByteData.buffer` pode ser maior que a vista: usa o
+      // deslocamento e o tamanho da vista, senão os primeiros
+      // bytes não são o pixel (0,0).
+      final bytes = data!.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      // Os quatro cantos são borda branca do papel, longe de
+      // qualquer traço ou texto do documento de exemplo.
+      final w = image.width;
+      final h = image.height;
+      final corners = <int>[
+        0,
+        (w - 1) * 4,
+        (h - 1) * w * 4,
+        ((h - 1) * w + (w - 1)) * 4,
+      ];
+      for (final offset in corners) {
+        expect(bytes.sublist(offset, offset + 3), [255, 255, 255]);
+      }
       image.dispose();
     });
 
@@ -638,6 +673,7 @@ void main() {
     testWidgets('balão mostra a miniatura, o nome e o tamanho', (
       tester,
     ) async {
+      await ensureFolhaThumbnail(storage, message);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [mediaStorageProvider.overrideWithValue(storage)],
@@ -646,27 +682,56 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.byType(Image), findsOneWidget);
       expect(find.byType(FolhaPaperFrame), findsOneWidget);
       expect(find.text('Folha'), findsOneWidget);
-      expect(find.textContaining('Folha 20261211.folha'), findsOneWidget);
-      expect(find.textContaining('2.0 KB'), findsOneWidget);
+      // Legenda igual à de foto e vídeo: só o nome, sem tamanho.
+      expect(find.text('Folha 20261211.folha'), findsOneWidget);
+      expect(find.textContaining('2.0 KB'), findsNothing);
     });
 
-    testWidgets('caderno mostra linha com miniatura pequena', (
+    testWidgets('balão esconde o nome quando ocultar nomes está ativo', (
       tester,
     ) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [mediaStorageProvider.overrideWithValue(storage)],
           child: MaterialApp(
-            home: Scaffold(body: NotebookEntry(message: message)),
+            home: Scaffold(
+              body: MessageBubble(message: message, hideMediaName: true),
+            ),
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
+
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('Folha 20261211.folha'), findsNothing);
+      // O selo "Folha" da moldura de papel continua: ele marca o
+      // tipo, não é o nome do arquivo.
+      expect(find.text('Folha'), findsOneWidget);
+    });
+
+    testWidgets('caderno (miniatura desligada) mostra linha pequena', (
+      tester,
+    ) async {
+      await ensureFolhaThumbnail(storage, message);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [mediaStorageProvider.overrideWithValue(storage)],
+          child: MaterialApp(
+            home: Scaffold(
+              // Desligado: miniatura pequena de 36×36. Ligado, a
+              // folha aparece grande, como no balão (ver
+              // media_thumbnail_test).
+              body: NotebookEntry(message: message, mediaThumbnail: false),
+            ),
+          ),
+        ),
+      );
+      await _pumpFrames(tester);
 
       expect(find.byType(Image), findsOneWidget);
       // Miniatura em formato de papel, sem o selo grande do balão.
@@ -675,9 +740,34 @@ void main() {
       expect(find.textContaining('Folha 20261211.folha'), findsOneWidget);
     });
 
+    testWidgets('caderno com ocultar nomes mostra só a folha, sem legenda', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [mediaStorageProvider.overrideWithValue(storage)],
+          child: MaterialApp(
+            home: Scaffold(
+              body: NotebookEntry(message: message, hideMediaName: true),
+            ),
+          ),
+        ),
+      );
+      await _pumpFrames(tester);
+
+      expect(find.byType(Image), findsOneWidget);
+      // Ocultar no Caderno esconde a identificação inteira: sem
+      // nome, sem legenda e sem tamanho. O selo "Folha" da moldura
+      // grande continua (marca o tipo, não o arquivo).
+      expect(find.textContaining('Folha 20261211.folha'), findsNothing);
+      expect(find.textContaining('2.0 KB'), findsNothing);
+      expect(find.text('Folha'), findsOneWidget);
+    });
+
     testWidgets('pop-up mostra miniatura e "Abrir no editor"', (
       tester,
     ) async {
+      await ensureFolhaThumbnail(storage, message);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [mediaStorageProvider.overrideWithValue(storage)],
@@ -686,13 +776,60 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.byType(Image), findsOneWidget);
       expect(find.byType(FolhaPaperFrame), findsOneWidget);
       expect(find.text('Folha'), findsOneWidget);
       expect(find.text('Abrir no editor'), findsOneWidget);
       expect(find.textContaining('Folha 20261211.folha'), findsOneWidget);
+    });
+
+    testWidgets('pop-up da folha dentro de AlertDialog não estoura', (
+      tester,
+    ) async {
+      // O pop-up do calendário é um AlertDialog, que mede o conteúdo
+      // pela largura intrínseca: com a miniatura em largura infinita,
+      // marcar uma folha no calendário estourava 'width.isFinite'; a
+      // tentativa seguinte (LayoutBuilder) também quebrou — ele não
+      // devolve dimensões intrínsecas e o diálogo falhava sem mostrar
+      // a folha. Por isso o teste também drena as exceções de layout.
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [mediaStorageProvider.overrideWithValue(storage)],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => AlertDialog(
+                      content: MessageContentView(message: message),
+                    ),
+                  ),
+                  child: const Text('abrir'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
+
+      final layoutErrors = <Object?>[];
+      Object? layoutError;
+      while ((layoutError = tester.takeException()) != null) {
+        layoutErrors.add(layoutError);
+      }
+      expect(
+        layoutErrors,
+        isEmpty,
+        reason: 'exceções de layout no pop-up: $layoutErrors',
+      );
+      expect(find.byType(FolhaPaperFrame), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('Abrir no editor'), findsOneWidget);
     });
 
     testWidgets('miniatura recarrega quando o tamanho da mensagem muda', (
@@ -702,6 +839,7 @@ void main() {
       // tamanho: antes, a miniatura não era refeita e a capa ficava
       // com o desenho antigo.
       Future<void> pump(Message msg) async {
+        await ensureFolhaThumbnail(storage, msg);
         await tester.pumpWidget(
           ProviderScope(
             overrides: [mediaStorageProvider.overrideWithValue(storage)],
@@ -710,7 +848,7 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpFrames(tester);
       }
 
       await pump(message);
@@ -774,10 +912,31 @@ void main() {
       final tempDir = await Directory.systemTemp.createTemp(
         'sprint25_lock',
       );
+    // O editor lê o rascunho em disco (`FolhaDraftStore`), que usa
+    // `path_provider`: sem mock, o canal sem implementação pode nunca
+    // responder no ambiente de teste e o `_load` do editor nunca
+    // termina (spinner para sempre, `pumpAndSettle` trava).
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      _pathProviderChannel,
+      (MethodCall call) async {
+        switch (call.method) {
+          case 'getApplicationSupportDirectory':
+          case 'getApplicationDocumentsDirectory':
+          case 'getTemporaryDirectory':
+            return tempDir.path;
+          default:
+            return null;
+        }
+      },
+    );
+
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       final storage = MediaStorage.withBaseDir(() async => tempDir);
       final repo = ConversationRepository(db, storage);
       addTearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_pathProviderChannel, null);
         await db.close();
         if (await tempDir.exists()) {
           await tempDir.delete(recursive: true);
@@ -811,10 +970,10 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       await tester.tap(find.text('abrir folha'));
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.byType(FolhaEditorScreen), findsOneWidget);
 
       // O app vai para segundo plano e a conversa bloqueia; ao voltar,
@@ -824,7 +983,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(
         AppLifecycleState.resumed,
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.byType(FolhaEditorScreen), findsNothing);
       expect(find.text('abrir folha'), findsOneWidget);

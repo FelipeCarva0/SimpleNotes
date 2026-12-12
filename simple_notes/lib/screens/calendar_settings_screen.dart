@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/notification_providers.dart';
+import '../services/notification_scheduler.dart';
 import '../providers/security_providers.dart';
 
 class CalendarSettingsScreen extends ConsumerStatefulWidget {
@@ -15,6 +16,20 @@ class CalendarSettingsScreen extends ConsumerStatefulWidget {
 class _CalendarSettingsScreenState
     extends ConsumerState<CalendarSettingsScreen> {
   bool _busy = false;
+  late Future<bool?> _enabledFuture;
+  late Future<bool?> _exactFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshPermissions();
+  }
+
+  void _refreshPermissions() {
+    final scheduler = ref.read(notificationSchedulerProvider);
+    _enabledFuture = scheduler.notificationsEnabled();
+    _exactFuture = scheduler.exactAlarmsEnabled();
+  }
 
   Future<void> _requestPermissions() async {
     final scheduler = ref.read(notificationSchedulerProvider);
@@ -49,7 +64,12 @@ class _CalendarSettingsScreenState
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _refreshPermissions();
+        });
+      }
     }
   }
 
@@ -81,8 +101,6 @@ class _CalendarSettingsScreenState
       hour: scheduler.defaultTimeMinutes ~/ 60,
       minute: scheduler.defaultTimeMinutes % 60,
     );
-    final enabledFuture = scheduler.notificationsEnabled();
-    final exactFuture = scheduler.exactAlarmsEnabled();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Lembretes do calendário')),
@@ -101,7 +119,7 @@ class _CalendarSettingsScreenState
             onTap: _busy ? null : _chooseDefaultTime,
           ),
           FutureBuilder<bool?>(
-            future: enabledFuture,
+            future: _enabledFuture,
             builder: (context, snapshot) => ListTile(
               leading: const Icon(Icons.notifications_outlined),
               title: const Text('Permissão de notificações'),
@@ -113,7 +131,7 @@ class _CalendarSettingsScreenState
             ),
           ),
           FutureBuilder<bool?>(
-            future: exactFuture,
+            future: _exactFuture,
             builder: (context, snapshot) => ListTile(
               leading: const Icon(Icons.alarm_outlined),
               title: const Text('Alarmes exatos'),
@@ -138,7 +156,8 @@ class _CalendarSettingsScreenState
             leading: const Icon(Icons.sync),
             title: const Text('Reagendar lembretes'),
             subtitle: Text(
-              '${scheduler.pendingCount} alarmes agendados (limite 400)',
+              '${scheduler.pendingCount} alarmes agendados '
+              '(limite ${NotificationScheduler.maxScheduledNotifications})',
             ),
             onTap: _busy ? null : _reschedule,
           ),

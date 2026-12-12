@@ -45,6 +45,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
   bool _loading = true;
   bool _saving = false;
   bool _preview = false;
+  bool _protected = false;
 
   bool get _dirty => !_loading && _controller.text != _original;
   String get _id => widget.message.id;
@@ -75,6 +76,11 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
   // ---------------------------------------------------------------
 
   Future<void> _load() async {
+    // Conversa protegida: rascunho só em memória (invariante 67, mesma
+    // regra da folha) — nada de texto puro em disco.
+    final conv = await _repo.getById(widget.message.conversationId);
+    _protected = conv?.protegidoPorSenha ?? false;
+    if (!mounted) return;
     final path = widget.message.arquivoPath;
     if (path == null) return _refuse('Arquivo indisponível.');
 
@@ -107,7 +113,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
     _controller.text = decoded.text;
 
     // Rascunho pendente (ex.: conversa bloqueou no meio da edição).
-    final draft = await EditDraftStore.read(_id);
+    final draft = await EditDraftStore.read(_id, allowDisk: !_protected);
     if (!mounted) return;
     if (draft != null && draft != _original) {
       final restore = await showDialog<bool>(
@@ -160,7 +166,11 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 600), () {
       if (_controller.text != _original) {
-        EditDraftStore.save(_id, _controller.text);
+        EditDraftStore.save(
+          _id,
+          _controller.text,
+          persistToDisk: !_protected,
+        );
       } else {
         EditDraftStore.delete(_id);
       }
@@ -174,7 +184,13 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
       // nada se perde (o arquivo original não é tocado).
       if (_dirty) {
         _debounce?.cancel();
-        unawaited(EditDraftStore.save(_id, _controller.text));
+        unawaited(
+          EditDraftStore.save(
+            _id,
+            _controller.text,
+            persistToDisk: !_protected,
+          ),
+        );
       }
     } else if (state == AppLifecycleState.resumed) {
       _checkLock();

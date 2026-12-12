@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:simple_notes/database/app_database.dart';
+import 'package:simple_notes/database/tables.dart' show MessageType;
 import 'package:simple_notes/providers/conversation_providers.dart';
 import 'package:simple_notes/repositories/conversation_repository.dart';
 import 'package:simple_notes/repositories/new_message.dart';
@@ -116,9 +117,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Ações (1)'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Mover para envelope…'));
-    await tester.tap(find.text('Mover para envelope…'));
+    await tester.ensureVisible(find.text('Enviar para envelope…'));
+    await tester.tap(find.text('Enviar para envelope…'));
     await tester.pumpAndSettle();
+    // A folha pergunta Mover/Copiar e nasce em Mover.
+    expect(find.text('Enviar para envelope'), findsOneWidget);
+    expect(find.text('Mover'), findsOneWidget);
+    expect(find.text('Copiar'), findsOneWidget);
+    expect(
+      tester
+          .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+          .selected,
+      {false},
+    );
     await tester.tap(find.text('Destino').last);
     await tester.pumpAndSettle();
 
@@ -139,7 +150,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('copies selected messages into an envelope', (tester) async {
+  testWidgets('copies into an envelope choosing Copiar in the send sheet', (
+    tester,
+  ) async {
     final conversation = await repo.create(titulo: 'Cópias');
     final envelopeId = (await repo.appendMessages(conversation.id, [
       const NewMessage.envelope('Destino'),
@@ -147,6 +160,15 @@ void main() {
     final originalId = (await repo.appendMessages(conversation.id, [
       const NewMessage.texto('Original'),
     ])).single;
+    final docFile = File('${tempDir.path}/doc.txt');
+    await docFile.writeAsString('conteúdo');
+    await repo.appendMessages(conversation.id, [
+      NewMessage.arquivo(
+        tipo: MessageType.documento,
+        arquivo: docFile,
+        nomeOriginal: 'doc.txt',
+      ),
+    ]);
 
     await tester.pumpWidget(
       ProviderScope(
@@ -159,13 +181,26 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Uma entrada só para envelope no menu: sem "Adicionar como
+    // cópia…" — mover ou copiar é perguntado na folha.
     await tester.longPress(find.text('Original'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Ações (1)'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Adicionar como cópia…'));
-    await tester.tap(find.text('Adicionar como cópia…'));
+    expect(find.text('Adicionar como cópia…'), findsNothing);
+    await tester.ensureVisible(find.text('Enviar para envelope…'));
+    await tester.tap(find.text('Enviar para envelope…'));
     await tester.pumpAndSettle();
+
+    // Escolhe Copiar na folha e toca no envelope: copia.
+    await tester.tap(find.text('Copiar'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+          .selected,
+      {true},
+    );
     await tester.tap(find.text('Destino').last);
     await tester.pumpAndSettle();
 
@@ -175,18 +210,24 @@ void main() {
     );
     expect(copiedIds, hasLength(1));
     expect(copiedIds.single, isNot(originalId));
-
-    await tester.longPress(find.text('Original'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Ações (1)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Duplicar item'), findsNothing);
-    expect(find.text('Definir tag'), findsNothing);
-    expect(find.text('Encaminhar'), findsNothing);
     expect(
       (await repo.getMessagesByIds([originalId])).single.envelopeId,
       isNull,
     );
+
+    // Anexo selecionado sozinho: sem "Substituir arquivo" no menu
+    // ("Renomear arquivo" continua). Espera o snack da cópia sair
+    // para ele não cobrir o balão do documento.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('doc.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ações (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Substituir arquivo'), findsNothing);
+    expect(find.text('Adicionar como cópia…'), findsNothing);
+    await tester.ensureVisible(find.text('Renomear arquivo'));
+    expect(find.text('Renomear arquivo'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -366,6 +407,10 @@ void main() {
     await tester.ensureVisible(find.text('Transferir conteúdo…'));
     await tester.tap(find.text('Transferir conteúdo…'));
     await tester.pumpAndSettle();
+    // Transferir usa o picker sem a pergunta Mover/Copiar — ela é só
+    // do fluxo "Enviar para envelope".
+    expect(find.byType(SegmentedButton<bool>), findsNothing);
+    expect(find.text('Enviar para envelope'), findsNothing);
     await tester.tap(find.text('Destino').last);
     await tester.pumpAndSettle();
     expect(

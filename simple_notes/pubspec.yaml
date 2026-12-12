@@ -37,6 +37,11 @@ dependencies:
   path: ^1.9.0
   uuid: ^4.4.2
   image_picker: ^1.1.2
+  # Diretas só para ligar o Photo Picker do Android no main
+  # (useAndroidPhotoPicker); já eram transitivas do image_picker
+  # nestas versões, nenhum pacote novo entra na árvore.
+  image_picker_android: ^0.8.13+17
+  image_picker_platform_interface: ^2.11.2
   file_picker: ^8.1.2
   record: ^5.1.2
   mime: ^1.0.5

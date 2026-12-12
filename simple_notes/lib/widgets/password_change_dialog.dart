@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../security/password_crypto.dart';
 
 /// RF08 — troca a senha de uma conversa protegida.
 /// Devolve `(oldPassword, newPassword)` se confirmar, ou null se cancelar.
@@ -29,8 +30,7 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
   bool _obscure = true;
   String? _error;
 
-  static const _minLength = 4;
-
+  
   @override
   void dispose() {
     _oldPwd.dispose();
@@ -48,8 +48,8 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
       setState(() => _error = 'Informe a senha atual.');
       return;
     }
-    if (newP.length < _minLength) {
-      setState(() => _error = 'Nova senha: pelo menos $_minLength caracteres.');
+    if (newP.length < PasswordCrypto.minPasswordLength) {
+      setState(() => _error = 'Nova senha: pelo menos ${PasswordCrypto.minPasswordLength} caracteres.');
       return;
     }
     if (newP != conf) {

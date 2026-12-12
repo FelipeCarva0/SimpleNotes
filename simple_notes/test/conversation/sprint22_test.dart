@@ -26,6 +26,20 @@ const _png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8'
 const _svgSimples = '<svg xmlns="http://www.w3.org/2000/svg" width="10" '
     'height="10"><rect width="10" height="10" fill="red"/></svg>';
 
+
+/// Bomba um número fixo de quadros em vez de `pumpAndSettle`: nestes
+/// testes a folha depende de trabalho async real (renderização da
+/// miniatura com `toImage`, decodificação de `Image.file`, leitura do
+/// rascunho no disco), que nem sempre assenta no relógio fake do
+/// `flutter_test` — o spinner (`CircularProgressIndicator`) fica
+/// girando e o `pumpAndSettle` trava até o timeout. Bombear quadros
+/// com avanço de tempo deixa os futures completarem.
+Future<void> _pumpFrames(WidgetTester tester, [int count = 20]) async {
+  for (var i = 0; i < count; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 void main() {
   group('MessageContentView (Sprint 22 — RF26)', () {
     late Directory tempDir;
@@ -108,7 +122,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.byType(ImageViewer), findsOneWidget);
       expect(find.byType(InteractiveViewer), findsOneWidget);

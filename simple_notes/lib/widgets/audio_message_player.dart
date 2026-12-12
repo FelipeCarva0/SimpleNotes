@@ -186,14 +186,6 @@ class _AudioMessageContentState extends ConsumerState<AudioMessageContent>
     controller.seekTo(duration * fraction.clamp(0.0, 1.0));
   }
 
-  static String _fmt(Duration d) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    final h = d.inHours;
-    final m = two(d.inMinutes % 60);
-    final s = two(d.inSeconds % 60);
-    return h > 0 ? '$h:$m:$s' : '$m:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -269,7 +261,7 @@ class _AudioMessageContentState extends ConsumerState<AudioMessageContent>
       // toca/pausado no meio). Sem nome, sem tamanho.
       final timeText = !ready
           ? '--:--'
-          : _fmt(position > Duration.zero ? position : duration);
+          : formatDuration(position > Duration.zero ? position : duration);
       final waveform = AudioWaveform(
         bars: audioWaveformBars(
           '${widget.message.id}|${widget.message.arquivoPath}|'
@@ -313,10 +305,10 @@ class _AudioMessageContentState extends ConsumerState<AudioMessageContent>
     final rawName = widget.message.arquivoNomeExibicao;
     final name = (rawName == null || rawName.isEmpty) ? 'Áudio' : rawName;
     final size = formatBytes(widget.message.arquivoTamanhoBytes);
-    final timeText = ready ? '${_fmt(position)} / ${_fmt(duration)}' : null;
+    final timeText = ready ? '${formatDuration(position)} / ${formatDuration(duration)}' : null;
     final details = [
       if (size.isNotEmpty) size,
-      if (timeText != null) timeText,
+      ?timeText,
     ].join('  ·  ');
 
     final column = Column(
@@ -473,7 +465,12 @@ class _WaveformPainter extends CustomPainter {
 /// de uma semente estável (mensagem/arquivo): a mesma faixa toda
 /// vez que abrir, em qualquer aparelho. É só um desenho — não lê
 /// o conteúdo do áudio.
+final _waveformCache = <String, List<double>>{};
+
 List<double> audioWaveformBars(String seed, {int count = 36}) {
+  final cacheKey = '$seed#$count';
+  final cached = _waveformCache[cacheKey];
+  if (cached != null) return cached;
   // FNV-1a sobre a semente (hashCode de String não é garantido
   // estável entre execuções/versões; este é).
   var state = 0x811c9dc5;
@@ -501,5 +498,6 @@ List<double> audioWaveformBars(String seed, {int count = 36}) {
     level += (target - level) * 0.55;
     bars.add(level.clamp(0.15, 1.0));
   }
-  return bars;
+  if (_waveformCache.length >= 128) _waveformCache.clear();
+  return _waveformCache[cacheKey] = bars;
 }

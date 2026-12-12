@@ -298,7 +298,11 @@ void main() {
       );
 
       expect(find.textContaining('foto.jpg'), findsOneWidget);
-      expect(find.textContaining('Foto'), findsOneWidget);
+      // Ocultar no Caderno esconde a identificação inteira: a
+      // segunda entrada fica só com o ícone — sem nome, sem rótulo
+      // genérico e sem tamanho (o tamanho só aparece na primeira).
+      expect(find.textContaining('Foto'), findsNothing);
+      expect(find.textContaining('1.2 KB'), findsOneWidget);
     });
 
     testWidgets('Caderno mostra envelope com contagem de itens', (
@@ -327,6 +331,11 @@ void main() {
           ),
         ),
       );
+
+      // O contador vem de um Stream: sem bombear, o valor ainda não
+      // foi entregue e o texto '3 itens' não existe na árvore.
+      await tester.pump();
+      await tester.pump();
 
       expect(find.text('Recibos'), findsOneWidget);
       expect(find.text('3 itens'), findsOneWidget);

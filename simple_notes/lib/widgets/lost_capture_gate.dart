@@ -19,10 +19,17 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _recover());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _recover();
+      // As limpezas de arquivos temporários e a varredura de rascunhos
+      // não são urgentes: adiadas para não disputar disco/CPU com a
+      // Home carregando na abertura. O resultado final é o mesmo.
+      Future.delayed(const Duration(seconds: 3), _cleanup);
+    });
   }
 
-  Future<void> _recover() async {
+  Future<void> _cleanup() async {
+    if (!mounted) return;
     try {
       await ref.read(shareServiceProvider).cleanupOrphans();
     } catch (e) {
@@ -42,10 +49,14 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
     } catch (e) {
       debugPrint('Falha na varredura de rascunhos de edição: $e');
     }
+  }
 
+  Future<void> _recover() async {
     // Bug 1 (Sprint 20): varredura na abertura do app. Conversas "Sem
     // título" vazias que sobraram porque o processo morreu antes do
-    // descarte ao voltar para a Home são descartadas aqui.
+    // descarte ao voltar para a Home são descartadas aqui. Continua
+    // imediata (uma consulta só) para a conversa vazia não piscar na
+    // Home e sumir segundos depois.
     try {
       await ref
           .read(conversationRepositoryProvider)

@@ -2,13 +2,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart'
+    hide Message;
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../calendar/calendar_mark.dart';
+import '../models/conversation.dart';
+import '../models/message.dart';
+import '../utils/format.dart';
 import '../calendar/recurrence.dart';
 import '../repositories/calendar_repository.dart';
 import '../repositories/conversation_repository.dart';
@@ -17,7 +21,7 @@ class NotificationScheduler extends ChangeNotifier {
   static const _defaultTimeKey = 'calendar_default_reminder_minutes';
   static const _channelId = 'calendar_reminders';
   static const _channelName = 'Lembretes do calendário';
-  static const _maxScheduledNotifications = 400;
+  static const maxScheduledNotifications = 400;
   static const _schedulingWindow = Duration(days: 90);
 
   final CalendarRepository _calendar;
@@ -124,6 +128,32 @@ class NotificationScheduler extends ChangeNotifier {
         (remindersByMark[reminder.markId] ??= []).add(reminder.offsetMinutes);
       }
 
+      // Conversas e mensagens em lote: antes eram até 3 consultas por
+      // marcação, sequenciais, a cada rebuild (abertura, resume, edição).
+      final marksWithReminders = marks
+          .where((m) => (remindersByMark[m.id] ?? const []).isNotEmpty)
+          .toList();
+      final conversationCache = <String, Conversation?>{};
+      for (final mark in marksWithReminders) {
+        final conversationId = mark.conversationId;
+        if (conversationId != null &&
+            !conversationCache.containsKey(conversationId)) {
+          conversationCache[conversationId] = await _conversations.getById(
+            conversationId,
+          );
+        }
+      }
+      final messageIds = marksWithReminders
+          .map((m) => m.messageId)
+          .whereType<String>()
+          .toList();
+      final messageCache = {
+        for (final message in await _conversations.getMessagesByIds(
+          messageIds,
+        ))
+          message.id: message,
+      };
+
       final now = tz.TZDateTime.now(tz.local);
       final windowEnd = now.add(_schedulingWindow);
       final candidates = <_ScheduledReminder>[];
@@ -131,7 +161,11 @@ class NotificationScheduler extends ChangeNotifier {
         final offsets = remindersByMark[mark.id];
         if (offsets == null || offsets.isEmpty) continue;
 
-        final content = await _notificationContent(mark);
+        final content = _notificationContent(
+          mark,
+          conversationCache,
+          messageCache,
+        );
         if (content == null) continue;
 
         for (final offset in offsets) {
@@ -162,7 +196,7 @@ class NotificationScheduler extends ChangeNotifier {
                   at: scheduledAt,
                   title: content.title,
                   body: content.body,
-                  payload: '${mark.id}|${_formatDate(occurrence.date)}',
+                  payload: '${mark.id}|${isoDateOnly(occurrence.date)}',
                 ),
               );
             }
@@ -218,7 +252,11 @@ class NotificationScheduler extends ChangeNotifier {
     }
   }
 
-  Future<_NotificationContent?> _notificationContent(CalendarMark mark) async {
+  _NotificationContent? _notificationContent(
+    CalendarMark mark,
+    Map<String, Conversation?> conversationCache,
+    Map<String, Message> messageCache,
+  ) {
     if (mark.conversationId == null || mark.messageId == null) {
       return _NotificationContent(
         title: mark.title?.isNotEmpty == true ? mark.title! : 'Marcação',
@@ -226,7 +264,7 @@ class NotificationScheduler extends ChangeNotifier {
       );
     }
 
-    final conversation = await _conversations.getById(mark.conversationId!);
+    final conversation = conversationCache[mark.conversationId!];
     if (conversation == null) return null;
     if (conversation.protegidoPorSenha) {
       return const _NotificationContent(
@@ -235,9 +273,8 @@ class NotificationScheduler extends ChangeNotifier {
       );
     }
 
-    final messages = await _conversations.getMessagesByIds([mark.messageId!]);
-    if (messages.isEmpty) return null;
-    final message = messages.first;
+    final message = messageCache[mark.messageId!];
+    if (message == null) return null;
     final preview =
         message.conteudoTexto ??
         message.arquivoNomeExibicao ??
@@ -317,7 +354,7 @@ class NotificationScheduler extends ChangeNotifier {
     List<_ScheduledReminder> candidates,
     _ScheduledReminder candidate,
   ) {
-    if (candidates.length < _maxScheduledNotifications) {
+    if (candidates.length < maxScheduledNotifications) {
       candidates.add(candidate);
       return;
     }
@@ -336,11 +373,6 @@ class NotificationScheduler extends ChangeNotifier {
     _lastError = message;
     notifyListeners();
   }
-
-  String _formatDate(DateTime date) =>
-      '${date.year.toString().padLeft(4, '0')}-'
-      '${date.month.toString().padLeft(2, '0')}-'
-      '${date.day.toString().padLeft(2, '0')}';
 
   @override
   void dispose() {

@@ -16,6 +16,7 @@ import '../widgets/app_state_view.dart';
 import '../providers/settings_provider.dart';
 import '../repositories/settings_repository.dart';
 import '../widgets/text_input_dialog.dart';
+import '../utils/format.dart';
 
 /// RF06 — tela inicial: lista de todas as Conversas, com busca por título
 /// (RF06.1) e o CRUD de Conversa (RF01).
@@ -207,6 +208,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
     if (confirm != true || !mounted) return;
     await ref.read(conversationRepositoryProvider).delete(id);
+    // A chave biométrica da conversa excluída não pode ficar no cofre.
+    await ref.read(biometricUnlockProvider).disable(id);
   }
 
   /// Abertura de conversa. Sprint 8: usa `runUnlockFlow` (biometria
@@ -281,6 +284,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         change.oldPassword,
         change.newPassword,
       );
+      // O cofre biométrico guardava a chave antiga: regrava a nova
+      // (a sessão já está desbloqueada com ela) para a biometria não
+      // devolver uma chave que não abre mais a conversa.
+      final newKey = repo.unlockedKeyOrNull(conversation.id);
+      if (newKey != null) {
+        await ref
+            .read(biometricUnlockProvider)
+            .updateKeyIfEnrolled(conversationId: conversation.id, key: newKey);
+      }
       if (!mounted) return;
       ref.invalidate(messagesStreamProvider(conversation.id));
       _showSnack('Senha alterada.');
@@ -802,7 +814,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final summariesAsync = ref.watch(conversationSummariesProvider);
-    final settings = ref.watch(settingsProvider);
+    final (conversationSort, conversationListMode) = ref.watch(
+      settingsProvider.select(
+        (s) => (s.conversationSort, s.conversationListMode),
+      ),
+    );
 
     return PopScope(
       canPop: !_searching,
@@ -844,7 +860,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   );
                 }
-                final conversations = _filter(all);
+                // Cópia: ordenar não pode mutar a lista do provider.
+                final conversations = [..._filter(all)];
                 conversations.sort((a, b) {
                   final ap = a.conversation.fixadaEm;
                   final bp = b.conversation.fixadaEm;
@@ -854,7 +871,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     final pinned = bp.compareTo(ap);
                     if (pinned != 0) return pinned;
                   }
-                  switch (settings.conversationSort) {
+                  switch (conversationSort) {
                     case ConversationSort.title:
                       return a.conversation.titulo.toLowerCase().compareTo(
                         b.conversation.titulo.toLowerCase(),
@@ -883,7 +900,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                   );
                 }
-                if (settings.conversationListMode ==
+                if (conversationListMode ==
                     ConversationListMode.grid) {
                   return GridView.builder(
                     padding: const EdgeInsets.all(12),
@@ -991,7 +1008,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       conversation: c,
                       summary: summary,
                       detailsMode:
-                          settings.conversationListMode ==
+                          conversationListMode ==
                           ConversationListMode.details,
                       onOpen: _openConversation,
                       onLongPress: () => _showActionsSheet(c),
@@ -1074,7 +1091,7 @@ class _ConversationTile extends StatelessWidget {
               : summary.lastPreview?.isNotEmpty == true
               ? '${summary.lastPreview} · ${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
               : '${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
-        : _formatDate(conversation.atualizadoEm);
+        : formatDate(conversation.atualizadoEm);
 
     return ListTile(
       leading: SizedBox(
@@ -1205,8 +1222,4 @@ class _ConversationTile extends StatelessWidget {
     );
   }
 
-  String _formatDate(DateTime date) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(date.day)}/${two(date.month)}/${date.year}';
-  }
 }

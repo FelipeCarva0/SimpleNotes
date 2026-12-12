@@ -39,9 +39,6 @@ class AppLockShield with WidgetsBindingObserver {
   /// no `paused`.
   bool get armed => _armedCount > 0;
 
-  /// Contador bruto, para debug e testes.
-  int get armedCount => _armedCount;
-
   /// Chamado quando a janela de graça expira (app em `paused` com o
   /// escudo armado por mais de [graceWindow]). O consumidor deve registrar
   /// um callback que chame `repo.lockAll()`.
@@ -84,13 +81,17 @@ class AppLockShield with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
-        // App foi para segundo plano com ação em andamento. Arma o timer
-        // de graça. Se a ação terminar (resumed) antes, o timer é
-        // cancelado abaixo.
-        if (armed) {
+        // App foi para segundo plano com ação em andamento — ou logo
+        // depois dela, ainda aguardando o `resumed` que confirma o fim.
+        // Nos dois casos o LockOnBackground não bloqueia, então o timer
+        // de graça precisa armar também no segundo: sem isso, sair do
+        // app nesse intervalo deixava a conversa desbloqueada para
+        // sempre em segundo plano. Se o `resumed` chegar antes, o timer
+        // é cancelado abaixo.
+        if (armed || _waitingForResume) {
           _graceTimer?.cancel();
           _graceTimer = Timer(graceWindow, () {
-            if (!armed) return; // corrida: resumed já cancelou
+            if (!armed && !_waitingForResume) return; // corrida: resumed já cancelou
             _graceTimer = null;
             _waitingForResume = false;
             _armedCount = 0;

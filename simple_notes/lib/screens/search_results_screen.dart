@@ -48,6 +48,8 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
   List<SearchHit>? _hits;
   bool _computing = true;
   final Map<MessageFilter, List<SearchHit>> _hitsCache = {};
+  List<Message>? _messagesByIdSource;
+  Map<String, Message> _messagesByIdCache = const {};
   bool get _rangeMode => _filter.from != null || _filter.to != null;
 
   void _exitSelection() {
@@ -312,9 +314,13 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
               );
             }
 
-            final messagesById = {
-              for (final message in messages) message.id: message,
-            };
+            if (!identical(_messagesByIdSource, messages)) {
+              _messagesByIdSource = messages;
+              _messagesByIdCache = {
+                for (final message in messages) message.id: message,
+              };
+            }
+            final messagesById = _messagesByIdCache;
             return ListView.separated(
               itemCount: hits.length,
               separatorBuilder: (context, index) => const Divider(height: 1),

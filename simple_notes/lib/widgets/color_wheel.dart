@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 /// formato gravado em `Tags.cor` (ver `lib/utils/tag_colors.dart`).
 /// O canal alfa é ignorado: a roda só trabalha com cores opacas.
 String colorToHex(Color color) {
-  final value = color.value;
+  final value = color.toARGB32();
   final r = (value >> 16) & 0xFF;
   final g = (value >> 8) & 0xFF;
   final b = value & 0xFF;

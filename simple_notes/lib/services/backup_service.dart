@@ -43,6 +43,18 @@ Future<void> _extractBackupZip(Map<String, Object> args) async {
   try {
     final archive = ZipDecoder().decodeStream(input);
     final entries = archive.files;
+    // Tetos absolutos, independentes da checagem de espaço livre (que
+    // pode não responder): um backup real nunca chega perto disso.
+    if (entries.length > 20000) {
+      throw const FormatException('O backup tem arquivos demais.');
+    }
+    var declaredTotal = 0;
+    for (final entry in entries) {
+      declaredTotal += entry.size;
+      if (declaredTotal > 16 * 1024 * 1024 * 1024) {
+        throw const FormatException('O backup é grande demais.');
+      }
+    }
     for (final entry in entries) {
       if (!isSafeEntryName(entry.name)) {
         throw FormatException('Entrada ZIP insegura: ${entry.name}');
@@ -199,11 +211,18 @@ class BackupService {
           ..where((mark) => mark.conversationId.equals(conversationId)))
         .get();
     final markIds = calendarMarks.map((mark) => mark.id).toList();
-    final markReminders = markIds.isEmpty
-        ? const <MarkReminderRow>[]
-        : await (db.select(
-            db.markReminders,
-          )..where((reminder) => reminder.markId.isIn(markIds))).get();
+    final markReminders = <MarkReminderRow>[];
+    for (var start = 0; start < markIds.length; start += 500) {
+      final end = start + 500 > markIds.length ? markIds.length : start + 500;
+      markReminders.addAll(
+        await (db.select(db.markReminders)
+              ..where(
+                (reminder) =>
+                    reminder.markId.isIn(markIds.sublist(start, end)),
+              ))
+            .get(),
+      );
+    }
 
     var mediaBytes = 0;
     final mediaEntries = <(MessageRow, String, File)>[];
@@ -234,14 +253,11 @@ class BackupService {
     await sessionDir.create(recursive: true);
     final zipFile = File(p.join(sessionDir.path, 'conversa.zip'));
 
+    final zipNameByMessageId = {
+      for (final entry in mediaEntries) entry.$1.id: entry.$2,
+    };
     final manifestMessages = messages.map((row) {
-      String? zipName;
-      for (final entry in mediaEntries) {
-        if (identical(entry.$1, row) || entry.$1.id == row.id) {
-          zipName = entry.$2;
-          break;
-        }
-      }
+      final zipName = zipNameByMessageId[row.id];
       return {
         'id': row.id,
         'conversationId': row.conversationId,
@@ -538,16 +554,28 @@ class BackupService {
     }
   }
 
+  /// Apaga sessões temporárias antigas (mais de 1 h). Sessões recentes
+  /// podem estar em andamento (share/export/restore começados logo após
+  /// a abertura) e não podem sumir no meio da operação.
   Future<void> cleanupOrphans() async {
     final base = await getApplicationDocumentsDirectory();
-    final shareDir = Directory(p.join(base.path, _shareTmp));
-    if (await shareDir.exists()) {
-      await shareDir.delete(recursive: true);
-    }
+    await _deleteOldSessions(Directory(p.join(base.path, _shareTmp)));
     final cache = await getApplicationCacheDirectory();
-    final restoreDir = Directory(p.join(cache.path, _restoreTmp));
-    if (await restoreDir.exists()) {
-      await restoreDir.delete(recursive: true);
+    await _deleteOldSessions(Directory(p.join(cache.path, _restoreTmp)));
+  }
+
+  static Future<void> _deleteOldSessions(Directory dir) async {
+    if (!await dir.exists()) return;
+    final cutoff = DateTime.now().subtract(const Duration(hours: 1));
+    await for (final entity in dir.list()) {
+      try {
+        final stat = await entity.stat();
+        if (stat.modified.isBefore(cutoff)) {
+          await entity.delete(recursive: true);
+        }
+      } catch (_) {
+        // Best-effort.
+      }
     }
   }
 }

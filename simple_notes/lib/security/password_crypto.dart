@@ -14,11 +14,15 @@ import 'package:flutter/foundation.dart' show compute;
 /// - Senha NUNCA é gravada; só `sha256(chaveDerivada)` (hex) vai para
 ///   `Conversations.senhaHash`.
 /// - `salt` (16 bytes) fica em `Conversations.salt` (público).
-/// - A chave (32 bytes) é derivada por PBKDF2-HMAC-SHA256 (310k iterações) e
+/// - A chave (32 bytes) é derivada por PBKDF2-HMAC-SHA256 (155k iterações) e
 ///   guardada só em memória (sessão), nunca em disco.
 /// - Cada campo cifrado é `base64(nonce(12) || ciphertext || tag(16))` com
 ///   AES-256-GCM. O nonce é aleatório por campo.
 class PasswordCrypto {
+  /// Tamanho mínimo da senha de conversa (único lugar; os diálogos de
+  /// definir/trocar senha leem daqui).
+  static const int minPasswordLength = 4;
+
   static const int _iterations = 155000;
   static const int _saltBytes = 16;
   static const int _keyBytes = 32;
@@ -57,7 +61,7 @@ class PasswordCrypto {
   // ---------------------------------------------------------------------
 
   /// Deriva a chave (32 bytes) a partir da senha e do salt base64.
-  /// Roda em ~200–400 ms num celular médio (310k iterações).
+  /// Roda em ~100–200 ms num celular médio (155k iterações).
   static Future<List<int>> deriveKey({
     required String password,
     required String saltBase64,

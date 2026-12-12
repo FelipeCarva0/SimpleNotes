@@ -13,6 +13,7 @@ import 'package:uuid/uuid.dart';
 
 import '../folha/folha_document.dart';
 import '../folha/folha_draft_store.dart';
+import '../folha/folha_thumbnail.dart' show writeFolhaThumbnailBytes;
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
@@ -275,10 +276,11 @@ bool _pointInPolygon(ui.Offset point, List<ui.Offset> polygon) {
 /// traços.
 ///
 /// Ferramentas:
-/// - **Desenhar** (padrão): um dedo desenha; o zoom por pinça continua
-///   funcionando. O pan fica no modo **Mover** para não brigar com o
-///   traço — o gesto de um dedo não pode ser pan e desenho ao mesmo
-///   tempo.
+/// - **Desenhar** (padrão): um dedo desenha. Com **dois dedos**, em
+///   qualquer ferramenta, deslizar move a tela (pan) e a pinça dá
+///   zoom — o segundo dedo cancela o traço em curso sem deixar linha
+///   fantasma, e o dedo que sobra não volta a desenhar até soltar.
+///   O modo **Mover** continua existindo para pan com um dedo.
 /// - **Borracha**: apaga os traços tocados (não pinta por cima).
 /// - **Mover**: pan e zoom livres, sem desenhar.
 /// - **Selecionar**: toque seleciona um elemento (texto ou imagem);
@@ -348,7 +350,11 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     0xFFF9A825, // âmbar
     0xFF6A1B9A, // roxo
   ];
-  static const _widths = <double>[2, 4, 8];
+  /// Faixa do tamanho analógico do lápis (slider): cobre do fino
+  /// (2) ao bem mais grosso que o antigo "Grossa" (8). A borracha
+  /// usa o mesmo tamanho.
+  static const _minWidth = 1.0;
+  static const _maxWidth = 24.0;
 
   /// True quando a cor atual da caneta não é uma das 6 fixas: foi
   /// escolhida na roda de cores.
@@ -364,9 +370,29 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _color = picked.value;
+      _color = picked.toARGB32();
       _tool = _FolhaTool.pen;
     });
+  }
+
+  /// Cor de fundo do papel, via roda de cores. Faz parte do
+  /// documento (gravada no manifesto) e entra no desfazer/refazer
+  /// como qualquer outra operação.
+  Future<void> _pickPaperColor() async {
+    final picked = await showColorWheelDialog(
+      context,
+      initialColor: Color(_doc.backgroundColor),
+      title: 'Cor do fundo do papel',
+    );
+    if (picked == null || !mounted) return;
+    final color = picked.toARGB32();
+    if (color == _doc.backgroundColor) return;
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(backgroundColor: color);
+      _dirty = true;
+    });
+    _scheduleDraftSave();
   }
 
   final _transformationController = TransformationController();
@@ -386,8 +412,19 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   String? _loadError;
   bool _centered = false;
   bool _erasingGesturePushed = false;
-  int? _activePointer; // só um dedo desenha/apaga por vez (o segundo
-  // dedo fica livre para a pinça de zoom).
+  int? _activePointer; // só um dedo desenha/apaga por vez.
+
+  /// Ponteiros atualmente na tela (id -> posição em coordenadas da
+  /// tela), para o gesto de dois dedos (pan + pinça) em qualquer
+  /// ferramenta.
+  final Map<int, ui.Offset> _pointers = {};
+
+  /// True enquanto o gesto de dois dedos está ativo: nenhum dedo
+  /// desenha/apaga/seleciona até todos soltarem.
+  bool _twoFingerGesture = false;
+  ui.Offset _twoFingerStartMidpoint = ui.Offset.zero;
+  double _twoFingerStartDistance = 0;
+  Matrix4 _twoFingerStartMatrix = Matrix4.identity();
   Timer? _draftDebounce;
   Size _viewportSize = Size.zero;
 
@@ -444,6 +481,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     WidgetsBinding.instance.removeObserver(this);
     _draftDebounce?.cancel();
     _transformationController.dispose();
+    for (final image in _decodedImages.values) {
+      image.dispose();
+    }
     super.dispose();
   }
 
@@ -550,12 +590,19 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
 
   void _onPointerDown(PointerDownEvent event) {
     if (_tool == _FolhaTool.pan) return;
-    if (_activePointer != null) return; // segundo dedo: pinça, não desenho
+    _pointers[event.pointer] = event.localPosition;
+    if (_pointers.length == 2) {
+      // Segundo dedo: vira gesto de locomoção (pan + pinça). O
+      // traço/gesto de um dedo em curso é cancelado sem aplicar —
+      // nada de linha fantasma grudada entre os dedos.
+      _beginTwoFingerGesture();
+      return;
+    }
+    if (_twoFingerGesture || _activePointer != null) return;
     _activePointer = event.pointer;
     // O Listener fica FORA do InteractiveViewer, então localPosition
     // está em coordenadas da tela: toScene() converte para a cena.
     final point = _transformationController.toScene(event.localPosition);
-    debugPrint('Folha: pointer down tool=$_tool scene=$point');
     switch (_tool) {
       case _FolhaTool.pan:
         break;
@@ -577,6 +624,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
+    if (_pointers.containsKey(event.pointer)) {
+      _pointers[event.pointer] = event.localPosition;
+    }
+    if (_twoFingerGesture) {
+      _updateTwoFingerGesture();
+      return;
+    }
     if (event.pointer != _activePointer) return;
     final point = _transformationController.toScene(event.localPosition);
     switch (_tool) {
@@ -602,6 +656,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   void _onPointerUp(PointerUpEvent event) {
+    _pointers.remove(event.pointer);
+    if (_twoFingerGesture) {
+      // Só sai do modo dois dedos quando todos soltarem: o dedo que
+      // sobra não volta a desenhar no meio do caminho.
+      if (_pointers.isEmpty) _twoFingerGesture = false;
+      return;
+    }
     if (event.pointer != _activePointer) return;
     _activePointer = null;
     switch (_tool) {
@@ -635,12 +696,74 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
+    _pointers.remove(event.pointer);
+    if (_twoFingerGesture) {
+      if (_pointers.isEmpty) _twoFingerGesture = false;
+      return;
+    }
     if (event.pointer != _activePointer) return;
     _activePointer = null;
     setState(() => _currentPoints = const []);
     // Gesto cancelado no meio: mantém o que já foi aplicado (como no
     // fim do gesto) e limpa o estado do gesto.
     _endSelectGesture();
+  }
+
+  /// Início do gesto de dois dedos: cancela o gesto de um dedo em
+  /// curso (traço não confirmado é descartado; seleção em arraste
+  /// volta ao documento do início do arraste) e guarda o ponto de
+  /// partida (meio, distância e matriz) para o pan/pinça.
+  void _beginTwoFingerGesture() {
+    _twoFingerGesture = true;
+    _activePointer = null;
+    if (_currentPoints.isNotEmpty || _lassoPoints.isNotEmpty) {
+      setState(() {
+        _currentPoints = const [];
+        _lassoPoints = const [];
+      });
+    }
+    if (_dragKind != _DragKind.none && _dragStartDoc != null) {
+      // Arrastar seleção interrompido: desfaz o movimento parcial
+      // (o estado empilhado no histórico continua válido para o
+      // desfazer, como num gesto comum).
+      setState(() => _doc = _dragStartDoc!);
+    }
+    _dragKind = _DragKind.none;
+    _dragStartDoc = null;
+    _dragPushed = false;
+    _dragElementId = null;
+    _dragStartPositions = {};
+    final points = _pointers.values.toList();
+    _twoFingerStartMidpoint = (points[0] + points[1]) / 2;
+    _twoFingerStartDistance = (points[0] - points[1]).distance;
+    _twoFingerStartMatrix = _transformationController.value.clone();
+  }
+
+  /// Pan + pinça: a matriz nova leva o meio inicial para o meio
+  /// atual, escalando pela razão das distâncias (zoom limitado à
+  /// mesma faixa do modo Mover, 0,2–5).
+  void _updateTwoFingerGesture() {
+    if (_pointers.length < 2) return;
+    final points = _pointers.values.toList();
+    final midpoint = (points[0] + points[1]) / 2;
+    final distance = (points[0] - points[1]).distance;
+    var scale = _twoFingerStartDistance > 0
+        ? distance / _twoFingerStartDistance
+        : 1.0;
+    final currentScale = _twoFingerStartMatrix.getMaxScaleOnAxis();
+    final targetScale = (currentScale * scale).clamp(0.2, 5.0);
+    scale = currentScale > 0 ? targetScale / currentScale : 1.0;
+    final matrix = Matrix4.identity()
+      ..translateByDouble(midpoint.dx, midpoint.dy, 0, 1)
+      ..scaleByDouble(scale, scale, scale, 1)
+      ..translateByDouble(
+        -_twoFingerStartMidpoint.dx,
+        -_twoFingerStartMidpoint.dy,
+        0,
+        1,
+      )
+      ..multiply(_twoFingerStartMatrix);
+    _transformationController.value = matrix;
   }
 
   /// Borracha: remove os traços tocados. Um gesto empilha um único
@@ -654,7 +777,15 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// A borracha só apaga traços de caneta; texto e imagem se apagam
   /// pela seleção (toque com Selecionar e depois "Excluir").
   void _eraseAt(ui.Offset point) {
-    const tolerance = 8.0;
+    // A borracha usa o mesmo tamanho do lápis. No modo "Só a
+    // parte", o tanto apagado acompanha a espessura exatamente:
+    // raio = metade da espessura escolhida, sem mínimo — fino
+    // apaga pouco, grosso apaga muito. No modo "Tudo", um mínimo
+    // de 4 mantém o toque alcançável nos tamanhos finos, já que
+    // ali basta encostar no traço para apagá-lo inteiro.
+    final tolerance = _eraserMode == _EraserMode.partial
+        ? _width / 2
+        : math.max(4.0, _width / 2);
     final hit = _doc.strokes
         .where((s) => strokeHitByPoint(s, point, tolerance))
         .toList();
@@ -1135,6 +1266,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         order: [...(_doc.order ?? _doc.defaultOrder), box.id],
       );
       _selectedIds = {box.id};
+      // Acabou de adicionar: cai no modo Selecionar, com o item
+      // já selecionado, para arrastar na hora.
+      _tool = _FolhaTool.select;
       _dirty = true;
     });
     _scheduleDraftSave();
@@ -1272,6 +1406,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
           order: [...(_doc.order ?? _doc.defaultOrder), image.id],
         );
         _selectedIds = {image.id};
+        // Acabou de adicionar: cai no modo Selecionar, com a
+        // imagem já selecionada, para arrastar na hora.
+        _tool = _FolhaTool.select;
         _dirty = true;
       });
       _scheduleDraftSave();
@@ -1339,7 +1476,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       if (png == null || path == null) return;
       final storage = ref.read(mediaStorageProvider);
       final thumb = await storage.thumbnailFileFor(path);
-      await thumb.writeAsBytes(png, flush: true);
+      await writeFolhaThumbnailBytes(thumb, png);
       // O caminho da miniatura é sempre o mesmo: sem tirar a versão
       // antiga do cache de imagens, a capa continuava mostrando o
       // desenho de antes da edição.
@@ -1527,20 +1664,6 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             ? Center(child: Text(_loadError!))
             : Column(
                 children: [
-                  if (_protected)
-                    Container(
-                      width: double.infinity,
-                      color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: const Text(
-                        'Conversa protegida: o rascunho desta folha fica '
-                        'só em memória e se perde se o app fechar.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, constraints) {
@@ -1561,10 +1684,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                         // Enquanto a ferramenta não for Mover, o
                         // InteractiveViewer fica com pan e zoom
                         // desligados, para não roubar o gesto de desenho,
-                        // borracha, seleção ou texto. Pan e zoom (pinça)
-                        // continuam na ferramenta Mover.
-                        return Listener(
-                          behavior: HitTestBehavior.opaque,
+                        // borracha, seleção ou texto; a locomoção com
+                        // dois dedos (pan + pinça) é feita à mão no
+                        // Listener, em qualquer ferramenta.
+                        return Container(
+                          color: Color(_doc.backgroundColor),
+                          child: Listener(
+                            behavior: HitTestBehavior.opaque,
                           onPointerDown: _onPointerDown,
                           onPointerMove: _onPointerMove,
                           onPointerUp: _onPointerUp,
@@ -1611,6 +1737,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                                 );
                               },
                             ),
+                            ),
                           ),
                         );
                       },
@@ -1633,41 +1760,71 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         _selectedIds.length == 1 &&
         _doc.texts.any((t) => t.id == _selectedIds.single);
     final count = _selectedIds.length;
+    // Barra achatada: uma linha só (rola na horizontal se não
+    // couber), botões baixos e compactos para roubar o mínimo de
+    // altura do canvas.
+    final compact = ButtonStyle(
+      visualDensity: VisualDensity.compact,
+      minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 8),
+      ),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 12.5)),
+    );
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         border: Border(top: BorderSide(color: scheme.outlineVariant)),
       ),
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(count == 1 ? '1 selecionado' : '$count selecionados'),
-          if (singleText)
-            TextButton.icon(
-              onPressed: _editSelectedText,
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              label: const Text('Editar texto'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              count == 1 ? '1 selecionado' : '$count selecionados',
+              style: const TextStyle(fontSize: 12.5),
             ),
-          TextButton.icon(
-            onPressed: _bringSelectionToFront,
-            icon: const Icon(Icons.arrow_upward, size: 18),
-            label: const Text('P/ frente'),
-          ),
-          TextButton.icon(
-            onPressed: _sendSelectionToBack,
-            icon: const Icon(Icons.arrow_downward, size: 18),
-            label: const Text('P/ trás'),
-          ),
-          TextButton.icon(
-            onPressed: _deleteSelection,
-            icon: const Icon(Icons.delete_outline, size: 18),
-            label: const Text('Excluir'),
-          ),
-        ],
+            const SizedBox(width: 4),
+            FilledButton.icon(
+              style: compact,
+              onPressed: () => setState(() {
+                _selectedIds = {};
+                _lassoPoints = const [];
+              }),
+              icon: const Icon(Icons.check, size: 16),
+              label: const Text('OK'),
+            ),
+            if (singleText)
+              TextButton.icon(
+                style: compact,
+                onPressed: _editSelectedText,
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Editar'),
+              ),
+            TextButton.icon(
+              style: compact,
+              onPressed: _bringSelectionToFront,
+              icon: const Icon(Icons.arrow_upward, size: 16),
+              label: const Text('P/ frente'),
+            ),
+            TextButton.icon(
+              style: compact,
+              onPressed: _sendSelectionToBack,
+              icon: const Icon(Icons.arrow_downward, size: 16),
+              label: const Text('P/ trás'),
+            ),
+            TextButton.icon(
+              style: compact,
+              onPressed: _deleteSelection,
+              icon: const Icon(Icons.delete_outline, size: 16),
+              label: const Text('Excluir'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1801,30 +1958,66 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                   ),
                 ),
                 const SizedBox(width: 12),
-                for (final w in _widths)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: ChoiceChip(
-                      // ITEM 5 — o avatar é um traço com a própria
-                      // espessura da opção (fina/média/grossa).
-                      avatar: Container(
-                        width: 16,
-                        height: w,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      label: Text(
-                        w == 2
-                            ? 'Fina'
-                            : w == 4
-                            ? 'Média'
-                            : 'Grossa',
-                      ),
-                      selected: _width == w,
-                      onSelected: (_) => setState(() => _width = w),
+                // Cor de fundo do papel: a amostra mostra a cor
+                // atual; tocar abre a roda de cores.
+                TextButton.icon(
+                  key: const Key('folha_paper_color'),
+                  onPressed: _pickPaperColor,
+                  icon: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: Color(_doc.backgroundColor),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: scheme.outlineVariant),
                     ),
                   ),
+                  label: const Text('Fundo'),
+                ),
               ],
             ),
+          ),
+          // Tamanho analógico do lápis: slider contínuo com prévia
+          // (círculo do tamanho escolhido) e valor. A borracha usa
+          // o mesmo tamanho para apagar.
+          Row(
+            children: [
+              const Icon(Icons.line_weight, size: 20),
+              const SizedBox(width: 6),
+              const Text('Espessura'),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: Center(
+                  child: Container(
+                    width: _width.clamp(2.0, 26.0),
+                    height: _width.clamp(2.0, 26.0),
+                    decoration: BoxDecoration(
+                      color: Color(_color),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  key: const Key('folha_width_slider'),
+                  value: _width,
+                  min: _minWidth,
+                  max: _maxWidth,
+                  label: _width.toStringAsFixed(1).replaceAll('.', ','),
+                  onChanged: (value) => setState(() => _width = value),
+                ),
+              ),
+              SizedBox(
+                width: 36,
+                child: Text(
+                  _width.toStringAsFixed(1).replaceAll('.', ','),
+                  textAlign: TextAlign.end,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1836,10 +2029,10 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// em tom suave, para dar para ver de relance qual está ativa.
   Widget _toolButton(IconData icon, String label, _FolhaTool tool) {
     final selected = _tool == tool;
-    final onPressed = () => setState(() {
-      _tool = tool;
-      _lassoPoints = const [];
-    });
+    void onPressed() => setState(() {
+          _tool = tool;
+          _lassoPoints = const [];
+        });
     final labelWidget = Text(
       label,
       style: selected
@@ -1904,6 +2097,10 @@ class _FolhaPainter extends CustomPainter {
 
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
+    canvas.drawRect(
+      ui.Offset.zero & size,
+      ui.Paint()..color = ui.Color(document.backgroundColor),
+    );
     drawFolhaDocument(canvas, document, viewport: viewport, images: images);
     if (currentPoints.isNotEmpty) {
       final paint = ui.Paint()

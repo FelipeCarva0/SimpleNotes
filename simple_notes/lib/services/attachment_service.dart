@@ -79,13 +79,16 @@ class AttachmentService {
     Set<MessageType> allowed,
   ) => items.where((a) => allowed.contains(a.tipo)).toList();
 
-  /// Abre o picker nativo com fotos **e** vídeos juntos, permitindo
-  /// seleção múltipla. O `MessageType` de cada item é inferido por
-  /// [inferType] (a partir do MIME) e só imagem/vídeo passam pelo
-  /// filtro de [onlyTypes] — ver o comentário lá.
+  /// Abre a aba de galeria do Android (Photo Picker, ligado no
+  /// main via `useAndroidPhotoPicker`) com fotos **e** vídeos
+  /// juntos, permitindo seleção múltipla — a mesma aba que sobe
+  /// ao escolher imagem na folha, mas com vários itens. Sem essa
+  /// ligação, o seletor múltiplo caía no gerenciador de arquivos
+  /// (ACTION_GET_CONTENT) no moto g53. O `MessageType` de cada
+  /// item é inferido por [inferType] (a partir do MIME) e só
+  /// imagem/vídeo passam pelo filtro de [onlyTypes].
   ///
-  /// Devolve `[]` se o usuário cancelar. **Não** distingue
-  /// "cancelei" de "não escolhi nada" — quem chama trata ambos como no-op.
+  /// Devolve `[]` se o usuário cancelar.
   Future<List<PickedAttachment>> pickMultipleMedia() async {
     try {
       final xs = await _imagePicker.pickMultipleMedia();
@@ -98,7 +101,6 @@ class AttachmentService {
       throw _mapPickerError(e, 'galeria');
     }
   }
-
   /// Áudios do dispositivo: só itens de tipo áudio passam (ver
   /// [onlyTypes] — o seletor pode cair no gerenciador de arquivos).
   Future<List<PickedAttachment>> pickMultipleAudioFiles() async => onlyTypes(
@@ -171,39 +173,7 @@ class AttachmentService {
     }
   }
 
-  Future<PickedAttachment?> pickDocument() async {
-    return _pickWithFilePicker(FileType.any);
-  }
-
-  /// Um áudio do dispositivo. Se o arquivo escolhido não for áudio
-  /// (seletor caiu no gerenciador de arquivos — ver [onlyTypes]),
-  /// devolve null, como se nada tivesse sido escolhido.
-  Future<PickedAttachment?> pickAudioFile() async {
-    final picked = await _pickWithFilePicker(FileType.audio);
-    if (picked == null || picked.tipo != MessageType.audio) return null;
-    return picked;
-  }
-
-  /// Escolhe um arquivo. O tipo da Mensagem é inferido pelo MIME.
-  Future<PickedAttachment?> _pickWithFilePicker(FileType type) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: type,
-      allowMultiple: false,
-    );
-    final path = result?.files.single.path;
-    if (path == null) return null; // cancelado
-
-    final file = File(path);
-    final name = p.basename(path);
-    return PickedAttachment(
-      file: file,
-      nomeOriginal: name,
-      tipo: inferType(path),
-    );
-  }
-
   bool _recording = false;
-  bool get isRecording => _recording;
 
   /// Inicia a gravação. Lança [AttachmentPermissionException] se o
   /// microfone for negado.
@@ -325,8 +295,6 @@ class AttachmentService {
         ? _fromXFile(x, MessageType.video, prefix: 'Vídeo')
         : _fromXFile(x, MessageType.imagem, prefix: 'Foto');
   }
-
-
 
   /// Infere o [MessageType] pelo MIME; tudo que não for imagem/vídeo/áudio
   /// vira `documento`.

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -42,53 +40,15 @@ class CalendarRepository {
           )
           .toList();
 
+  /// Só sinaliza mudança (o resultado é descartado): o JOIN antigo
+  /// juntava marcações×lembretes a cada escrita sem necessidade.
   Stream<void> watchSchedulingChanges() => db
       .customSelect(
-        'SELECT marks.id FROM calendar_marks marks '
-        'LEFT JOIN mark_reminders reminders ON reminders.mark_id = marks.id',
+        'SELECT 1 FROM calendar_marks LIMIT 1',
         readsFrom: {db.calendarMarks, db.markReminders},
       )
       .watch()
       .map((_) {});
-
-  Stream<List<CalendarMark>> watchBetween(DateTime from, DateTime to) {
-    final firstDay = CalendarMark.dateOnly(from);
-    final lastDay = CalendarMark.dateOnly(to);
-    final table = db.calendarMarks;
-    final query = db.select(table)
-      ..where(
-        (mark) =>
-            (mark.data.isBiggerOrEqualValue(firstDay) &
-                mark.data.isSmallerOrEqualValue(lastDay)) |
-            (mark.recurrenciaTipo.isBiggerThanValue(0) &
-                mark.data.isSmallerOrEqualValue(lastDay) &
-                (mark.recurrenciaAte.isNull() |
-                    mark.recurrenciaAte.isBiggerOrEqualValue(firstDay))),
-      )
-      ..orderBy([
-        (mark) => OrderingTerm.asc(mark.data),
-        (mark) => OrderingTerm.asc(mark.horaMinutos),
-      ]);
-    return query.watch().map((rows) => rows.map(_toMark).toList());
-  }
-
-  Future<List<CalendarMark>> byMessage(String messageId) async {
-    final rows =
-        await (db.select(db.calendarMarks)
-              ..where((mark) => mark.messageId.equals(messageId))
-              ..orderBy([(mark) => OrderingTerm.asc(mark.data)]))
-            .get();
-    return rows.map(_toMark).toList();
-  }
-
-  Future<List<CalendarMark>> byConversation(String conversationId) async {
-    final rows =
-        await (db.select(db.calendarMarks)
-              ..where((mark) => mark.conversationId.equals(conversationId))
-              ..orderBy([(mark) => OrderingTerm.asc(mark.data)]))
-            .get();
-    return rows.map(_toMark).toList();
-  }
 
   Stream<List<CalendarMark>> watchByConversation(String conversationId) =>
       (db.select(db.calendarMarks)
@@ -182,16 +142,15 @@ class CalendarRepository {
       await delete(id);
       return;
     }
-    final exceptions = {
-      ...mark.exceptions.map(CalendarMark.dateOnly),
-      CalendarMark.dateOnly(occurrence),
-    }.toList()..sort();
     await (db.update(
       db.calendarMarks,
     )..where((row) => row.id.equals(id))).write(
       CalendarMarksCompanion(
         excecoes: Value(
-          jsonEncode(exceptions.map((date) => date.toIso8601String()).toList()),
+          CalendarMark.encodeExceptionDates([
+            ...mark.exceptions,
+            occurrence,
+          ]),
         ),
       ),
     );
@@ -333,22 +292,6 @@ class CalendarRepository {
     )..where((mark) => mark.id.equals(id))).go();
   }
 
-  Future<void> deleteForConversation(String conversationId) async {
-    await (db.delete(
-      db.calendarMarks,
-    )..where((mark) => mark.conversationId.equals(conversationId))).go();
-  }
-
-  Future<void> deleteForMessages(Iterable<String> messageIds) async {
-    final ids = messageIds.toSet().toList();
-    for (var start = 0; start < ids.length; start += 500) {
-      final end = (start + 500).clamp(0, ids.length);
-      await (db.delete(
-        db.calendarMarks,
-      )..where((mark) => mark.messageId.isIn(ids.sublist(start, end)))).go();
-    }
-  }
-
   CalendarMark _toMark(CalendarMarkRow row) {
     final typeIndex = row.recurrenciaTipo;
     if (typeIndex < 0 || typeIndex >= RecurrenceType.values.length) {
@@ -405,15 +348,8 @@ class CalendarRepository {
       ),
       recurrenciaCount: Value(recurring ? draft.recurrenceCount : null),
       excecoes: Value(
-        jsonEncode(
-          recurring
-              ? draft.exceptions
-                    .map(CalendarMark.dateOnly)
-                    .toSet()
-                    .toList()
-                    .map((date) => date.toIso8601String())
-                    .toList()
-              : const <String>[],
+        CalendarMark.encodeExceptionDates(
+          recurring ? draft.exceptions : const <DateTime>[],
         ),
       ),
       criadoEm: createdAt,

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../utils/format.dart';
 
 enum RecurrenceType { none, daily, weekly, monthly, yearly }
 
@@ -54,11 +55,12 @@ class CalendarMark {
       ..sort();
   }
 
-  String encodeExceptions() => jsonEncode(
-    exceptions
-        .map((date) => dateOnly(date).toIso8601String())
-        .toSet()
-        .toList()
+  String encodeExceptions() => encodeExceptionDates(exceptions);
+
+  /// Único encode das exceções (ordenado e sem duplicados): o
+  /// repositório tinha cópias inline divergentes.
+  static String encodeExceptionDates(Iterable<DateTime> dates) => jsonEncode(
+    dates.map((date) => dateOnly(date).toIso8601String()).toSet().toList()
       ..sort(),
   );
 }
@@ -111,8 +113,5 @@ class CalendarMarkOccurrence {
 
   const CalendarMarkOccurrence({required this.mark, required this.date});
 
-  String get key =>
-      '${mark.id}:${date.year.toString().padLeft(4, '0')}-'
-      '${date.month.toString().padLeft(2, '0')}-'
-      '${date.day.toString().padLeft(2, '0')}';
+  String get key => '${mark.id}:${isoDateOnly(date)}';
 }

@@ -5,7 +5,12 @@ import 'package:path_provider/path_provider.dart';
 
 /// Sprint 11 (11.6) — rascunho de edição de arquivo. Nunca substitui o
 /// arquivo original (invariante 49); só é lido para oferecer "Restaurar".
+///
+/// Mesma regra do rascunho da folha (invariante 67): em conversa
+/// protegida o rascunho fica só em memória, nunca em disco em texto
+/// puro — é justamente o conteúdo que a senha deveria proteger.
 class EditDraftStore {
+  static final Map<String, String> _memory = {};
   static Future<Directory> _dir() async {
     final base = await getApplicationSupportDirectory();
     final d = Directory(p.join(base.path, 'edit_drafts'));
@@ -16,7 +21,13 @@ class EditDraftStore {
   static Future<File> _file(String messageId) async =>
       File(p.join((await _dir()).path, '$messageId.draft'));
 
-  static Future<void> save(String messageId, String text) async {
+  static Future<void> save(
+    String messageId,
+    String text, {
+    bool persistToDisk = true,
+  }) async {
+    _memory[messageId] = text;
+    if (!persistToDisk) return;
     try {
       await (await _file(messageId)).writeAsString(text, flush: true);
     } catch (e) {
@@ -24,7 +35,13 @@ class EditDraftStore {
     }
   }
 
-  static Future<String?> read(String messageId) async {
+  static Future<String?> read(
+    String messageId, {
+    bool allowDisk = true,
+  }) async {
+    final inMemory = _memory[messageId];
+    if (inMemory != null) return inMemory;
+    if (!allowDisk) return null;
     try {
       final f = await _file(messageId);
       return await f.exists() ? await f.readAsString() : null;
@@ -35,6 +52,7 @@ class EditDraftStore {
   }
 
   static Future<void> delete(String messageId) async {
+    _memory.remove(messageId);
     try {
       final f = await _file(messageId);
       if (await f.exists()) await f.delete();

@@ -744,7 +744,7 @@ class _PreviewData {
   final double? height;
   final File? file;
 
-  const _PreviewData({this.provider, this.width, this.height, this.file});
+  const _PreviewData({this.provider, this.width, this.height}) : file = null;
 
   const _PreviewData.svg(File this.file)
       : provider = null,

@@ -30,7 +30,7 @@ final calendarMarksProvider = StreamProvider<List<CalendarMark>>(
 );
 
 final calendarMarksForConversationProvider =
-    StreamProvider.family<List<CalendarMark>, String>(
+    StreamProvider.autoDispose.family<List<CalendarMark>, String>(
       (ref, conversationId) => ref
           .watch(calendarRepositoryProvider)
           .watchByConversation(conversationId),
@@ -80,27 +80,8 @@ final messagesStreamProvider = StreamProvider.family<List<Message>, String>((
       .watchAllMessages(conversationId);
 });
 
-final containerMessagesStreamProvider =
-    StreamProvider.family<List<Message>, (String, String?)>((ref, container) {
-      return ref
-          .watch(conversationRepositoryProvider)
-          .watchMessages(container.$1, envelopeId: container.$2);
-    });
-
-final envelopeItemCountProvider = StreamProvider.family<int, String>((ref, id) {
+final envelopeItemCountProvider =
+    StreamProvider.autoDispose.family<int, String>((ref, id) {
   return ref.watch(conversationRepositoryProvider).watchCountInEnvelope(id);
 });
 
-/// Notifica a UI quando o conjunto de conversas desbloqueadas muda, para que
-/// a Home re-renderize o cadeado e o `messagesStreamProvider` seja reexecutado
-/// (o repositório decifra na hora de entregar; a UI só precisa saber que
-/// mudou).
-final conversationUnlockTickProvider = StreamProvider<int>((ref) {
-  // Um contador simples que a UI pode observar. Quem chama `lock`/`unlock`
-  // no repositório incrementa este estado via `ref.read(...)` — mas para
-  // manter o repositório puro (sem Riverpod), a UI usa `ref.invalidate` ou
-  // `ref.read` + `setState` local (ver Bloco 3).
-  //
-  // Este provider fica como ponto de extensão. Por enquanto devolve 0.
-  return Stream<int>.value(0);
-});

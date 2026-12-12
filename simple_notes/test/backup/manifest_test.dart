@@ -19,7 +19,13 @@ void main() {
       'format': 'arquivo-backup',
       'formatVersion': 1,
       'appSchema': 4,
-      'conversation': {'id': 'c1'},
+      'conversation': {
+        'id': 'c1',
+        'titulo': 'Conversa',
+        'criadoEm': '2026-01-01T00:00:00.000',
+        'atualizadoEm': '2026-01-01T00:00:00.000',
+        'protegidoPorSenha': false,
+      },
       'tags': <dynamic>[],
       'messages': <dynamic>[],
       'missingFiles': <dynamic>[],
@@ -71,6 +77,55 @@ void main() {
         'formatVersion': 3,
         'calendarMarks': <dynamic>[],
       }, appSchema: 6),
+      throwsFormatException,
+    );
+  });
+
+  test('rejeita conteúdo forjado ou corrompido', () {
+    Map<String, dynamic> base() => {
+      'format': 'arquivo-backup',
+      'formatVersion': 4,
+      'appSchema': 7,
+      'conversation': {
+        'id': 'c1',
+        'titulo': 'Conversa',
+        'criadoEm': '2026-01-01T00:00:00.000',
+        'atualizadoEm': '2026-01-01T00:00:00.000',
+        'protegidoPorSenha': false,
+      },
+      'tags': <dynamic>[],
+      'messages': <dynamic>[],
+      'calendarMarks': <dynamic>[],
+      'markReminders': <dynamic>[],
+      'missingFiles': <dynamic>[],
+    };
+
+    // Protegida sem salt/hash válidos viraria conversa trancada para sempre.
+    final protectedBroken = base();
+    (protectedBroken['conversation'] as Map)['protegidoPorSenha'] = true;
+    expect(
+      () => validateBackupManifest(protectedBroken, appSchema: 7),
+      throwsFormatException,
+    );
+
+    // Tipo de mensagem fora da faixa estourava o enum no restore.
+    final badType = base();
+    badType['messages'] = [
+      {'id': 'm1', 'tipo': 99, 'position': 0, 'data': '2026-01-01'},
+    ];
+    expect(
+      () => validateBackupManifest(badType, appSchema: 7),
+      throwsFormatException,
+    );
+
+    // Ids duplicados colidiam na inserção.
+    final duplicated = base();
+    duplicated['messages'] = [
+      {'id': 'm1', 'tipo': 0, 'position': 0, 'data': '2026-01-01'},
+      {'id': 'm1', 'tipo': 0, 'position': 1, 'data': '2026-01-01'},
+    ];
+    expect(
+      () => validateBackupManifest(duplicated, appSchema: 7),
       throwsFormatException,
     );
   });

@@ -83,7 +83,7 @@ class _TagPickerManySheet extends ConsumerWidget {
           ),
           error: (e, _) => Padding(
             padding: const EdgeInsets.all(16),
-            child: Text('Erro: $e'),
+            child: const Text('Não foi possível carregar as tags.'),
           ),
           data: (tags) => _content(context, ref, tags),
         ),

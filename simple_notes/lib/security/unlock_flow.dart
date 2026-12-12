@@ -78,7 +78,13 @@ Future<UnlockOutcome> runUnlockFlow({
           onTryBiometric: () async {
             final key = await bio.unlock(conversationId: conversationId);
             if (key == null) return false;
-            repo.unlockWithKey(conversationId, key);
+            final accepted = await repo.unlockWithKey(conversationId, key);
+            if (!accepted) {
+              // Chave guardada não confere mais (senha trocada etc.):
+              // apaga o enrolamento velho e cai para a senha.
+              await bio.disable(conversationId);
+              return false;
+            }
             return true;
           },
         );

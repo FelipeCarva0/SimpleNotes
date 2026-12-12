@@ -189,19 +189,20 @@ class ShareService {
     }
   }
 
-  /// Sprint 7 (7.5) — varre `share_tmp/` na abertura do app e apaga tudo.
-  /// Cobre o caso de o processo ter morrido durante o share (invariante 19).
+  /// Sprint 7 (7.5) — varre `share_tmp/` na abertura do app e apaga as
+  /// sessões antigas (mais de 1 h). Cobre o caso de o processo ter
+  /// morrido durante o share (invariante 19) sem apagar um share
+  /// começado logo após a abertura.
   Future<void> cleanupOrphans() async {
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory(p.join(base.path, _tmpFolder));
     if (!await dir.exists()) return;
+    final cutoff = DateTime.now().subtract(const Duration(hours: 1));
     await for (final entity in dir.list()) {
       try {
-        if (entity is File) {
-          await entity.delete();
-        } else if (entity is Directory) {
-          await entity.delete(recursive: true);
-        }
+        final stat = await entity.stat();
+        if (!stat.modified.isBefore(cutoff)) continue;
+        await entity.delete(recursive: true);
       } catch (_) {
         // Best-effort.
       }

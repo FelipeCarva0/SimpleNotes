@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../security/password_crypto.dart';
 
 /// RF08 — define uma senha nova para uma conversa (ativar a proteção).
 /// Devolve a senha digitada (String) se confirmar, ou null se cancelar.
@@ -31,8 +32,7 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
   String? _error;
   bool _saving = false;
 
-  static const _minLength = 4;
-
+  
   @override
   void dispose() {
     _pwd.dispose();
@@ -44,8 +44,8 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
     final a = _pwd.text;
     final b = _confirm.text;
 
-    if (a.length < _minLength) {
-      setState(() => _error = 'Use pelo menos $_minLength caracteres.');
+    if (a.length < PasswordCrypto.minPasswordLength) {
+      setState(() => _error = 'Use pelo menos ${PasswordCrypto.minPasswordLength} caracteres.');
       return;
     }
     if (a != b) {

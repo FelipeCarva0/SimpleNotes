@@ -136,6 +136,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _showScrollToLatest = false;
   bool _disposed = false;
   bool _paginationReady = false;
+  bool _loadError = false;
   Completer<void>? _pageSignal;
   StreamSubscription<List<Message>>? _pageSub;
   StreamSubscription<int>? _countSub;
@@ -329,6 +330,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             _preloading = false;
             _pageSignal?.complete();
             _pageSignal = null;
+            // Sem isto, uma falha na primeira emissão deixava a tela no
+            // spinner para sempre, sem mensagem nem como tentar de novo.
+            if (mounted && !_paginationReady) {
+              setState(() => _loadError = true);
+            }
           },
         );
   }
@@ -471,6 +477,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         if (picked == null || !mounted) return;
         await _sendPicked(picked);
       } else if (action == AttachmentAction.gallery) {
+        // Aba de galeria (Photo Picker) com seleção múltipla de
+        // fotos e vídeos, como ao escolher imagem na folha.
         final picked = await shield.run(service.pickMultipleMedia);
         if (picked.isEmpty || !mounted) return;
         await _sendPickedMany(picked);
@@ -3052,7 +3060,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
     // Sprint 21 (RF25) — resolução do modo de visualização e de ocultar
     // nome de mídia: conversa > global > Padrão/mostrar.
-    final settings = ref.watch(settingsProvider);
+    final (conversationView, hideMediaNames, mediaThumbnail) = ref.watch(
+      settingsProvider.select(
+        (s) => (s.conversationView, s.hideMediaNames, s.mediaThumbnail),
+      ),
+    );
     final conversationMode = conversationAsync.maybeWhen(
       data: (conversation) => conversation?.modoVisualizacao,
       orElse: () => null,
@@ -3060,7 +3072,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final notebook =
         resolveConversationView(
           conversationMode: conversationMode,
-          globalMode: settings.conversationView,
+          globalMode: conversationView,
         ) ==
         ConversationViewMode.notebook;
     final hideMediaName = resolveHideMediaNames(
@@ -3068,7 +3080,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         data: (conversation) => conversation?.ocultarNomesMidia,
         orElse: () => null,
       ),
-      globalValue: settings.hideMediaNames,
+      globalValue: hideMediaNames,
     );
     final calendarMarkedMessageIds = ref
         .watch(calendarMarksForConversationProvider(widget.conversationId))
@@ -3124,7 +3136,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 ],
               ),
             Expanded(
-              child: !_paginationReady
+              child: _loadError && !_paginationReady
+                  ? AppStateView(
+                      icon: Icons.cloud_off_outlined,
+                      title: 'Não foi possível carregar as mensagens',
+                      message: 'Tente novamente.',
+                      isError: true,
+                      action: FilledButton.tonalIcon(
+                        onPressed: () {
+                          setState(() => _loadError = false);
+                          _subscribe();
+                        },
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Tentar novamente'),
+                      ),
+                    )
+                  : !_paginationReady
                   ? const Center(child: CircularProgressIndicator())
                   : _ordered.isEmpty
                   ? const AppStateView(
@@ -3184,7 +3211,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 canDrag: canDrag,
                                 notebook: notebook,
                                 hideMediaName: hideMediaName,
-                                mediaThumbnail: settings.mediaThumbnail,
+                                mediaThumbnail: mediaThumbnail,
                                 moveTarget:
                                     _move.value?.envelopeTargetId == message.id,
                                 hitTargetKey: envelopeTargetKey,

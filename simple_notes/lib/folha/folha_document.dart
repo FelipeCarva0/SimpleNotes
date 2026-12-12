@@ -101,13 +101,24 @@ class FolhaStroke {
     final color = json['color'];
     final width = json['width'];
     final rawPoints = json['points'];
-    if (color is! int || width is! num || rawPoints is! List) {
+    if (color is! int ||
+        width is! num ||
+        !width.isFinite ||
+        width <= 0 ||
+        width > 1000 ||
+        rawPoints is! List ||
+        rawPoints.length > 100000) {
       throw const FormatException('Traço inválido no manifesto da folha.');
     }
     if (id is String && id.isNotEmpty) _observeElementId(id);
     final points = <ui.Offset>[];
     for (final raw in rawPoints) {
-      if (raw is! List || raw.length != 2 || raw[0] is! num || raw[1] is! num) {
+      if (raw is! List ||
+          raw.length != 2 ||
+          raw[0] is! num ||
+          raw[1] is! num ||
+          !(raw[0] as num).isFinite ||
+          !(raw[1] as num).isFinite) {
         throw const FormatException('Ponto inválido no manifesto da folha.');
       }
       points.add(ui.Offset((raw[0] as num).toDouble(), (raw[1] as num).toDouble()));
@@ -167,11 +178,17 @@ class FolhaTextBox {
     final color = json['color'];
     final width = json['width'];
     if (x is! num ||
+        !x.isFinite ||
         y is! num ||
+        !y.isFinite ||
         text is! String ||
         fontSize is! num ||
+        !fontSize.isFinite ||
+        fontSize <= 0 ||
+        fontSize > 1000 ||
         color is! int ||
-        (width != null && width is! num)) {
+        (width != null &&
+            (width is! num || !width.isFinite || width <= 0))) {
       throw const FormatException(
         'Caixa de texto inválida no manifesto da folha.',
       );
@@ -232,10 +249,18 @@ class FolhaImage {
     if (file is! String ||
         file.isEmpty ||
         x is! num ||
+        !x.isFinite ||
         y is! num ||
+        !y.isFinite ||
         width is! num ||
+        !width.isFinite ||
+        width <= 0 ||
+        width > 100000 ||
         height is! num ||
-        (rotation != null && rotation is! num)) {
+        !height.isFinite ||
+        height <= 0 ||
+        height > 100000 ||
+        (rotation != null && (rotation is! num || !rotation.isFinite))) {
       throw const FormatException('Imagem inválida no manifesto da folha.');
     }
     if (id is String && id.isNotEmpty) _observeElementId(id);
@@ -351,11 +376,20 @@ class FolhaDocument {
   final List<FolhaImage> images;
   final List<String>? order;
 
+  /// Cor de fundo do papel (ARGB). Branco é o padrão histórico:
+  /// folhas antigas, sem o campo no manifesto, abrem com fundo
+  /// branco, e o campo só é gravado quando a cor não é branco —
+  /// o formato continua v1 e leitores antigos ignoram o campo.
+  final int backgroundColor;
+
+  static const defaultBackgroundColor = 0xFFFFFFFF;
+
   const FolhaDocument({
     this.strokes = const [],
     this.texts = const [],
     this.images = const [],
     this.order,
+    this.backgroundColor = defaultBackgroundColor,
   });
 
   bool get isEmpty => strokes.isEmpty && texts.isEmpty && images.isEmpty;
@@ -421,12 +455,6 @@ class FolhaDocument {
     return next;
   }
 
-  /// Nova ordem com [id] no fundo (início da lista = trás).
-  List<String> orderWithAtBack(String id) {
-    final next = [...(order ?? defaultOrder)]..remove(id);
-    return [id, ...next];
-  }
-
   /// Nova ordem sem os [ids] (para remoções).
   List<String> orderWithout(Iterable<String> ids) {
     final remove = ids.toSet();
@@ -461,6 +489,8 @@ class FolhaDocument {
     'texts': texts.map((t) => t.toJson()).toList(),
     'images': images.map((i) => i.toJson()).toList(),
     if (order != null) 'order': order,
+    if (backgroundColor != defaultBackgroundColor)
+      'backgroundColor': backgroundColor,
   };
 
   String toManifestString() => jsonEncode(toManifestJson());
@@ -478,6 +508,11 @@ class FolhaDocument {
     if (rawStrokes is! List || rawTexts is! List || rawImages is! List) {
       throw const FormatException('Manifesto da folha incompleto.');
     }
+    if (rawStrokes.length > 20000 ||
+        rawTexts.length > 5000 ||
+        rawImages.length > 5000) {
+      throw const FormatException('Folha com elementos demais.');
+    }
     // A ordem é tolerante: entrada malformada é ignorada e a ordem
     // padrão assume (não se perde o conteúdo por causa dela).
     List<String>? order;
@@ -485,7 +520,17 @@ class FolhaDocument {
     if (rawOrder is List) {
       order = rawOrder.whereType<String>().toList();
     }
+    // Fundo tolerante, como a ordem: campo ausente ou malformado
+    // vira branco, sem perder o conteúdo.
+    final rawBackground = json['backgroundColor'];
+    final backgroundColor =
+        rawBackground is int &&
+                rawBackground >= 0 &&
+                rawBackground <= 0xFFFFFFFF
+            ? rawBackground
+            : defaultBackgroundColor;
     return FolhaDocument(
+      backgroundColor: backgroundColor,
       strokes: rawStrokes
           .map((e) => FolhaStroke.fromJson(e as Map<String, Object?>))
           .toList(),
@@ -512,11 +557,13 @@ class FolhaDocument {
     List<FolhaTextBox>? texts,
     List<FolhaImage>? images,
     List<String>? order,
+    int? backgroundColor,
   }) => FolhaDocument(
     strokes: strokes ?? this.strokes,
     texts: texts ?? this.texts,
     images: images ?? this.images,
     order: order ?? this.order,
+    backgroundColor: backgroundColor ?? this.backgroundColor,
   );
 }
 
@@ -556,18 +603,44 @@ Uint8List encodeFolhaFile(
 /// Desserializa os bytes de um `.folha` com as imagens embutidas.
 /// Lança [FormatException] se o arquivo não for um ZIP válido com
 /// `manifest.json` versão 1.
+/// Tetos de leitura de um `.folha` vindo de fora (compartilhamento,
+/// restauração): sem eles, um ZIP malicioso descomprimia sem limite
+/// para a memória — e a miniatura dispara essa leitura só de exibir a
+/// mensagem. Os valores são generosos para qualquer folha real.
+const _maxFolhaFileBytes = 64 * 1024 * 1024;
+const _maxFolhaEntries = 512;
+const _maxFolhaManifestBytes = 16 * 1024 * 1024;
+const _maxFolhaImageBytes = 32 * 1024 * 1024;
+const _maxFolhaTotalBytes = 128 * 1024 * 1024;
+
 FolhaArchive decodeFolhaArchive(List<int> bytes) {
+  if (bytes.length > _maxFolhaFileBytes) {
+    throw const FormatException('Arquivo .folha grande demais.');
+  }
   Archive archive;
   try {
     archive = ZipDecoder().decodeBytes(bytes);
   } catch (_) {
     throw const FormatException('Arquivo .folha inválido (não é um ZIP).');
   }
+  if (archive.files.length > _maxFolhaEntries) {
+    throw const FormatException('Arquivo .folha com entradas demais.');
+  }
+  var totalBytes = 0;
+  for (final file in archive.files) {
+    totalBytes += file.size;
+    if (totalBytes > _maxFolhaTotalBytes) {
+      throw const FormatException('Arquivo .folha grande demais.');
+    }
+  }
   final manifestFile = archive.findFile('manifest.json');
   if (manifestFile == null) {
     throw const FormatException(
       'Arquivo .folha inválido (sem manifest.json).',
     );
+  }
+  if (manifestFile.size > _maxFolhaManifestBytes) {
+    throw const FormatException('Manifesto da folha grande demais.');
   }
   final content = utf8.decode(manifestFile.content as List<int>);
   final document = FolhaDocument.fromManifestString(content);
@@ -576,6 +649,9 @@ FolhaArchive decodeFolhaArchive(List<int> bytes) {
     if (!file.name.startsWith('images/')) continue;
     final name = file.name.substring('images/'.length);
     if (name.isEmpty || name.contains('/')) continue;
+    if (file.size > _maxFolhaImageBytes) {
+      throw const FormatException('Imagem da folha grande demais.');
+    }
     images[name] = Uint8List.fromList(file.content as List<int>);
   }
   return (document: document, images: images);
@@ -721,7 +797,11 @@ List<FolhaStroke> eraseStrokePart(
   ui.Offset point,
   double tolerance,
 ) {
-  final radius = tolerance + stroke.width / 2 + 1;
+  // Raio do corte: metade da espessura da borracha (tolerance)
+  // mais metade da espessura do próprio traço, para a tinta ser
+  // removida por inteiro onde a borracha passa. Sem folga extra:
+  // o tamanho do buraco acompanha a espessura escolhida.
+  final radius = tolerance + stroke.width / 2;
   final points = stroke.points;
   if (points.isEmpty) return const [];
   if (points.length == 1) {
@@ -960,11 +1040,10 @@ Future<Uint8List?> renderFolhaThumbnailPng(
   final canvas = ui.Canvas(recorder);
   canvas.scale(scale, scale);
   canvas.translate(-bounds.left, -bounds.top);
-  // Fundo branco de papel: sem ele o PNG saía transparente e, no
-  // modo escuro, o desenho aparecia sobre o fundo escuro do balão,
-  // parecendo foto. Com o fundo branco, miniatura e PNG exportado
-  // parecem uma folha de papel.
-  canvas.drawRect(bounds, ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+  // Fundo do papel na cor escolhida (branco nas folhas antigas):
+  // sem ele o PNG saía transparente e, no modo escuro, o desenho
+  // aparecia sobre o fundo escuro do balão, parecendo foto.
+  canvas.drawRect(bounds, ui.Paint()..color = ui.Color(doc.backgroundColor));
   drawFolhaDocument(canvas, doc, images: images);
   final picture = recorder.endRecording();
   final image = await picture.toImage(width, height);

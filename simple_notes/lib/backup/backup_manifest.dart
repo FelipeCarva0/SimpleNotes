@@ -57,7 +57,82 @@ Map<String, dynamic> validateBackupManifest(
       (map['calendarMarks'] is! List || map['markReminders'] is! List)) {
     throw const FormatException('Marcações inválidas no manifest.');
   }
+  _validateContents(map);
   return map;
+}
+
+/// Validação campo a campo do conteúdo: sem ela, um manifest forjado ou
+/// corrompido estourava casts crus no restore (TypeError) ou criava uma
+/// conversa permanentemente trancada (protegida sem salt/hash válidos).
+/// Só rejeita o que um backup gerado pelo app nunca contém.
+void _validateContents(Map<String, dynamic> map) {
+  FormatException invalid(String what) =>
+      FormatException('Backup inválido: $what.');
+
+  final conversation = Map<String, dynamic>.from(map['conversation'] as Map);
+  if (conversation['id'] is! String ||
+      (conversation['id'] as String).isEmpty ||
+      conversation['titulo'] is! String ||
+      DateTime.tryParse('${conversation['criadoEm']}') == null ||
+      DateTime.tryParse('${conversation['atualizadoEm']}') == null) {
+    throw invalid('conversa malformada');
+  }
+  final protectedFlag = conversation['protegidoPorSenha'];
+  if (protectedFlag != null && protectedFlag is! bool) {
+    throw invalid('protegidoPorSenha não é booleano');
+  }
+  if (protectedFlag == true) {
+    final salt = conversation['salt'];
+    final hash = conversation['senhaHash'];
+    var saltOk = false;
+    if (salt is String) {
+      try {
+        saltOk = base64Decode(salt).length == 16;
+      } catch (_) {}
+    }
+    final hashOk =
+        hash is String && RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hash);
+    if (!saltOk || !hashOk) {
+      throw invalid('conversa protegida sem salt/hash válidos');
+    }
+  }
+
+  void checkIds(List<dynamic> items, String what) {
+    final seen = <String>{};
+    for (final raw in items) {
+      if (raw is! Map) throw invalid('$what malformado');
+      final id = raw['id'];
+      if (id is! String || id.isEmpty || !seen.add(id)) {
+        throw invalid('ids de $what duplicados ou inválidos');
+      }
+    }
+  }
+
+  checkIds(map['tags'] as List, 'tags');
+  final messages = map['messages'] as List;
+  checkIds(messages, 'mensagens');
+  for (final raw in messages) {
+    final message = Map<String, dynamic>.from(raw as Map);
+    final tipo = message['tipo'];
+    if (tipo is! int || tipo < 0 || tipo > 6) {
+      throw invalid('tipo de mensagem fora da faixa');
+    }
+    if (message['position'] is! int ||
+        DateTime.tryParse('${message['data']}') == null) {
+      throw invalid('mensagem malformada');
+    }
+  }
+  final marks = map['calendarMarks'] as List? ?? const [];
+  checkIds(marks, 'marcações');
+  for (final raw in marks) {
+    final mark = Map<String, dynamic>.from(raw as Map);
+    final hora = mark['horaMinutos'];
+    if (DateTime.tryParse('${mark['data']}') == null ||
+        (hora != null && (hora is! int || hora < 0 || hora >= 24 * 60))) {
+      throw invalid('marcação malformada');
+    }
+  }
+  checkIds(map['markReminders'] as List? ?? const [], 'lembretes');
 }
 
 ({

@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:uuid/uuid.dart';
 import '../database/app_database.dart';
 import '../database/tables.dart' show MessageType, Messages;
@@ -9,6 +10,7 @@ import '../storage/media_storage.dart';
 import '../security/password_crypto.dart';
 import 'new_message.dart';
 import 'tag_repository.dart';
+import '../folha/folha_draft_store.dart';
 import '../services/edit_draft_store.dart';
 import '../utils/envelope_tree.dart';
 import '../folha/folha_document.dart' show folhaMimeType;
@@ -33,7 +35,7 @@ class ConversationRepository {
   final _uuid = const Uuid();
 
   /// Cache em memória das chaves derivadas, por `conversationId`. Nunca vai
-  /// para disco. É o que permite `watchMessages` entregar os campos já
+  /// para disco. É o que permite os streams de mensagens entregarem os campos já
   /// decifrados sem que a `ChatScreen` saiba de criptografia.
   final Map<String, List<int>> _unlockedKeys = {};
   final Map<String, _DecryptedFields> _plaintextCache = {};
@@ -65,21 +67,28 @@ class ConversationRepository {
   Stream<List<ConversationSummary>> watchSummaries() {
     return db
         .customSelect(
-          'SELECT c.*, '
-          '(SELECT COUNT(*) FROM messages m '
-          ' WHERE m.conversation_id = c.id AND m.envelope_id IS NULL) AS message_count, '
-          '(SELECT CASE m.tipo '
-          ' WHEN 0 THEN m.conteudo_texto '
-          ' WHEN 5 THEN COALESCE(\'Envelope: \' || m.conteudo_texto, \'Envelope\') '
-          ' WHEN 1 THEN COALESCE(\'Foto: \' || m.arquivo_nome_exibicao, \'Foto: \' || m.arquivo_nome_original, \'Foto\') '
-          ' WHEN 2 THEN COALESCE(\'Vídeo: \' || m.arquivo_nome_exibicao, \'Vídeo: \' || m.arquivo_nome_original, \'Vídeo\') '
-          ' WHEN 3 THEN COALESCE(\'Áudio: \' || m.arquivo_nome_exibicao, \'Áudio: \' || m.arquivo_nome_original, \'Áudio\') '
-          ' WHEN 4 THEN COALESCE(\'Documento: \' || m.arquivo_nome_exibicao, \'Documento: \' || m.arquivo_nome_original, \'Documento\') '
-          ' WHEN 6 THEN COALESCE(\'Folha: \' || m.arquivo_nome_exibicao, \'Folha: \' || m.arquivo_nome_original, \'Folha\') '
-          ' ELSE m.conteudo_texto END FROM messages m '
-          ' WHERE m.conversation_id = c.id AND m.envelope_id IS NULL '
-          ' ORDER BY m.position DESC LIMIT 1) AS last_preview '
-          'FROM conversations c',
+          // Colunas explícitas (sem senha_hash/salt, que a Home não usa)
+          // e contagem num único LEFT JOIN + GROUP BY, em vez de uma
+          // subconsulta de COUNT por conversa.
+          'SELECT c.id, c.titulo, c.criado_em, c.atualizado_em, '
+          'c.protegido_por_senha, c.rascunho, c.fixada_em, '
+          'c.modo_visualizacao, c.ocultar_nomes_midia, c.titulo_automatico, '
+          'COUNT(m.id) AS message_count, '
+          '(SELECT CASE p.tipo '
+          ' WHEN 0 THEN p.conteudo_texto '
+          ' WHEN 5 THEN COALESCE(\'Envelope: \' || p.conteudo_texto, \'Envelope\') '
+          ' WHEN 1 THEN COALESCE(\'Foto: \' || p.arquivo_nome_exibicao, \'Foto: \' || p.arquivo_nome_original, \'Foto\') '
+          ' WHEN 2 THEN COALESCE(\'Vídeo: \' || p.arquivo_nome_exibicao, \'Vídeo: \' || p.arquivo_nome_original, \'Vídeo\') '
+          ' WHEN 3 THEN COALESCE(\'Áudio: \' || p.arquivo_nome_exibicao, \'Áudio: \' || p.arquivo_nome_original, \'Áudio\') '
+          ' WHEN 4 THEN COALESCE(\'Documento: \' || p.arquivo_nome_exibicao, \'Documento: \' || p.arquivo_nome_original, \'Documento\') '
+          ' WHEN 6 THEN COALESCE(\'Folha: \' || p.arquivo_nome_exibicao, \'Folha: \' || p.arquivo_nome_original, \'Folha\') '
+          ' ELSE p.conteudo_texto END FROM messages p '
+          ' WHERE p.conversation_id = c.id AND p.envelope_id IS NULL '
+          ' ORDER BY p.position DESC, p.id DESC LIMIT 1) AS last_preview '
+          'FROM conversations c '
+          'LEFT JOIN messages m '
+          ' ON m.conversation_id = c.id AND m.envelope_id IS NULL '
+          'GROUP BY c.id',
           readsFrom: {db.conversations, db.messages},
         )
         .watch()
@@ -158,13 +167,15 @@ class ConversationRepository {
         row.rascunho.trim().isNotEmpty) {
       return;
     }
-    final count =
+    // EXISTS em vez de COUNT(*): para na primeira mensagem, sem
+    // varrer a conversa inteira só para saber se ela é vazia.
+    final any =
         await (db.selectOnly(db.messages)
-              ..addColumns([db.messages.id.count()])
-              ..where(db.messages.conversationId.equals(id)))
-            .map((r) => r.read(db.messages.id.count()))
-            .getSingle();
-    if (count == 0) await delete(id);
+              ..addColumns([db.messages.id])
+              ..where(db.messages.conversationId.equals(id))
+              ..limit(1))
+            .getSingleOrNull();
+    if (any == null) await delete(id);
   }
 
   /// Varredura de abertura do app (Bug 1): descarta todas as conversas
@@ -172,17 +183,22 @@ class ConversationRepository {
   /// processo morreu com uma "Sem título" aberta e o descarte ao voltar
   /// para a Home nunca rodou. Devolve quantas foram descartadas.
   Future<int> discardAllEmptyAutoTitled() async {
-    final rows = await (db.select(db.conversations)
-          ..where((c) => c.tituloAutomatico.equals(true)))
+    // Uma consulta só: título automático, rascunho vazio e nenhuma
+    // mensagem. Antes eram 4 consultas sequenciais por conversa
+    // automática, disputando com a Home na abertura.
+    final rows = await db
+        .customSelect(
+          'SELECT c.id FROM conversations c '
+          'WHERE c.titulo_automatico = 1 AND trim(c.rascunho) = \'\' '
+          'AND NOT EXISTS (SELECT 1 FROM messages m '
+          ' WHERE m.conversation_id = c.id)',
+          readsFrom: {db.conversations, db.messages},
+        )
         .get();
-    var removed = 0;
     for (final row in rows) {
-      final before = await getById(row.id);
-      if (before == null) continue;
-      await discardIfEmptyAutoTitled(row.id);
-      if (await getById(row.id) == null) removed++;
+      await delete(row.read<String>('id'));
     }
-    return removed;
+    return rows.length;
   }
 
   Future<void> renameAndRemoveAutomaticTitle(String id, String newTitle) async {
@@ -205,7 +221,38 @@ class ConversationRepository {
     final row = await (db.select(
       db.conversations,
     )..where((c) => c.id.equals(id))).getSingleOrNull();
-    return row == null ? null : _toModel(row);
+    if (row == null) return null;
+    final model = _toModel(row);
+    if (!row.protegidoPorSenha || row.rascunho.isEmpty) return model;
+    return Conversation(
+      id: model.id,
+      titulo: model.titulo,
+      criadoEm: model.criadoEm,
+      atualizadoEm: model.atualizadoEm,
+      protegidoPorSenha: model.protegidoPorSenha,
+      rascunho: await _draftPlaintext(row),
+      fixadaEm: model.fixadaEm,
+      modoVisualizacao: model.modoVisualizacao,
+      ocultarNomesMidia: model.ocultarNomesMidia,
+      tituloAutomatico: model.tituloAutomatico,
+    );
+  }
+
+  /// Texto puro do rascunho gravado. Em conversa protegida o rascunho é
+  /// cifrado como os demais campos; rascunho antigo em texto puro
+  /// (gravado antes dessa correção) é devolvido como está e passa a ser
+  /// cifrado no próximo [saveDraft]. Sem chave na sessão, devolve ''
+  /// (nunca o ciphertext para a UI).
+  Future<String> _draftPlaintext(ConversationRow row) async {
+    if (!row.protegidoPorSenha || row.rascunho.isEmpty) return row.rascunho;
+    if (!PasswordCrypto.looksEncrypted(row.rascunho)) return row.rascunho;
+    final key = _unlockedKeys[row.id];
+    if (key == null) return '';
+    try {
+      return await PasswordCrypto.decryptField(row.rascunho, key);
+    } catch (_) {
+      return '';
+    }
   }
 
   /// Leitura bruta para backup. Não decifra nem transforma os campos cifrados.
@@ -337,74 +384,76 @@ class ConversationRepository {
               ),
             );
 
-        for (final raw in tags) {
-          final oldId = raw['id'] as String;
-          await db
-              .into(db.tags)
-              .insert(
-                TagsCompanion.insert(
-                  id: tagIds[oldId]!,
-                  conversationId: newConversationId,
-                  nome: raw['nome'] as String,
-                  cor: raw['cor'] as String,
+        // Inserts em lote: restaurar conversa grande eram milhares de
+        // round-trips à isolate do banco, um por linha.
+        await db.batch((batch) {
+          batch.insertAll(db.tags, [
+            for (final raw in tags)
+              TagsCompanion.insert(
+                id: tagIds[raw['id'] as String]!,
+                conversationId: newConversationId,
+                nome: raw['nome'] as String,
+                cor: raw['cor'] as String,
+              ),
+          ]);
+        });
+
+        await db.batch((batch) {
+          batch.insertAll(db.messages, [
+            for (final raw in insertionOrder)
+              () {
+                final oldId = raw['id'] as String;
+                final oldTagId = raw['tagId'] as String?;
+                final stored = messageFiles[oldId];
+                final tipo = MessageType.values[raw['tipo'] as int];
+                return MessagesCompanion.insert(
+                id: messageIds[oldId]!,
+                conversationId: newConversationId,
+                envelopeId: Value(
+                  (raw['envelopeId'] as String?) == null
+                      ? null
+                      : messageIds[raw['envelopeId']],
+                ),
+                tagId: Value(oldTagId == null ? null : tagIds[oldTagId]),
+                position: raw['position'] as int,
+                tipo: Value(tipo),
+                conteudoTexto: Value(raw['conteudoTexto'] as String?),
+                arquivoPath: Value(stored?.relativePath),
+                arquivoNomeOriginal: Value(
+                  raw['arquivoNomeOriginal'] as String?,
+                ),
+                arquivoNomeExibicao: Value(
+                  raw['arquivoNomeExibicao'] as String?,
+                ),
+                // Os metadados de conversas protegidas já estão cifrados
+                // no manifest. Não substitua o MIME cifrado pelo inferido
+                // do arquivo, que faria a descriptografia falhar ao abrir.
+                arquivoMimeType: Value(raw['arquivoMimeType'] as String?),
+                arquivoTamanhoBytes: Value(
+                  stored?.sizeBytes ?? raw['arquivoTamanhoBytes'] as int?,
+                ),
+                data: DateTime.parse(raw['data'] as String),
+                dataEditadaManualmente: Value(
+                  raw['dataEditadaManualmente'] as bool? ?? false,
                 ),
               );
-        }
+              }(),
+          ]);
+        });
 
-        for (final raw in insertionOrder) {
-          final oldId = raw['id'] as String;
-          final oldTagId = raw['tagId'] as String?;
-          final stored = messageFiles[oldId];
-          final tipoIndex = raw['tipo'] as int;
-          final tipo = MessageType.values[tipoIndex];
-          await db
-              .into(db.messages)
-              .insert(
-                MessagesCompanion.insert(
-                  id: messageIds[oldId]!,
-                  conversationId: newConversationId,
-                  envelopeId: Value(
-                    (raw['envelopeId'] as String?) == null
-                        ? null
-                        : messageIds[raw['envelopeId']],
-                  ),
-                  tagId: Value(oldTagId == null ? null : tagIds[oldTagId]),
-                  position: raw['position'] as int,
-                  tipo: Value(tipo),
-                  conteudoTexto: Value(raw['conteudoTexto'] as String?),
-                  arquivoPath: Value(stored?.relativePath),
-                  arquivoNomeOriginal: Value(
-                    raw['arquivoNomeOriginal'] as String?,
-                  ),
-                  arquivoNomeExibicao: Value(
-                    raw['arquivoNomeExibicao'] as String?,
-                  ),
-                  // Os metadados de conversas protegidas já estão cifrados
-                  // no manifest. Não substitua o MIME cifrado pelo inferido
-                  // do arquivo, que faria a descriptografia falhar ao abrir.
-                  arquivoMimeType: Value(raw['arquivoMimeType'] as String?),
-                  arquivoTamanhoBytes: Value(
-                    stored?.sizeBytes ?? raw['arquivoTamanhoBytes'] as int?,
-                  ),
-                  data: DateTime.parse(raw['data'] as String),
-                  dataEditadaManualmente: Value(
-                    raw['dataEditadaManualmente'] as bool? ?? false,
-                  ),
-                ),
-              );
-        }
-
-        final newMarkIds = <String, String>{};
-        for (final raw in calendarMarks) {
-          final oldId = raw['id'] as String;
-          final oldMessageId = raw['messageId'] as String?;
-          final newId = calendarMarkIds[oldId] ?? _uuid.v4();
-          newMarkIds[oldId] = newId;
-          await db
-              .into(db.calendarMarks)
-              .insert(
-                CalendarMarksCompanion.insert(
-                  id: newId,
+        final newMarkIds = <String, String>{
+          for (final raw in calendarMarks)
+            raw['id'] as String:
+                calendarMarkIds[raw['id'] as String] ?? _uuid.v4(),
+        };
+        await db.batch((batch) {
+          batch.insertAll(db.calendarMarks, [
+            for (final raw in calendarMarks)
+              () {
+                final oldId = raw['id'] as String;
+                final oldMessageId = raw['messageId'] as String?;
+                return CalendarMarksCompanion.insert(
+                  id: newMarkIds[oldId]!,
                   titulo: Value(raw['titulo'] as String?),
                   descricao: Value(raw['descricao'] as String?),
                   data: DateTime.parse(raw['data'] as String),
@@ -426,23 +475,19 @@ class ConversationRepository {
                   recurrenciaCount: Value(raw['recurrenciaCount'] as int?),
                   excecoes: Value(raw['excecoes'] as String? ?? '[]'),
                   criadoEm: DateTime.parse(raw['criadoEm'] as String),
-                ),
-              );
-        }
-        for (final raw in markReminders) {
-          final oldMarkId = raw['markId'] as String;
-          final newMarkId = newMarkIds[oldMarkId];
-          if (newMarkId == null) continue;
-          await db
-              .into(db.markReminders)
-              .insert(
+                );
+              }(),
+          ]);
+          batch.insertAll(db.markReminders, [
+            for (final raw in markReminders)
+              if (newMarkIds[raw['markId'] as String] != null)
                 MarkRemindersCompanion.insert(
                   id: markReminderIds[raw['id'] as String] ?? _uuid.v4(),
-                  markId: newMarkId,
+                  markId: newMarkIds[raw['markId'] as String]!,
                   offsetMinutos: raw['offsetMinutos'] as int,
                 ),
-              );
-        }
+          ]);
+        });
       });
 
       return newConversationId;
@@ -495,27 +540,6 @@ class ConversationRepository {
     );
   }
 
-  Future<List<Message>?> searchMessagesByText(
-    String conversationId,
-    String query,
-  ) async {
-    final protected = await _isProtected(conversationId);
-    if (protected) return null;
-
-    final like = '%${query.replaceAll('%', r'\%').replaceAll('_', r'\_')}%';
-    final query_ = db.select(db.messages)
-      ..where(
-        (m) =>
-            m.conversationId.equals(conversationId) &
-            (m.conteudoTexto.like(like) |
-                m.arquivoNomeOriginal.like(like) |
-                m.arquivoNomeExibicao.like(like)),
-      )
-      ..orderBy([(m) => OrderingTerm(expression: m.position)]);
-    final rows = await query_.get();
-    return rows.map(_messageToModel).toList();
-  }
-
   /// Exclui a Conversa, suas Mensagens e a pasta de mídia no filesystem.
   Future<void> delete(String id) async {
     _plaintextCache.clear();
@@ -550,44 +574,9 @@ class ConversationRepository {
     tituloAutomatico: row.tituloAutomatico,
   );
 
-  /// RF06 (chat) — todas as Mensagens de uma Conversa, na ordem de envio
-  /// (`position`). Note que isso NÃO é necessariamente a ordem por `data`:
-  /// a data pode ser sobrescrita manualmente (RF02.6) e ficar "fora de
-  /// ordem" em relação à posição — isso é esperado, o conteúdo da Conversa
-  /// sempre segue `position`, nunca `data` (ver modelo de dados da spec).
-  /// RF06 (chat) — todas as Mensagens de uma Conversa, na ordem de envio
-  /// (`position`). Sprint 6: delega a decifragem para `_decryptRows`, que
-  /// usa `Future.wait` (decifra em paralelo).
-
-  Stream<List<Message>> watchMessages(
-    String conversationId, {
-    String? envelopeId,
-  }) {
-    final query = db.select(db.messages)
-      ..where(
-        (m) =>
-            m.conversationId.equals(conversationId) &
-            _envelopeCondition(m, envelopeId),
-      )
-      ..orderBy([
-        (m) => OrderingTerm.asc(m.position),
-        (m) => OrderingTerm.asc(m.id),
-      ]);
-
-    return query.watch().asyncMap((rows) async {
-      final isProtected = await _isProtected(conversationId);
-      if (!isProtected) {
-        return rows.map(_messageToModel).toList();
-      }
-      final key = _unlockedKeys[conversationId];
-      return _decryptRows(rows, true, key);
-    });
-  }
-
   /// Página "de chat": devolve as [limit] mensagens MAIS RECENTES
   /// (maior `position`) começando a [offset] mensagens do fim. A ordem
-  /// devolvida é **crescente** (mais antigas primeiro) — igual ao
-  /// `watchMessages`.
+  /// devolvida é **crescente** (mais antigas primeiro).
   ///
   /// - `offset: 0` → as `limit` mais recentes.
   /// - `offset: 100` → as `limit` anteriores a essas.
@@ -623,7 +612,7 @@ class ConversationRepository {
     });
   }
 
-  /// Igual a [watchMessages], sem paginação. Usado pela `SearchResultsScreen`
+  /// Sem paginação. Usado pela `SearchResultsScreen`
   /// para varrer a conversa inteira (a paginação da `ChatScreen` não pode
   /// afetar a busca).
   Stream<List<Message>> watchAllMessages(String conversationId) =>
@@ -681,31 +670,33 @@ class ConversationRepository {
     String? envelopeId,
   ) async {
     if (envelopeId == null) return const [];
-    final rows =
-        await (db.select(db.messages)..where(
-              (m) =>
-                  m.conversationId.equals(conversationId) &
-                  m.tipo.equalsValue(MessageType.envelope),
-            ))
-            .get();
+    // Sobe a cadeia por chave primária: antes lia (e decifrava) todos
+    // os envelopes da conversa para montar um caminho curto.
     final isProtected = await _isProtected(conversationId);
-    final envelopes = await _decryptRows(
-      rows,
-      isProtected,
-      _unlockedKeys[conversationId],
-    );
-    final byId = {for (final message in envelopes) message.id: message};
     final reversed = <Message>[];
     String? id = envelopeId;
     final seen = <String>{};
     while (id != null) {
-      if (!seen.add(id)) {
+      final currentId = id;
+      if (!seen.add(currentId)) {
         throw StateError('Foi encontrada uma hierarquia cíclica de envelopes.');
       }
-      final envelope = byId[id];
-      if (envelope == null) {
+      final row = await (db.select(db.messages)
+            ..where(
+              (m) =>
+                  m.id.equals(currentId) &
+                  m.conversationId.equals(conversationId) &
+                  m.tipo.equalsValue(MessageType.envelope),
+            ))
+          .getSingleOrNull();
+      if (row == null) {
         throw StateError('O envelope não existe mais.');
       }
+      final envelope = (await _decryptRows(
+        [row],
+        isProtected,
+        _unlockedKeys[conversationId],
+      )).single;
       reversed.add(envelope);
       id = envelope.envelopeId;
     }
@@ -767,60 +758,72 @@ class ConversationRepository {
     }
     return Future.wait(
       rows.map((row) async {
-        // 6.8: cache quente → re-render instantâneo.
-        final cached = _plaintextCache[row.id];
-        if (cached != null) {
-          return _messageToModel(
-            row,
-            overrides: (
-              conteudoTexto: cached.conteudoTexto,
-              arquivoNomeOriginal: cached.arquivoNomeOriginal,
-              arquivoNomeExibicao: cached.arquivoNomeExibicao,
-              arquivoMimeType: cached.arquivoMimeType,
-            ),
-          );
+        try {
+          return await _decryptRow(row, key);
+        } catch (e) {
+          // Um campo corrompido (ou cifrado com chave velha) não pode
+          // derrubar a conversa inteira: a mensagem vira placeholder e
+          // o resto continua acessível, inclusive para excluir a ruim.
+          debugPrint('Falha ao decifrar mensagem ${row.id}: $e');
+          return _withPlaceholders(row);
         }
-
-        _DecryptedFields fields;
-        if (row.tipo == MessageType.texto || row.tipo == MessageType.envelope) {
-          final raw = row.conteudoTexto;
-          fields = _DecryptedFields(
-            conteudoTexto: raw == null
-                ? null
-                : await PasswordCrypto.decryptField(raw, key),
-            arquivoNomeOriginal: row.arquivoNomeOriginal,
-            arquivoNomeExibicao: row.arquivoNomeExibicao,
-            arquivoMimeType: row.arquivoMimeType,
-          );
-        } else {
-          final rawOriginal = row.arquivoNomeOriginal;
-          final rawExibicao = row.arquivoNomeExibicao;
-          final rawMime = row.arquivoMimeType;
-          fields = _DecryptedFields(
-            conteudoTexto: row.conteudoTexto,
-            arquivoNomeOriginal: rawOriginal == null
-                ? null
-                : await PasswordCrypto.decryptField(rawOriginal, key),
-            arquivoNomeExibicao: rawExibicao == null
-                ? null
-                : await PasswordCrypto.decryptField(rawExibicao, key),
-            arquivoMimeType: rawMime == null
-                ? null
-                : await PasswordCrypto.decryptField(rawMime, key),
-          );
-        }
-
-        _plaintextCache[row.id] = fields;
-        return _messageToModel(
-          row,
-          overrides: (
-            conteudoTexto: fields.conteudoTexto,
-            arquivoNomeOriginal: fields.arquivoNomeOriginal,
-            arquivoNomeExibicao: fields.arquivoNomeExibicao,
-            arquivoMimeType: fields.arquivoMimeType,
-          ),
-        );
       }),
+    );
+  }
+
+  Future<Message> _decryptRow(MessageRow row, List<int> key) async {
+    // 6.8: cache quente → re-render instantâneo.
+    final cached = _plaintextCache[row.id];
+    if (cached != null) {
+      return _messageToModel(
+        row,
+        overrides: (
+          conteudoTexto: cached.conteudoTexto,
+          arquivoNomeOriginal: cached.arquivoNomeOriginal,
+          arquivoNomeExibicao: cached.arquivoNomeExibicao,
+          arquivoMimeType: cached.arquivoMimeType,
+        ),
+      );
+    }
+
+    _DecryptedFields fields;
+    if (row.tipo == MessageType.texto || row.tipo == MessageType.envelope) {
+      final raw = row.conteudoTexto;
+      fields = _DecryptedFields(
+        conteudoTexto: raw == null
+            ? null
+            : await PasswordCrypto.decryptField(raw, key),
+        arquivoNomeOriginal: row.arquivoNomeOriginal,
+        arquivoNomeExibicao: row.arquivoNomeExibicao,
+        arquivoMimeType: row.arquivoMimeType,
+      );
+    } else {
+      final rawOriginal = row.arquivoNomeOriginal;
+      final rawExibicao = row.arquivoNomeExibicao;
+      final rawMime = row.arquivoMimeType;
+      fields = _DecryptedFields(
+        conteudoTexto: row.conteudoTexto,
+        arquivoNomeOriginal: rawOriginal == null
+            ? null
+            : await PasswordCrypto.decryptField(rawOriginal, key),
+        arquivoNomeExibicao: rawExibicao == null
+            ? null
+            : await PasswordCrypto.decryptField(rawExibicao, key),
+        arquivoMimeType: rawMime == null
+            ? null
+            : await PasswordCrypto.decryptField(rawMime, key),
+      );
+    }
+
+    _plaintextCache[row.id] = fields;
+    return _messageToModel(
+      row,
+      overrides: (
+        conteudoTexto: fields.conteudoTexto,
+        arquivoNomeOriginal: fields.arquivoNomeOriginal,
+        arquivoNomeExibicao: fields.arquivoNomeExibicao,
+        arquivoMimeType: fields.arquivoMimeType,
+      ),
     );
   }
 
@@ -838,9 +841,22 @@ class ConversationRepository {
   /// pausa de digitação; o debounce fica a cargo da UI (`ChatScreen`), não
   /// deste método.
   Future<void> saveDraft(String conversationId, String draft) async {
+    // Em conversa protegida o rascunho é cifrado com a chave da sessão,
+    // como o texto das mensagens — antes ele ia em texto puro para o
+    // banco (e para o manifesto do backup). Se a sessão estiver
+    // bloqueada, não grava nada: melhor manter o rascunho anterior do
+    // que persistir texto puro.
+    final String stored;
+    try {
+      stored = draft.isEmpty
+          ? ''
+          : await _encodeForStorage(conversationId, draft) ?? '';
+    } on StateError {
+      return;
+    }
     await (db.update(db.conversations)
           ..where((c) => c.id.equals(conversationId)))
-        .write(ConversationsCompanion(rascunho: Value(draft)));
+        .write(ConversationsCompanion(rascunho: Value(stored)));
   }
 
   /// RF02.2 — confirma o rascunho como UMA única Mensagem de texto, mesmo
@@ -856,7 +872,7 @@ class ConversationRepository {
       db.conversations,
     )..where((c) => c.id.equals(conversationId))).getSingle();
 
-    final content = conversation.rascunho.trim();
+    final content = (await _draftPlaintext(conversation)).trim();
     if (content.isEmpty) return;
 
     final now = DateTime.now();
@@ -2216,15 +2232,29 @@ class ConversationRepository {
         }
       });
 
-      // Grava os metadados de senha na conversa.
+      // Grava os metadados de senha na conversa (e o rascunho cifrado).
       await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
         ConversationsCompanion(
           protegidoPorSenha: const Value(true),
           senhaHash: Value(hash),
           salt: Value(salt),
+          rascunho: Value(
+            row.rascunho.isEmpty
+                ? ''
+                : await PasswordCrypto.encryptField(row.rascunho, key),
+          ),
         ),
       );
     });
+
+    // Rascunhos criados enquanto a conversa estava aberta estavam em
+    // texto puro no disco: apaga (edição de arquivo e folha).
+    final messageIds = await getMessageIds(id, allContainers: true);
+    await EditDraftStore.deleteMany(messageIds);
+    for (final messageId in messageIds) {
+      await FolhaDraftStore.delete(messageId);
+    }
+    await FolhaDraftStore.deleteByKeyPrefix('new:$id:');
 
     // Deixa a conversa desbloqueada na sessão (usuário acabou de provar a
     // senha ao ativar).
@@ -2317,10 +2347,16 @@ class ConversationRepository {
       });
 
       await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
-        const ConversationsCompanion(
-          protegidoPorSenha: Value(false),
-          senhaHash: Value(null),
-          salt: Value(null),
+        ConversationsCompanion(
+          protegidoPorSenha: const Value(false),
+          senhaHash: const Value(null),
+          salt: const Value(null),
+          rascunho: Value(
+            row.rascunho.isEmpty ||
+                    !PasswordCrypto.looksEncrypted(row.rascunho)
+                ? row.rascunho
+                : await PasswordCrypto.decryptField(row.rascunho, key),
+          ),
         ),
       );
     });
@@ -2439,7 +2475,23 @@ class ConversationRepository {
       });
 
       await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
-        ConversationsCompanion(senhaHash: Value(newHash), salt: Value(newSalt)),
+        ConversationsCompanion(
+          senhaHash: Value(newHash),
+          salt: Value(newSalt),
+          rascunho: Value(
+            row.rascunho.isEmpty
+                ? ''
+                : await PasswordCrypto.encryptField(
+                    PasswordCrypto.looksEncrypted(row.rascunho)
+                        ? await PasswordCrypto.decryptField(
+                            row.rascunho,
+                            oldKey,
+                          )
+                        : row.rascunho,
+                    newKey,
+                  ),
+          ),
+        ),
       );
     });
 
@@ -2478,11 +2530,25 @@ class ConversationRepository {
   }
 
   /// Sprint 8 — coloca a chave na sessão depois de a biometria ter
-  /// validado o usuário. Não verifica nada: é o "contrato controlado"
-  /// que a Home usa após `BiometricUnlock.unlock` devolver uma chave.
-  /// Equivalente ao final de `verifyConversationPassword`.
-  void unlockWithKey(String conversationId, List<int> key) {
+  /// validado o usuário. A chave é conferida contra `senhaHash` antes
+  /// de ser aceita: um enrolamento biométrico velho (senha trocada,
+  /// conversa restaurada/re-protegida) devolveria a chave antiga, e
+  /// mensagens novas seriam cifradas com ela — ilegíveis para a senha
+  /// atual. Devolve `false` sem desbloquear se a chave não confere.
+  Future<bool> unlockWithKey(String conversationId, List<int> key) async {
+    final row = await (db.select(
+      db.conversations,
+    )..where((c) => c.id.equals(conversationId))).getSingleOrNull();
+    final expectedHash = row?.senhaHash;
+    if (row == null || !row.protegidoPorSenha || expectedHash == null) {
+      return false;
+    }
+    final actualHash = await PasswordCrypto.hashKey(key);
+    if (!PasswordCrypto.constantTimeEquals(actualHash, expectedHash)) {
+      return false;
+    }
     _unlockedKeys[conversationId] = key;
+    return true;
   }
 
   /// Sprint 8 — chave da sessão atual, se houver. Usado por

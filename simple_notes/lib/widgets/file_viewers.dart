@@ -10,6 +10,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:video_player/video_player.dart';
 
+import '../utils/format.dart';
+
 // ---------------------------------------------------------------------
 // Fallback
 // ---------------------------------------------------------------------
@@ -248,14 +250,6 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
     _c.seekTo(clamped);
   }
 
-  static String _fmt(Duration d) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    final h = d.inHours;
-    final m = two(d.inMinutes % 60);
-    final s = two(d.inSeconds % 60);
-    return h > 0 ? '$h:$m:$s' : '$m:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_failed) {
@@ -305,7 +299,7 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
                     ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [Text(_fmt(v.position)), Text(_fmt(v.duration))],
+                      children: [Text(formatDuration(v.position)), Text(formatDuration(v.duration))],
                     ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -643,8 +637,16 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer> {
               child: SegmentedButton<bool>(
                 showSelectedIcon: false,
                 segments: const [
-                  ButtonSegment(value: false, label: Text('Renderizado')),
-                  ButtonSegment(value: true, label: Text('Texto')),
+                  ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.visibility_outlined),
+                    label: Text('Renderizado'),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.text_snippet_outlined),
+                    label: Text('Texto'),
+                  ),
                 ],
                 selected: {_raw},
                 onSelectionChanged: (s) => setState(() => _raw = s.first),

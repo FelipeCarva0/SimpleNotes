@@ -1,9 +1,9 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_notes/database/app_database.dart';
@@ -20,6 +20,24 @@ import 'package:simple_notes/storage/media_storage.dart';
 import 'package:simple_notes/utils/file_kind.dart';
 import 'package:simple_notes/widgets/message_bubble.dart';
 import 'package:simple_notes/widgets/notebook_entry.dart';
+
+
+/// Bomba um número fixo de quadros em vez de `pumpAndSettle`: nestes
+/// testes a folha depende de trabalho async real (renderização da
+/// miniatura com `toImage`, decodificação de `Image.file`, leitura do
+/// rascunho no disco), que nem sempre assenta no relógio fake do
+/// `flutter_test` — o spinner (`CircularProgressIndicator`) fica
+/// girando e o `pumpAndSettle` trava até o timeout. Bombear quadros
+/// com avanço de tempo deixa os futures completarem.
+Future<void> _pumpFrames(WidgetTester tester, [int count = 20]) async {
+  for (var i = 0; i < count; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+const _pathProviderChannel = MethodChannel(
+  'plugins.flutter.io/path_provider',
+);
 
 void main() {
   group('folha: serialização do .folha', () {
@@ -532,14 +550,16 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.text('Folha 20261211.folha'), findsOneWidget);
       expect(find.text('2.0 KB'), findsOneWidget);
       expect(find.byIcon(Icons.draw_outlined), findsOneWidget);
     });
 
-    testWidgets('caderno mostra linha com nome e tamanho', (tester) async {
+    testWidgets(
+        'caderno (miniatura desligada) mostra linha com nome e tamanho',
+        (tester) async {
       final message = Message(
         id: 'f1',
         conversationId: 'c1',
@@ -553,11 +573,15 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
-            home: Scaffold(body: NotebookEntry(message: message)),
+            home: Scaffold(
+              // Desligado: miniatura pequena + linha. Ligado, a folha
+              // aparece grande (ver media_thumbnail_test).
+              body: NotebookEntry(message: message, mediaThumbnail: false),
+            ),
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.textContaining('Folha 20261211.folha'), findsOneWidget);
       expect(find.byIcon(Icons.draw_outlined), findsOneWidget);
@@ -575,9 +599,29 @@ void main() {
       db = AppDatabase.forTesting(NativeDatabase.memory());
       storage = MediaStorage.withBaseDir(() async => tempDir);
       repo = ConversationRepository(db, storage);
+    // O editor lê o rascunho em disco (`FolhaDraftStore`), que usa
+    // `path_provider`: sem mock, o canal sem implementação pode nunca
+    // responder no ambiente de teste e o `_load` do editor nunca
+    // termina (spinner para sempre, `pumpAndSettle` trava).
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      _pathProviderChannel,
+      (MethodCall call) async {
+        switch (call.method) {
+          case 'getApplicationSupportDirectory':
+          case 'getApplicationDocumentsDirectory':
+          case 'getTemporaryDirectory':
+            return tempDir.path;
+          default:
+            return null;
+        }
+      },
+    );
     });
 
     tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_pathProviderChannel, null);
       await db.close();
       if (await tempDir.exists()) {
         await tempDir.delete(recursive: true);
@@ -601,7 +645,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.text('Nova folha'), findsOneWidget);
       expect(find.text('Desenhar'), findsOneWidget);
@@ -613,7 +657,7 @@ void main() {
       expect(find.byType(InteractiveViewer), findsOneWidget);
 
       await tester.tap(find.byTooltip('Salvar'));
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.text('Desenhe algo antes de salvar.'), findsOneWidget);
 
       // Nenhuma mensagem foi criada.

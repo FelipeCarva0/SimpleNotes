@@ -5,6 +5,7 @@ import '../repositories/settings_repository.dart';
 import '../theme/app_theme.dart';
 import '../widgets/color_wheel.dart';
 import 'calendar_settings_screen.dart';
+import 'terms_about_screens.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -78,20 +79,26 @@ class SettingsScreen extends ConsumerWidget {
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
-          for (final style in AppStyle.values)
-            RadioListTile<AppStyle>(
-              controlAffinity: ListTileControlAffinity.trailing,
-              secondary: Icon(_styleIcon(style)),
-              title: Text(_styleLabel(style)),
-              subtitle: Text(_styleSubtitle(style)),
-              value: style,
-              groupValue: settings.appStyle,
-              onChanged: (value) {
-                if (value != null) {
-                  notifier.update(settings.copyWith(appStyle: value));
-                }
-              },
+          RadioGroup<AppStyle>(
+            groupValue: settings.appStyle,
+            onChanged: (value) {
+              if (value != null) {
+                notifier.update(settings.copyWith(appStyle: value));
+              }
+            },
+            child: Column(
+              children: [
+                for (final style in AppStyle.values)
+                  RadioListTile<AppStyle>(
+                    controlAffinity: ListTileControlAffinity.trailing,
+                    secondary: Icon(_styleIcon(style)),
+                    title: Text(_styleLabel(style)),
+                    subtitle: Text(_styleSubtitle(style)),
+                    value: style,
+                  ),
+              ],
             ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Wrap(
@@ -145,7 +152,7 @@ class SettingsScreen extends ConsumerWidget {
                       );
                       if (chosen != null) {
                         await notifier.update(
-                          settings.copyWith(customPaletteColor: chosen.value),
+                          settings.copyWith(customPaletteColor: chosen.toARGB32()),
                         );
                       }
                     },
@@ -290,7 +297,76 @@ class SettingsScreen extends ConsumerWidget {
               MaterialPageRoute(builder: (_) => const CalendarSettingsScreen()),
             ),
           ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.restart_alt),
+            title: const Text('Voltar configuração padrão'),
+            subtitle: const Text(
+              'Tema, cores, fonte e visualização voltam ao padrão; '
+              'suas conversas não são apagadas',
+            ),
+            onTap: () => _confirmResetDefaults(context, notifier),
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.description_outlined),
+            title: const Text('Termos de Uso'),
+            subtitle: const Text('Compromissos de uso e privacidade (LGPD)'),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TermsOfUseScreen()),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.info_outlined),
+            title: const Text('Sobre'),
+            subtitle: const Text('O que é a aplicação e sua versão'),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AboutScreen()),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  /// Confirma e restaura as configurações para o padrão de
+  /// instalação nova (`AppSettings()`), sem tocar nas conversas.
+  Future<void> _confirmResetDefaults(
+    BuildContext context,
+    SettingsNotifier notifier,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.restart_alt),
+        title: const Text('Voltar configuração padrão?'),
+        content: const Text(
+          'Tema, cores, tamanho da fonte, visualização e demais '
+          'opções desta tela voltam ao padrão de instalação nova. '
+          'Suas conversas, arquivos e lembretes não são apagados.',
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.pop(ctx, false),
+            icon: const Icon(Icons.close),
+            label: const Text('Cancelar'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('Restaurar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await notifier.update(const AppSettings());
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Configurações restauradas para o padrão.'),
       ),
     );
   }

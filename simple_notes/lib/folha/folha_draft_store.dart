@@ -158,6 +158,24 @@ class FolhaDraftStore {
     } catch (_) {/* best-effort */}
   }
 
+  /// Apaga os rascunhos em disco cujas chaves começam com [keyPrefix]
+  /// (ex.: `new:<conversationId>:` ao proteger a conversa: rascunho de
+  /// folha nova criado enquanto ela estava aberta não pode ficar em
+  /// texto puro no disco).
+  static Future<void> deleteByKeyPrefix(String keyPrefix) async {
+    final safePrefix = _safeKey(keyPrefix);
+    _memory.removeWhere((k, _) => k.startsWith(keyPrefix));
+    _memoryImages.removeWhere((k, _) => k.startsWith(keyPrefix));
+    try {
+      final dir = await _dir();
+      await for (final entry in dir.list()) {
+        if (p.basename(entry.path).startsWith(safePrefix)) {
+          await entry.delete(recursive: true);
+        }
+      }
+    } catch (_) {/* best-effort */}
+  }
+
   @visibleForTesting
   static void clearMemory() {
     _memory.clear();

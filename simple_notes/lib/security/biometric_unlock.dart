@@ -98,6 +98,29 @@ class BiometricUnlock {
     }
   }
 
+  /// Regrava a chave guardada se houver enrolamento, sem pedir
+  /// biometria: usado após a troca de senha, quando o usuário acabou
+  /// de provar a senha antiga e a nova. Sem isso, o cofre continuaria
+  /// devolvendo a chave antiga. Devolve se havia enrolamento.
+  Future<bool> updateKeyIfEnrolled({
+    required String conversationId,
+    required List<int> key,
+  }) async {
+    if (!await hasEnrollment(conversationId)) return false;
+    try {
+      await _storage.write(
+        key: BiometricStorageKeys.keyFor(conversationId),
+        value: base64Encode(Uint8List.fromList(key)),
+      );
+      return true;
+    } catch (e) {
+      debugPrint('BiometricUnlock.updateKeyIfEnrolled: $e');
+      // Não conseguiu regravar: desativa para não deixar chave velha.
+      await disable(conversationId);
+      return false;
+    }
+  }
+
   /// Desativa a biometria da conversa. Só apaga o cofre paralelo; não
   /// toca em `senhaHash`/`salt`/`protegidoPorSenha` nem recifra nada.
   Future<void> disable(String conversationId) async {

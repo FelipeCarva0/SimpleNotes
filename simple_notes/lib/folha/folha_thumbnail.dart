@@ -82,20 +82,93 @@ Future<void> evictFolhaThumbnail(
   }
 }
 
+/// Gerações de miniatura em curso, por caminho da folha: balão,
+/// caderno e pop-up do calendário podem pedir a mesma miniatura ao
+/// mesmo tempo (e o editor grava a dele ao salvar). Sem deduplicar,
+/// duas escritas simultâneas no mesmo arquivo se intercalavam e o
+/// PNG saía corrompido — e como a miniatura "existia", nunca era
+/// regenerada: a folha ficava sem desenho na conversa para sempre.
+final _thumbnailInFlight = <String, Future<File?>>{};
+
+/// Grava os bytes de uma miniatura de forma atômica: escreve num
+/// temporário único na mesma pasta e renomeia sobre o destino. Quem
+/// lê nunca vê um arquivo pela metade, mesmo com outra gravação
+/// simultânea (editor × exibição).
+Future<void> writeFolhaThumbnailBytes(File thumb, Uint8List bytes) async {
+  final tmp = File(
+    '${thumb.path}.${DateTime.now().microsecondsSinceEpoch}'
+    '.${identityHashCode(bytes)}.tmp',
+  );
+  try {
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(thumb.path);
+  } catch (_) {
+    try {
+      if (await tmp.exists()) await tmp.delete();
+    } catch (_) {}
+    rethrow;
+  }
+}
+
+/// True se o arquivo parece uma imagem íntegra (PNG ou JPEG com
+/// tamanho plausível). Miniatura vazia/corrompida — de uma escrita
+/// interrompida ou concorrente — não conta como miniatura.
+Future<bool> _thumbnailLooksValid(File thumb) async {
+  try {
+    final length = await thumb.length();
+    if (length < 64) return false;
+    final head = await thumb.openRead(0, 4).first;
+    final isPng =
+        head.length >= 4 &&
+        head[0] == 0x89 &&
+        head[1] == 0x50 &&
+        head[2] == 0x4E &&
+        head[3] == 0x47;
+    final isJpeg = head.length >= 2 && head[0] == 0xFF && head[1] == 0xD8;
+    return isPng || isJpeg;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Garante a miniatura da folha em `media_thumbs`: se já existir,
-/// devolve o arquivo; senão, renderiza o documento (lado maior com no
-/// máximo 440 px, como ao salvar) e grava a miniatura. Devolve null se
-/// a folha estiver vazia, o arquivo estiver ausente ou a renderização
-/// falhar — quem exibe usa um placeholder nesse caso.
+/// íntegra e mais nova que a folha, devolve o arquivo; senão,
+/// renderiza o documento (lado maior com no máximo 440 px, como ao
+/// salvar) e grava a miniatura. Devolve null se a folha estiver
+/// vazia, o arquivo estiver ausente ou a renderização falhar — quem
+/// exibe usa um placeholder nesse caso.
+///
+/// A validação conserta folhas antigas cuja miniatura ficou vazia
+/// ou corrompida (escrita concorrente/interrompida): antes, bastar
+/// o arquivo existir para nunca mais regenerar. A comparação de
+/// datas cobre caminhos que substituem o `.folha` sem apagar a
+/// miniatura (ex.: restauração sobre o mesmo caminho).
 Future<File?> ensureFolhaThumbnail(
   MediaStorage storage,
   Message message,
-) async {
+) {
   final path = message.arquivoPath;
-  if (path == null) return null;
+  if (path == null) return Future.value(null);
+  final inFlight = _thumbnailInFlight[path];
+  if (inFlight != null) return inFlight;
+  final future = _ensureFolhaThumbnail(storage, message, path);
+  _thumbnailInFlight[path] = future;
+  return future.whenComplete(() => _thumbnailInFlight.remove(path));
+}
+
+Future<File?> _ensureFolhaThumbnail(
+  MediaStorage storage,
+  Message message,
+  String path,
+) async {
   try {
     final thumb = await storage.thumbnailFileFor(path);
-    if (await thumb.exists()) return thumb;
+    if (await thumb.exists() && await _thumbnailLooksValid(thumb)) {
+      final folhaFile = await storage.resolve(path);
+      final folhaModified = await folhaFile.lastModified();
+      final thumbModified = await thumb.lastModified();
+      if (!folhaModified.isAfter(thumbModified)) return thumb;
+    }
     final archive = await _readFolhaArchive(storage, message);
     if (archive == null || archive.document.isEmpty) return null;
     final images = await _decodeImages(archive.images);
@@ -104,7 +177,7 @@ Future<File?> ensureFolhaThumbnail(
       images: images,
     );
     if (png == null) return null;
-    await thumb.writeAsBytes(png, flush: true);
+    await writeFolhaThumbnailBytes(thumb, png);
     // A miniatura é nova, mas pode haver uma versão antiga dela no
     // cache de imagens (mesmo caminho, conteúdo novo).
     await FileImage(thumb).evict();
@@ -113,6 +186,29 @@ Future<File?> ensureFolhaThumbnail(
     // Best-effort: sem miniatura, a folha continua válida.
     return null;
   }
+}
+
+/// Cor de fundo do papel da folha (para a moldura acompanhar o
+/// desenho). Cache por caminho+tamanho: ler o manifesto a cada
+/// exibição custaria abrir o ZIP; o tamanho muda a cada salvar.
+final _backgroundColorCache = <String, int>{};
+
+Future<int> folhaBackgroundColor(
+  MediaStorage storage,
+  Message message,
+) async {
+  final path = message.arquivoPath;
+  if (path == null) return FolhaDocument.defaultBackgroundColor;
+  final key = '$path|${message.arquivoTamanhoBytes}';
+  final cached = _backgroundColorCache[key];
+  if (cached != null) return cached;
+  final archive = await _readFolhaArchive(storage, message);
+  final color =
+      archive?.document.backgroundColor ??
+      FolhaDocument.defaultBackgroundColor;
+  if (_backgroundColorCache.length > 200) _backgroundColorCache.clear();
+  _backgroundColorCache[key] = color;
+  return color;
 }
 
 /// Renderiza o documento da folha para PNG (a área com conteúdo),
@@ -157,11 +253,15 @@ class FolhaPaperFrame extends StatelessWidget {
   final double width;
   final double height;
 
+  /// Cor do papel (fundo escolhido na folha; branco nas antigas).
+  final Color paperColor;
+
   const FolhaPaperFrame({
     super.key,
     required this.child,
     required this.width,
     required this.height,
+    this.paperColor = Colors.white,
   });
 
   @override
@@ -174,7 +274,7 @@ class FolhaPaperFrame extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: paperColor,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: scheme.outlineVariant),
         boxShadow: const [
@@ -297,15 +397,19 @@ class FolhaThumbnail extends ConsumerStatefulWidget {
 }
 
 class _FolhaThumbnailState extends ConsumerState<FolhaThumbnail> {
-  late Future<File?> _future;
+  late Future<(File?, int)> _future;
+
+  Future<(File?, int)> _load() async {
+    final storage = ref.read(mediaStorageProvider);
+    final file = await ensureFolhaThumbnail(storage, widget.message);
+    final color = await folhaBackgroundColor(storage, widget.message);
+    return (file, color);
+  }
 
   @override
   void initState() {
     super.initState();
-    _future = ensureFolhaThumbnail(
-      ref.read(mediaStorageProvider),
-      widget.message,
-    );
+    _future = _load();
   }
 
   @override
@@ -316,50 +420,56 @@ class _FolhaThumbnailState extends ConsumerState<FolhaThumbnail> {
     // tamanho — o future nunca era refeito e a capa ficava com a
     // miniatura antiga. O tamanho muda a cada salvar (o ZIP muda com o
     // desenho), então ele também invalida a miniatura.
-    if (old.message.arquivoPath != widget.message.arquivoPath ||
+    if (old.message.id != widget.message.id ||
+        old.message.arquivoPath != widget.message.arquivoPath ||
         old.message.arquivoTamanhoBytes !=
             widget.message.arquivoTamanhoBytes) {
-      _future = ensureFolhaThumbnail(
-        ref.read(mediaStorageProvider),
-        widget.message,
-      );
+      _future = _load();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FolhaPaperFrame(
-      width: widget.width,
-      height: widget.height,
-      child: FutureBuilder<File?>(
-        future: _future,
-        builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            return const Center(
-              child: CircularProgressIndicator(strokeWidth: 2),
-            );
-          }
-          final file = snap.data;
-          if (file == null) {
-            return _FolhaThumbnailPlaceholder(
-              size: (widget.height * 0.6).clamp(16.0, 28.0),
-            );
-          }
-          // A chave é a data de modificação do arquivo: quando a
-          // miniatura é regravada, o Image novo carrega os bytes
-          // novos em vez de reutilizar o widget (e o cache) antigo.
-          return Image.file(
-            file,
-            key: ValueKey(_fileVersion(file)),
-            width: widget.width,
-            height: widget.height,
-            fit: widget.fit,
-            errorBuilder: (_, _, _) => _FolhaThumbnailPlaceholder(
-              size: (widget.height * 0.6).clamp(16.0, 28.0),
-            ),
-          );
-        },
-      ),
+    return FutureBuilder<(File?, int)>(
+      future: _future,
+      builder: (context, snap) {
+        final paperColor = Color(
+          snap.data?.$2 ?? FolhaDocument.defaultBackgroundColor,
+        );
+        return FolhaPaperFrame(
+          width: widget.width,
+          height: widget.height,
+          paperColor: paperColor,
+          child: Builder(
+            builder: (context) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Center(
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                );
+              }
+              final file = snap.data?.$1;
+              if (file == null) {
+                return _FolhaThumbnailPlaceholder(
+                  size: (widget.height * 0.6).clamp(16.0, 28.0),
+                );
+              }
+              // A chave é a data de modificação do arquivo: quando a
+              // miniatura é regravada, o Image novo carrega os bytes
+              // novos em vez de reutilizar o widget (e o cache) antigo.
+              return Image.file(
+                file,
+                key: ValueKey(_fileVersion(file)),
+                width: widget.width,
+                height: widget.height,
+                fit: widget.fit,
+                errorBuilder: (_, _, _) => _FolhaThumbnailPlaceholder(
+                  size: (widget.height * 0.6).clamp(16.0, 28.0),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

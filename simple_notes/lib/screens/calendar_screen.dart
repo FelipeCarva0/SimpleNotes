@@ -172,23 +172,48 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     super.dispose();
   }
 
+  // Ocorrências do mês visível pré-computadas uma vez por emissão de
+  // marcações/mês: o eventLoader é chamado para ~42 dias por build e
+  // antes cada chamada varria todas as marcações expandindo recorrência.
+  List<CalendarMark>? _cachedMarks;
+  DateTime? _cachedMonth;
+  Map<DateTime, List<CalendarMarkOccurrence>> _cachedOccurrences = const {};
+
+  Map<DateTime, List<CalendarMarkOccurrence>> _occurrencesByDay(
+    List<CalendarMark> marks,
+  ) {
+    final month = DateTime(_focusedDay.year, _focusedDay.month);
+    if (identical(_cachedMarks, marks) && _cachedMonth == month) {
+      return _cachedOccurrences;
+    }
+    // Grade do mês: até 6 semanas, com dias dos meses vizinhos.
+    final rangeStart = month.subtract(const Duration(days: 7));
+    final rangeEnd = DateTime(month.year, month.month + 1, 7);
+    final byDay = <DateTime, List<CalendarMarkOccurrence>>{};
+    for (final mark in marks) {
+      for (final occurrence in occurrencesBetween(mark, rangeStart, rangeEnd)) {
+        (byDay[CalendarMark.dateOnly(occurrence.date)] ??= []).add(occurrence);
+      }
+    }
+    for (final occurrences in byDay.values) {
+      occurrences.sort((left, right) {
+        final byTime = (left.mark.timeMinutes ?? 24 * 60).compareTo(
+          right.mark.timeMinutes ?? 24 * 60,
+        );
+        return byTime != 0 ? byTime : left.mark.id.compareTo(right.mark.id);
+      });
+    }
+    _cachedMarks = marks;
+    _cachedMonth = month;
+    _cachedOccurrences = byDay;
+    return byDay;
+  }
+
   List<CalendarMarkOccurrence> _occurrencesFor(
     List<CalendarMark> marks,
     DateTime day,
-  ) {
-    final date = CalendarMark.dateOnly(day);
-    final occurrences = <CalendarMarkOccurrence>[];
-    for (final mark in marks) {
-      occurrences.addAll(occurrencesBetween(mark, date, date));
-    }
-    occurrences.sort((left, right) {
-      final byTime = (left.mark.timeMinutes ?? 24 * 60).compareTo(
-        right.mark.timeMinutes ?? 24 * 60,
-      );
-      return byTime != 0 ? byTime : left.mark.id.compareTo(right.mark.id);
-    });
-    return occurrences;
-  }
+  ) =>
+      _occurrencesByDay(marks)[CalendarMark.dateOnly(day)] ?? const [];
 
   Future<void> _createStandalone() async {
     final result = await showCalendarMarkEditor(
@@ -655,12 +680,38 @@ class _DayMarkList extends ConsumerWidget {
   }
 }
 
-class _CalendarMarkTitle extends ConsumerWidget {
+class _CalendarMarkTitle extends ConsumerStatefulWidget {
   final CalendarMark mark;
 
   const _CalendarMarkTitle({required this.mark});
 
-  Future<String> _loadTitle(WidgetRef ref) async {
+  @override
+  ConsumerState<_CalendarMarkTitle> createState() =>
+      _CalendarMarkTitleState();
+}
+
+class _CalendarMarkTitleState extends ConsumerState<_CalendarMarkTitle> {
+  late Future<String> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _loadTitle();
+  }
+
+  @override
+  void didUpdateWidget(_CalendarMarkTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mark.id != widget.mark.id ||
+        oldWidget.mark.conversationId != widget.mark.conversationId ||
+        oldWidget.mark.messageId != widget.mark.messageId ||
+        oldWidget.mark.title != widget.mark.title) {
+      _future = _loadTitle();
+    }
+  }
+
+  Future<String> _loadTitle() async {
+    final mark = widget.mark;
     final conversationId = mark.conversationId;
     final messageId = mark.messageId;
     if (conversationId == null || messageId == null) {
@@ -681,8 +732,8 @@ class _CalendarMarkTitle extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => FutureBuilder<String>(
-    future: _loadTitle(ref),
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: _future,
     builder: (context, snapshot) {
       final title = snapshot.hasError
           ? 'Mensagem indisponível'
@@ -696,14 +747,40 @@ class _CalendarMarkTitle extends ConsumerWidget {
   );
 }
 
-class _ConversationLabel extends ConsumerWidget {
+class _ConversationLabel extends ConsumerStatefulWidget {
   final String conversationId;
 
   const _ConversationLabel({required this.conversationId});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => FutureBuilder(
-    future: ref.read(conversationRepositoryProvider).getById(conversationId),
+  ConsumerState<_ConversationLabel> createState() =>
+      _ConversationLabelState();
+}
+
+class _ConversationLabelState extends ConsumerState<_ConversationLabel> {
+  late Future<Conversation?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = ref
+        .read(conversationRepositoryProvider)
+        .getById(widget.conversationId);
+  }
+
+  @override
+  void didUpdateWidget(_ConversationLabel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId != widget.conversationId) {
+      _future = ref
+          .read(conversationRepositoryProvider)
+          .getById(widget.conversationId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Conversation?>(
+    future: _future,
     builder: (context, snapshot) {
       final conversation = snapshot.data;
       if (snapshot.hasError) return const Text('Conversa indisponível');
