@@ -84,7 +84,20 @@ class ConversationRepository {
           ' WHEN 6 THEN COALESCE(\'Folha: \' || p.arquivo_nome_exibicao, \'Folha: \' || p.arquivo_nome_original, \'Folha\') '
           ' ELSE p.conteudo_texto END FROM messages p '
           ' WHERE p.conversation_id = c.id AND p.envelope_id IS NULL '
-          ' ORDER BY p.position DESC, p.id DESC LIMIT 1) AS last_preview '
+          ' ORDER BY p.position DESC, p.id DESC LIMIT 1) AS last_preview, '
+          '(SELECT p.id FROM messages p WHERE p.conversation_id = c.id '
+          ' AND p.envelope_id IS NULL ORDER BY p.position DESC, p.id DESC '
+          ' LIMIT 1) AS last_id, '
+          '(SELECT p.tipo FROM messages p WHERE p.conversation_id = c.id '
+          ' AND p.envelope_id IS NULL ORDER BY p.position DESC, p.id DESC '
+          ' LIMIT 1) AS last_tipo, '
+          '(SELECT p.arquivo_path FROM messages p '
+          ' WHERE p.conversation_id = c.id AND p.envelope_id IS NULL '
+          ' ORDER BY p.position DESC, p.id DESC LIMIT 1) AS last_path, '
+          '(SELECT COALESCE(p.arquivo_nome_exibicao, '
+          ' p.arquivo_nome_original) FROM messages p '
+          ' WHERE p.conversation_id = c.id AND p.envelope_id IS NULL '
+          ' ORDER BY p.position DESC, p.id DESC LIMIT 1) AS last_name '
           'FROM conversations c '
           'LEFT JOIN messages m '
           ' ON m.conversation_id = c.id AND m.envelope_id IS NULL '
@@ -124,10 +137,22 @@ class ConversationRepository {
             final preview = protected
                 ? null
                 : row.read<String?>('last_preview');
+            final lastId = protected ? null : row.read<String?>('last_id');
             return ConversationSummary(
               conversation: conversation,
               messageCount: count,
               lastPreview: preview,
+              lastMessage: lastId == null
+                  ? null
+                  : Message(
+                      id: lastId,
+                      conversationId: conversation.id,
+                      position: 0,
+                      tipo: MessageType.values[row.read<int>('last_tipo')],
+                      arquivoPath: row.read<String?>('last_path'),
+                      arquivoNomeExibicao: row.read<String?>('last_name'),
+                      data: conversation.atualizadoEm,
+                    ),
             );
           }).toList();
         });

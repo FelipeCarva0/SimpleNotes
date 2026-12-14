@@ -18,6 +18,10 @@ import '../repositories/settings_repository.dart';
 import '../widgets/text_input_dialog.dart';
 import '../utils/format.dart';
 import '../l10n/translations.dart';
+import '../widgets/structured_text.dart';
+import '../database/tables.dart' show MessageType;
+import '../folha/folha_thumbnail.dart';
+import '../models/message.dart';
 
 /// RF06 — tela inicial: lista de todas as Notas, com busca por título
 /// (RF06.1) e o CRUD de Nota (RF01).
@@ -981,16 +985,51 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 const Spacer(),
                                 Padding(
                                   padding: const EdgeInsets.only(right: 8),
-                                  child: Text(
-                                    c.protegidoPorSenha
-                                        ? tr('Conteúdo protegido')
-                                        : summary.lastPreview?.isNotEmpty ==
-                                              true
-                                        ? summary.lastPreview!
-                                        : tr('${summary.messageCount} anotações'),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                                  child:
+                                      !c.protegidoPorSenha &&
+                                          summary.lastMessage != null &&
+                                          summary.lastMessage!.tipo !=
+                                              MessageType.texto
+                                      ? _GridFilePreview(
+                                          message: summary.lastMessage!,
+                                        )
+                                      : !c.protegidoPorSenha &&
+                                          summary.lastPreview != null &&
+                                          hasStructuredContent(
+                                            summary.lastPreview!,
+                                          )
+                                      ? IgnorePointer(
+                                          child: ClipRect(
+                                            child: SizedBox(
+                                              height: 64,
+                                              child: FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                alignment:
+                                                    Alignment.topLeft,
+                                                child: StructuredTextView(
+                                                  text: summary.lastPreview!,
+                                                  style: const TextStyle(
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : Text(
+                                          c.protegidoPorSenha
+                                              ? tr('Conteúdo protegido')
+                                              : summary
+                                                        .lastPreview
+                                                        ?.isNotEmpty ==
+                                                    true
+                                              ? summary.lastPreview!
+                                              : tr(
+                                                  '${summary.messageCount} anotações',
+                                                ),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                 ),
                               ],
                             ),
@@ -1089,10 +1128,30 @@ class _ConversationTile extends StatelessWidget {
         : detailsMode
         ? summary.messageCount == 0
               ? tr('Sem anotações')
-              : summary.lastPreview?.isNotEmpty == true
-              ? '${summary.lastPreview} · ${summary.messageCount} ${summary.messageCount == 1 ? tr('anotação') : tr('anotações')}'
               : '${summary.messageCount} ${summary.messageCount == 1 ? tr('anotação') : tr('anotações')}'
         : formatDate(conversation.atualizadoEm);
+    // Detalhes: ícone + formato da última anotação, pra todos os
+    // tipos (texto, lista, tabela e arquivos).
+    final last = summary.lastMessage;
+    final (formatIcon, formatLabel) = protected || last == null
+        ? (null, null)
+        : switch (last.tipo) {
+            MessageType.texto =>
+              isChecklistText(summary.lastPreview ?? '')
+                  ? (Icons.checklist_outlined, tr('Lista de tarefas'))
+                  : isTableText(summary.lastPreview ?? '')
+                  ? (Icons.table_chart_outlined, tr('Tabela'))
+                  : (Icons.notes_outlined, tr('Texto')),
+            MessageType.imagem => (Icons.image_outlined, tr('Foto')),
+            MessageType.video => (Icons.videocam_outlined, tr('Vídeo')),
+            MessageType.audio => (Icons.audiotrack_outlined, tr('Áudio')),
+            MessageType.envelope => (Icons.folder_outlined, tr('Envelope')),
+            MessageType.folha => (Icons.description_outlined, tr('Folha')),
+            MessageType.documento => (
+              Icons.insert_drive_file_outlined,
+              tr('Documento'),
+            ),
+          };
 
     return ListTile(
       leading: SizedBox(
@@ -1111,11 +1170,25 @@ class _ConversationTile extends StatelessWidget {
         ),
       ),
       title: Text(conversation.titulo),
-      subtitle: Text(
-        subtitle,
-        maxLines: detailsMode ? 2 : 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      subtitle: detailsMode && formatIcon != null
+          ? Row(
+              children: [
+                Icon(formatIcon, size: 16),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    '$formatLabel · $subtitle',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            )
+          : Text(
+              subtitle,
+              maxLines: detailsMode ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+            ),
       onTap: () => onOpen(conversation),
       onLongPress: onLongPress,
       trailing: PopupMenuButton<String>(
@@ -1223,4 +1296,65 @@ class _ConversationTile extends StatelessWidget {
     );
   }
 
+}
+
+/// Prévia da grade quando a última anotação é arquivo: foto e
+/// folha mostram a imagem; os outros tipos, o ícone do tipo.
+class _GridFilePreview extends ConsumerWidget {
+  final Message message;
+  const _GridFilePreview({required this.message});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget framed(Widget child) => ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: SizedBox(height: 64, width: double.infinity, child: child),
+    );
+    switch (message.tipo) {
+      case MessageType.folha:
+        return framed(
+          Align(
+            alignment: Alignment.topLeft,
+            child: FolhaThumbnail(message: message, width: 52, height: 64),
+          ),
+        );
+      case MessageType.imagem:
+        final path = message.arquivoPath;
+        if (path == null) break;
+        return framed(
+          FutureBuilder<File>(
+            future: ref.read(mediaStorageProvider).resolve(path),
+            builder: (context, snap) => snap.hasData
+                ? Image.file(
+                    snap.data!,
+                    fit: BoxFit.cover,
+                    cacheWidth: 300,
+                    errorBuilder: (_, _, _) =>
+                        const Icon(Icons.image_outlined, size: 40),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        );
+      default:
+        break;
+    }
+    final (icon, label) = switch (message.tipo) {
+      MessageType.video => (Icons.videocam_outlined, tr('Vídeo')),
+      MessageType.audio => (Icons.audiotrack_outlined, tr('Áudio')),
+      MessageType.envelope => (Icons.folder_outlined, tr('Envelope')),
+      MessageType.folha => (Icons.description_outlined, tr('Folha')),
+      MessageType.imagem => (Icons.image_outlined, tr('Foto')),
+      _ => (Icons.insert_drive_file_outlined, tr('Documento')),
+    };
+    return Row(
+      children: [
+        Icon(icon, size: 40, color: scheme.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    );
+  }
 }

@@ -1,21 +1,39 @@
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../l10n/translations.dart';
+import '../widgets/structured_text.dart' show isChecklistText, isTableText;
 
 const calendarPreviewMaxCharacters = 28;
 const _calendarPreviewEllipsis = '...';
 
 String calendarMessageTitle(Message message) {
-  if (message.tipo == MessageType.texto ||
-      message.tipo == MessageType.envelope) {
-    final text = message.conteudoTexto?.trim();
-    return text == null || text.isEmpty ? tr('Anotação') : text;
+  // Na lista do calendário, só anotação de texto comum mostra o
+  // início do texto. Lista, tabela e arquivos mostram o formato.
+  switch (message.tipo) {
+    case MessageType.texto:
+      final text = message.conteudoTexto?.trim() ?? '';
+      if (isChecklistText(text)) return tr('Lista de tarefas');
+      if (isTableText(text)) return tr('Tabela');
+      return text.isEmpty ? tr('Anotação') : text;
+    case MessageType.imagem:
+      return tr('Foto');
+    case MessageType.video:
+      return tr('Vídeo');
+    case MessageType.audio:
+      return tr('Áudio');
+    case MessageType.folha:
+      return tr('Folha');
+    case MessageType.envelope:
+      return tr('Envelope');
+    case MessageType.documento:
+      final name =
+          message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? '';
+      final dot = name.lastIndexOf('.');
+      final ext = dot >= 0 && dot < name.length - 1
+          ? name.substring(dot + 1).toUpperCase()
+          : '';
+      return ext.isEmpty ? tr('Documento') : '${tr('Documento')} $ext';
   }
-
-  final displayName = message.arquivoNomeExibicao?.trim();
-  if (displayName != null && displayName.isNotEmpty) return displayName;
-  final originalName = message.arquivoNomeOriginal?.trim();
-  return originalName == null || originalName.isEmpty ? tr('Arquivo') : originalName;
 }
 
 String truncateCalendarPreview(String value) {

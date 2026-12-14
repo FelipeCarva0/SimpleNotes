@@ -11,6 +11,7 @@ import '../widgets/chat_message_row.dart';
 import 'file_viewer_screen.dart';
 import '../services/attachment_service.dart';
 import '../widgets/attachment_picker_sheet.dart';
+import '../widgets/structured_text.dart';
 import '../widgets/create_document_dialog.dart';
 import '../widgets/audio_recorder_dialog.dart';
 import '../database/tables.dart' show MessageType;
@@ -508,6 +509,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
           ),
         );
+      } else if (action == AttachmentAction.createChecklist ||
+          action == AttachmentAction.createTable) {
+        if (!mounted) return;
+        final String? content;
+        if (action == AttachmentAction.createChecklist) {
+          final items = await showChecklistEditorDialog(context);
+          content = items == null ? null : replaceChecklist('', items);
+        } else {
+          final rows = await showTableEditorDialog(context);
+          content = rows == null ? null : tableToMarkdown(rows);
+        }
+        if (content == null || content.isEmpty || !mounted) return;
+        await _repo.appendMessages(widget.conversationId, [
+          NewMessage.texto(content, envelopeId: widget.envelopeId),
+        ], envelopeId: widget.envelopeId);
+        _scrollToBottomOnNextFrame();
       } else if (action == AttachmentAction.createDocument) {
         if (!mounted) return;
         final request = await showCreateDocumentDialog(context);
@@ -2687,6 +2704,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
     if (message.tipo != MessageType.texto) return;
     if (!mounted) return;
+    final text = message.conteudoTexto ?? '';
+    if (isTableText(text)) {
+      final rows = await showTableEditorDialog(
+        context,
+        initial: tableRows(text),
+      );
+      if (rows == null || !mounted) return;
+      await ref
+          .read(conversationRepositoryProvider)
+          .updateMessageContent(message.id, replaceTable(text, rows));
+      return;
+    }
+    if (isChecklistText(text)) {
+      final items = await showChecklistEditorDialog(
+        context,
+        initial: checklistItems(text),
+      );
+      if (items == null || !mounted) return;
+      await ref
+          .read(conversationRepositoryProvider)
+          .updateMessageContent(message.id, replaceChecklist(text, items));
+      return;
+    }
     _startInlineEdit(message);
   }
 

@@ -215,7 +215,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     }
 
     final draft = CalendarMarkDraft(
-      title: _isLinked ? null : title,
+      title: title.isEmpty ? null : title,
       description: _isLinked ? null : _descriptionController.text.trim(),
       date: _date,
       timeMinutes: _timeMinutes,
@@ -266,15 +266,20 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!linked) ...[
-                TextField(
-                  controller: _titleController,
-                  autofocus: true,
-                  scrollPadding: const EdgeInsets.only(bottom: 260),
-                  decoration: InputDecoration(labelText: tr('Título')),
-                  textCapitalization: TextCapitalization.sentences,
+              TextField(
+                controller: _titleController,
+                autofocus: !linked,
+                scrollPadding: const EdgeInsets.only(bottom: 260),
+                decoration: InputDecoration(
+                  labelText: tr('Título'),
+                  hintText: linked
+                      ? tr('Vazio usa o formato da anotação')
+                      : null,
                 ),
-                const SizedBox(height: 12),
+                textCapitalization: TextCapitalization.sentences,
+              ),
+              const SizedBox(height: 12),
+              if (!linked) ...[
                 TextField(
                   controller: _descriptionController,
                   scrollPadding: const EdgeInsets.only(bottom: 260),
@@ -283,10 +288,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                   maxLines: 4,
                 ),
                 const SizedBox(height: 12),
-              ] else
-                Text(
-                  tr('Esta marcação mostrará o conteúdo atual da anotação.'),
-                ),
+              ],
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 // ITEM 5 — ícone identificador à esquerda (antes era

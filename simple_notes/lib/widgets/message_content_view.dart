@@ -16,6 +16,7 @@ import '../utils/file_kind.dart';
 import '../utils/format.dart';
 import 'file_viewers.dart';
 import '../l10n/translations.dart';
+import 'structured_text.dart';
 
 /// Sprint 22 (RF26) — conteúdo de uma Anotação, reutilizável.
 ///
@@ -104,10 +105,19 @@ class MessageContentView extends ConsumerWidget {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 260),
         child: SingleChildScrollView(
-          child: SelectableText(
-            text,
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
+          child: hasStructuredContent(text)
+              ? StructuredTextView(
+                  text: text,
+                  style: Theme.of(context).textTheme.bodyLarge ??
+                      const TextStyle(),
+                  onChanged: (newText) => ref
+                      .read(conversationRepositoryProvider)
+                      .updateMessageContent(message.id, newText),
+                )
+              : SelectableText(
+                  text,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
         ),
       );
     }

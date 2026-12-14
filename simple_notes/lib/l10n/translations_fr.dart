@@ -553,6 +553,23 @@ const frTranslations = <String, String>{
   'Verifique e tente novamente.': 'Vérifiez et réessayez.',
   'Data editada manualmente': 'Date modifiée manuellement',
   'Ativar desbloqueio por biometria': 'Activer le déverrouillage biométrique',
+  'Lista de tarefas': 'Liste de tâches',
+  'Editar tabela': 'Modifier le tableau',
+  'Coluna 1': 'Colonne 1',
+  'Coluna 2': 'Colonne 2',
+  'Cabeçalho': 'En-tête',
+  'Linha': 'Ligne',
+  'Coluna': 'Colonne',
+  'Item da lista': 'Élément de la liste',
+  'Adicionar item': 'Ajouter un élément',
+  'Tela cheia': 'Plein écran',
+  'Linha acima': 'Ligne au-dessus',
+  'Linha abaixo': 'Ligne en dessous',
+  'Excluir linha': 'Supprimer la ligne',
+  'Coluna à esquerda': 'Colonne à gauche',
+  'Coluna à direita': 'Colonne à droite',
+  'Excluir coluna': 'Supprimer la colonne',
+  'Vazio usa o formato da anotação': 'Vide utilise le format de l\'entrée',
 };
 
 const frPhrases = <String, String>{

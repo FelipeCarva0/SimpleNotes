@@ -14,6 +14,7 @@ import 'audio_message_player.dart';
 import 'inline_text_editor.dart';
 import 'tag_ribbon.dart';
 import 'highlighted_text.dart';
+import 'structured_text.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
 import '../l10n/translations.dart';
@@ -165,7 +166,7 @@ class MessageBubble extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _content(context, scheme),
+                            _content(context, ref, scheme),
                             if (message.dataEditadaManualmente)
                               Padding(
                                 padding: EdgeInsets.only(
@@ -231,7 +232,7 @@ class MessageBubble extends ConsumerWidget {
     );
   }
 
-  Widget _content(BuildContext context, ColorScheme scheme) {
+  Widget _content(BuildContext context, WidgetRef ref, ColorScheme scheme) {
     final textStyle = TextStyle(color: scheme.onPrimaryContainer);
     switch (message.tipo) {
       case MessageType.texto:
@@ -245,10 +246,15 @@ class MessageBubble extends ConsumerWidget {
             enabled: !editSaving,
           );
         }
-        return highlightedText(
-          message.conteudoTexto ?? '',
-          textStyle,
-          highlight,
+        return StructuredTextView(
+          text: message.conteudoTexto ?? '',
+          style: textStyle,
+          highlight: highlight,
+          onChanged: selectionMode
+              ? null
+              : (newText) => ref
+                    .read(conversationRepositoryProvider)
+                    .updateMessageContent(message.id, newText),
         );
       case MessageType.imagem:
         // "Mídia em miniatura" desligado: cartão de ícone (como

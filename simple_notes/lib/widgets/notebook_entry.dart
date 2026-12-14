@@ -14,6 +14,7 @@ import '../utils/format.dart';
 import '../utils/text_normalize.dart';
 import 'audio_message_player.dart';
 import 'highlighted_text.dart';
+import 'structured_text.dart';
 import 'inline_text_editor.dart';
 import '../l10n/translations.dart';
 
@@ -118,7 +119,7 @@ class NotebookEntry extends ConsumerWidget {
                     ),
                   ),
                 ),
-              Expanded(child: _content(context, textStyle)),
+              Expanded(child: _content(context, ref, textStyle)),
               if (selected)
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
@@ -142,7 +143,7 @@ class NotebookEntry extends ConsumerWidget {
     );
   }
 
-  Widget _content(BuildContext context, TextStyle textStyle) {
+  Widget _content(BuildContext context, WidgetRef ref, TextStyle textStyle) {
     switch (message.tipo) {
       case MessageType.texto:
         // Edição inline: a linha vira o campo editável no lugar; as
@@ -155,10 +156,13 @@ class NotebookEntry extends ConsumerWidget {
             enabled: !editSaving,
           );
         }
-        return highlightedText(
-          message.conteudoTexto ?? '',
-          textStyle,
-          highlight,
+        return StructuredTextView(
+          text: message.conteudoTexto ?? '',
+          style: textStyle,
+          highlight: highlight,
+          onChanged: (newText) => ref
+              .read(conversationRepositoryProvider)
+              .updateMessageContent(message.id, newText),
         );
       case MessageType.imagem:
         return _MediaLine(

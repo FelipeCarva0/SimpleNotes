@@ -721,8 +721,12 @@ class _CalendarMarkTitleState extends ConsumerState<_CalendarMarkTitle> {
     final mark = widget.mark;
     final conversationId = mark.conversationId;
     final messageId = mark.messageId;
+    // Título dado pelo usuário na marcação vale sempre, tenha ela
+    // vindo da nota ou sido criada no calendário.
+    final customTitle = mark.title?.trim();
+    if (customTitle != null && customTitle.isNotEmpty) return customTitle;
     if (conversationId == null || messageId == null) {
-      return mark.title ?? tr('Marcação');
+      return tr('Marcação');
     }
 
     final repository = ref.read(conversationRepositoryProvider);

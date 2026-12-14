@@ -1,3 +1,5 @@
+import 'message.dart';
+
 class Conversation {
   final String id;
   final String titulo;
@@ -29,9 +31,14 @@ class ConversationSummary {
   final int messageCount;
   final String? lastPreview;
 
+  /// Última anotação (pra prévia visual da grade). `null` em nota
+  /// protegida ou vazia.
+  final Message? lastMessage;
+
   const ConversationSummary({
     required this.conversation,
     required this.messageCount,
     this.lastPreview,
+    this.lastMessage,
   });
 }

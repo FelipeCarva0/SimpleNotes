@@ -15,6 +15,8 @@ enum AttachmentAction {
   createDocument,
   /// Sprint 23 (RF27) — abre o editor de folha para criar uma nova.
   createFolha,
+  createChecklist,
+  createTable,
 }
 
 /// Bottom sheet de escolha do tipo de anexo (RF02.3 / Sprint 7 — 7.3).
@@ -44,6 +46,10 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
                 AttachmentAction.createDocument),
             _tile(context, Icons.draw_outlined, tr('Criar folha'),
                 AttachmentAction.createFolha),
+            _tile(context, Icons.checklist_outlined,
+                tr('Lista de tarefas'), AttachmentAction.createChecklist),
+            _tile(context, Icons.table_chart_outlined, tr('Tabela'),
+                AttachmentAction.createTable),
           ],
         ),
       ),

@@ -522,6 +522,23 @@ const esTranslations = <String, String>{
   'Verifique e tente novamente.': 'Compruébalo e inténtalo de nuevo.',
   'Data editada manualmente': 'Fecha editada manualmente',
   'Ativar desbloqueio por biometria': 'Activar el desbloqueo con biometría',
+  'Lista de tarefas': 'Lista de tareas',
+  'Editar tabela': 'Editar tabla',
+  'Coluna 1': 'Columna 1',
+  'Coluna 2': 'Columna 2',
+  'Cabeçalho': 'Encabezado',
+  'Linha': 'Fila',
+  'Coluna': 'Columna',
+  'Item da lista': 'Elemento de la lista',
+  'Adicionar item': 'Añadir elemento',
+  'Tela cheia': 'Pantalla completa',
+  'Linha acima': 'Fila arriba',
+  'Linha abaixo': 'Fila abajo',
+  'Excluir linha': 'Eliminar fila',
+  'Coluna à esquerda': 'Columna a la izquierda',
+  'Coluna à direita': 'Columna a la derecha',
+  'Excluir coluna': 'Eliminar columna',
+  'Vazio usa o formato da anotação': 'Vacío usa el formato de la anotación',
 };
 
 const esPhrases = <String, String>{
