@@ -108,6 +108,26 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                 ),
                 const DropdownMenuItem(
+                  value: AppLanguage.espanhol,
+                  child: Row(
+                    children: [
+                      Icon(Icons.translate_outlined),
+                      SizedBox(width: 12),
+                      Text('Español'),
+                    ],
+                  ),
+                ),
+                const DropdownMenuItem(
+                  value: AppLanguage.frances,
+                  child: Row(
+                    children: [
+                      Icon(Icons.translate_outlined),
+                      SizedBox(width: 12),
+                      Text('Français'),
+                    ],
+                  ),
+                ),
+                const DropdownMenuItem(
                   value: AppLanguage.english,
                   child: Row(
                     children: [

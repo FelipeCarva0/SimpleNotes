@@ -18,7 +18,7 @@ class EnveloNotesApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
-    AppStrings.currentEnglish = AppStrings.of(settings.language).english;
+    AppStrings.currentCode = AppStrings.of(settings.language).code;
     final palette = AppTheme
         .palettes[settings.paletteIndex.clamp(0, AppTheme.palettes.length - 1)];
     final customPalette = settings.customPaletteColor == null
@@ -34,9 +34,11 @@ class EnveloNotesApp extends ConsumerWidget {
       locale: switch (settings.language) {
         AppLanguage.portugues => const Locale('pt', 'BR'),
         AppLanguage.english => const Locale('en', 'US'),
+        AppLanguage.espanhol => const Locale('es'),
+        AppLanguage.frances => const Locale('fr'),
         AppLanguage.system => null,
       },
-      supportedLocales: const [Locale('pt', 'BR'), Locale('en', 'US')],
+      supportedLocales: const [Locale('pt', 'BR'), Locale('en', 'US'), Locale('es'), Locale('fr')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: AppTheme.lightFor(
         style: settings.appStyle,

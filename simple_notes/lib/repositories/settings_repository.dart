@@ -18,7 +18,7 @@ enum AppStyle { padrao, carvoak, personalizado }
 
 /// Idioma da interface: sistema segue o aparelho; os demais fixam
 /// português ou inglês.
-enum AppLanguage { system, portugues, english }
+enum AppLanguage { system, portugues, english, espanhol, frances }
 
 /// Elementos que o estilo Personalizado deixa colorir um a um,
 /// só pela roda de cores.

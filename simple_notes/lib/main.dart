@@ -18,6 +18,6 @@ Future<void> main() async {
   if (imagePickerImplementation is ImagePickerAndroid) {
     imagePickerImplementation.useAndroidPhotoPicker = true;
   }
-  await initializeDateFormatting('pt_BR');
+  await initializeDateFormatting(); // todos os idiomas do app
   runApp(const ProviderScope(child: EnveloNotesApp()));
 }

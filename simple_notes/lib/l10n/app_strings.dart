@@ -3,76 +3,147 @@ import 'dart:ui' as ui;
 import '../repositories/settings_repository.dart';
 
 /// Textos da interface conforme o idioma escolhido nas
-/// configurações. Começa pela tela de configurações (e pelo
-/// locale do app, que já muda datas e widgets do sistema); as
-/// demais telas migram para cá aos poucos.
+/// configurações. A maior parte da interface usa [tr]
+/// (translations.dart); aqui ficam os textos da tela de
+/// configurações e o idioma ativo.
 class AppStrings {
-  /// Idioma ativo para [tr] (translations.dart), atualizado a
-  /// cada build do app conforme a configuração.
-  static bool currentEnglish = false;
+  /// Código do idioma ativo para [tr] ('pt', 'en', 'es', 'fr'),
+  /// atualizado a cada build do app conforme a configuração.
+  static String currentCode = 'pt';
 
-  final bool english;
+  static bool get currentEnglish => currentCode == 'en';
 
-  const AppStrings(this.english);
+  final String code;
+
+  const AppStrings(this.code);
 
   factory AppStrings.of(AppLanguage language) {
     return switch (language) {
-      AppLanguage.english => const AppStrings(true),
-      AppLanguage.portugues => const AppStrings(false),
+      AppLanguage.english => const AppStrings('en'),
+      AppLanguage.espanhol => const AppStrings('es'),
+      AppLanguage.frances => const AppStrings('fr'),
+      AppLanguage.portugues => const AppStrings('pt'),
       AppLanguage.system => AppStrings(
-        ui.PlatformDispatcher.instance.locale.languageCode == 'en',
+        switch (ui.PlatformDispatcher.instance.locale.languageCode) {
+          'en' => 'en',
+          'es' => 'es',
+          'fr' => 'fr',
+          _ => 'pt',
+        },
       ),
     };
   }
 
-  String get settings => english ? 'Settings' : 'Eu';
-  String get appearance => english ? 'Appearance' : 'Aparência';
-  String get theme => english ? 'Theme' : 'Tema';
-  String get themeSubtitle =>
-      english ? 'Light, dark or system' : 'Claro, escuro ou sistema';
-  String get light => english ? 'Light' : 'Claro';
-  String get dark => english ? 'Dark' : 'Escuro';
-  String get system => english ? 'System' : 'Sistema';
-  String get language => english ? 'Language' : 'Idioma';
-  String get languageSubtitle => english
-      ? 'Interface language'
-      : 'Idioma da interface';
-  String get style => english ? 'Style' : 'Estilo';
-  String get styleStandard => english ? 'Standard' : 'Padrão';
-  String get styleStandardSubtitle =>
-      english ? 'The current theme, unchanged' : 'O tema atual, sem mudanças';
-  String get styleCarvoakSubtitle => english
-      ? 'Charcoal and cream, with amber and ember'
-      : 'Carvão e creme, com âmbar e brasa';
-  String get styleCustom => english ? 'Custom' : 'Personalizado';
-  String get styleCustomSubtitle => english
-      ? 'Your saved styles, element by element'
-      : 'Seus estilos salvos, elemento a elemento';
-  String get savedStyles => english ? 'Saved styles' : 'Estilos salvos';
-  String get activeStyle => english ? 'Active' : 'Ativo';
-  String get saveAsNewStyle =>
-      english ? 'Save as new style' : 'Salvar como novo estilo';
-  String get styleName => english ? 'Style name' : 'Nome do estilo';
-  String get save => english ? 'Save' : 'Salvar';
-  String get cancel => english ? 'Cancel' : 'Cancelar';
-  String get deleteStyle => english ? 'Delete style' : 'Excluir estilo';
-  String get elementColors =>
-      english ? 'Element colors' : 'Cores dos elementos';
+  String _pick(String pt, String en, String es, String fr) =>
+      switch (code) { 'en' => en, 'es' => es, 'fr' => fr, _ => pt };
+
+  String get settings => _pick('Eu', 'Settings', 'Ajustes', 'Réglages');
+  String get appearance =>
+      _pick('Aparência', 'Appearance', 'Apariencia', 'Apparence');
+  String get theme => _pick('Tema', 'Theme', 'Tema', 'Thème');
+  String get themeSubtitle => _pick(
+    'Claro, escuro ou sistema',
+    'Light, dark or system',
+    'Claro, oscuro o sistema',
+    'Clair, sombre ou système',
+  );
+  String get light => _pick('Claro', 'Light', 'Claro', 'Clair');
+  String get dark => _pick('Escuro', 'Dark', 'Oscuro', 'Sombre');
+  String get system => _pick('Sistema', 'System', 'Sistema', 'Système');
+  String get language => _pick('Idioma', 'Language', 'Idioma', 'Langue');
+  String get languageSubtitle => _pick(
+    'Idioma da interface',
+    'Interface language',
+    'Idioma de la interfaz',
+    "Langue de l'interface",
+  );
+  String get style => _pick('Estilo', 'Style', 'Estilo', 'Style');
+  String get styleStandard =>
+      _pick('Padrão', 'Standard', 'Estándar', 'Standard');
+  String get styleStandardSubtitle => _pick(
+    'O tema atual, sem mudanças',
+    'The current theme, unchanged',
+    'El tema actual, sin cambios',
+    'Le thème actuel, inchangé',
+  );
+  String get styleCarvoakSubtitle => _pick(
+    'Carvão e creme, com âmbar e brasa',
+    'Charcoal and cream, with amber and ember',
+    'Carbón y crema, con ámbar y brasa',
+    'Charbon et crème, avec ambre et braise',
+  );
+  String get styleCustom =>
+      _pick('Personalizado', 'Custom', 'Personalizado', 'Personnalisé');
+  String get styleCustomSubtitle => _pick(
+    'Seus estilos salvos, elemento a elemento',
+    'Your saved styles, element by element',
+    'Tus estilos guardados, elemento a elemento',
+    'Vos styles enregistrés, élément par élément',
+  );
+  String get savedStyles => _pick(
+    'Estilos salvos',
+    'Saved styles',
+    'Estilos guardados',
+    'Styles enregistrés',
+  );
+  String get activeStyle => _pick('Ativo', 'Active', 'Activo', 'Actif');
+  String get saveAsNewStyle => _pick(
+    'Salvar como novo estilo',
+    'Save as new style',
+    'Guardar como nuevo estilo',
+    'Enregistrer comme nouveau style',
+  );
+  String get styleName => _pick(
+    'Nome do estilo',
+    'Style name',
+    'Nombre del estilo',
+    'Nom du style',
+  );
+  String get save => _pick('Salvar', 'Save', 'Guardar', 'Enregistrer');
+  String get cancel => _pick('Cancelar', 'Cancel', 'Cancelar', 'Annuler');
+  String get deleteStyle => _pick(
+    'Excluir estilo',
+    'Delete style',
+    'Eliminar estilo',
+    'Supprimer le style',
+  );
+  String get elementColors => _pick(
+    'Cores dos elementos',
+    'Element colors',
+    'Colores de los elementos',
+    'Couleurs des éléments',
+  );
   String elementLabel(CustomStyleElement element) {
     return switch (element) {
-      CustomStyleElement.fundo => english ? 'Background' : 'Fundo',
-      CustomStyleElement.texto => english ? 'Text' : 'Texto',
-      CustomStyleElement.botao => english ? 'Button' : 'Botão',
-      CustomStyleElement.balao =>
-        english ? 'Note bubble' : 'Balão da nota',
-      CustomStyleElement.destaque => english ? 'Accent' : 'Destaque',
+      CustomStyleElement.fundo =>
+        _pick('Fundo', 'Background', 'Fondo', 'Fond'),
+      CustomStyleElement.texto => _pick('Texto', 'Text', 'Texto', 'Texte'),
+      CustomStyleElement.botao =>
+        _pick('Botão', 'Button', 'Botón', 'Bouton'),
+      CustomStyleElement.balao => _pick(
+        'Balão da nota',
+        'Note bubble',
+        'Globo de la nota',
+        'Bulle de la note',
+      ),
+      CustomStyleElement.destaque =>
+        _pick('Destaque', 'Accent', 'Acento', 'Accent'),
     };
   }
 
-  String get amoled => english ? 'AMOLED black' : 'Preto AMOLED';
-  String get amoledSubtitle => english
-      ? 'Use a black surface in the dark theme'
-      : 'Usar superfície preta no tema escuro';
-  String get fontSize => english ? 'Font size' : 'Tamanho da fonte';
-  String get notes => english ? 'Notes' : 'Notas';
+  String get amoled =>
+      _pick('Preto AMOLED', 'AMOLED black', 'Negro AMOLED', 'Noir AMOLED');
+  String get amoledSubtitle => _pick(
+    'Usar superfície preta no tema escuro',
+    'Use a black surface in the dark theme',
+    'Usar superficie negra en el tema oscuro',
+    'Utiliser une surface noire dans le thème sombre',
+  );
+  String get fontSize => _pick(
+    'Tamanho da fonte',
+    'Font size',
+    'Tamaño de fuente',
+    'Taille de police',
+  );
+  String get notes => _pick('Notas', 'Notes', 'Notas', 'Notes');
 }

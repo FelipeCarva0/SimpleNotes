@@ -15,7 +15,14 @@ class TermsOfUseScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(tr('Termos de Uso'))),
-      body: _TextPage(sections: AppStrings.currentEnglish ? _termsSectionsEn : _termsSections),
+      body: _TextPage(
+        sections: switch (AppStrings.currentCode) {
+          'en' => _termsSectionsEn,
+          'es' => _termsSectionsEs,
+          'fr' => _termsSectionsFr,
+          _ => _termsSections,
+        },
+      ),
     );
   }
 }
@@ -31,7 +38,14 @@ class AboutScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(tr('Sobre'))),
-      body: _TextPage(sections: AppStrings.currentEnglish ? _aboutSectionsEn : _aboutSections),
+      body: _TextPage(
+        sections: switch (AppStrings.currentCode) {
+          'en' => _aboutSectionsEn,
+          'es' => _aboutSectionsEs,
+          'fr' => _aboutSectionsFr,
+          _ => _aboutSections,
+        },
+      ),
     );
   }
 }
@@ -312,5 +326,288 @@ const _aboutSectionsEn = <_Section>[
         'boost small businesses and people, with simple and '
         'consistent solutions: every small business is an '
         'ember; blown on, it becomes a flame.',
+  ),
+];
+
+const _termsSectionsEs = <_Section>[
+  _Section(
+    'Términos de uso y privacidad',
+    'Última actualización: diciembre de 2026.\n\n'
+        'Al usar esta aplicación, aceptas estos términos. '
+        'Es un archivo personal sin conexión: tus notas, '
+        'archivos, hojas, marcas y recordatorios se guardan '
+        'solo en tu dispositivo.',
+  ),
+  _Section(
+    '1. Tus datos se quedan contigo (LGPD)',
+    'La aplicación no recopila, no transmite ni comparte '
+        'datos personales. No hay cuenta, registro, nube, '
+        'publicidad ni rastreo, y la aplicación no tiene '
+        'permiso de acceso a internet.\n\n'
+        'Según la Ley General de Protección de Datos de '
+        'Brasil (Ley n.º 13.709/2018), como el desarrollador '
+        'no trata ningún dato, eres la única persona con '
+        'acceso al contenido que creas. Los derechos '
+        'previstos en la LGPD — acceso, corrección, '
+        'portabilidad y eliminación — los ejerces tú, '
+        'directamente en la aplicación: editar, exportar '
+        '(copia de seguridad) y eliminar notas y archivos '
+        'cuando quieras. Eliminar la aplicación del '
+        'dispositivo también borra los datos guardados por '
+        'ella.',
+  ),
+  _Section(
+    '2. Notas protegidas con contraseña',
+    'Puedes proteger notas con contraseña. Los textos de '
+        'la nota protegida se cifran en el propio '
+        'dispositivo y la contraseña no se envía ni se '
+        'guarda en ningún servidor: no existe fuera de tu '
+        'memoria. Por eso, si olvidas la contraseña, no hay '
+        'forma de recuperar esos textos: ni siquiera el '
+        'desarrollador puede acceder a ellos.\n\n'
+        'Atención al límite de esta versión: los archivos '
+        'adjuntos (fotos, vídeos, audios, documentos y '
+        'hojas) e información como el título, las etiquetas '
+        'y las marcas no se cifran. La contraseña impide '
+        'abrir la nota desde la aplicación, pero no '
+        'sustituye el bloqueo ni el cifrado del propio '
+        'dispositivo.',
+  ),
+  _Section(
+    '3. Copia de seguridad, exportación y uso compartido',
+    'Al exportar una copia de seguridad o compartir un '
+        'archivo, el contenido sale de la aplicación por '
+        'iniciativa tuya y pasa a ser responsabilidad tuya: '
+        'guarda las copias en un lugar seguro y compártelas '
+        'solo con personas de tu confianza.\n\n'
+        'En la copia de seguridad de una nota protegida, los '
+        'textos siguen cifrados y la nota restaurada sigue '
+        'protegida con contraseña. Sin embargo, los '
+        'archivos adjuntos viajan dentro del archivo de '
+        'copia sin cifrar y puede abrirlos quien tenga ese '
+        'archivo. Trata toda copia de seguridad como un '
+        'archivo sensible.',
+  ),
+  _Section(
+    '4. Permisos del dispositivo',
+    'La aplicación pide permisos solo cuando usas la '
+        'función correspondiente; por ejemplo, cámara y '
+        'micrófono para registrar foto, vídeo y audio; '
+        'acceso a archivos para adjuntar documentos; y '
+        'notificaciones para los recordatorios del '
+        'calendario. Denegar un permiso solo desactiva la '
+        'función relacionada.',
+  ),
+  _Section(
+    '5. Compromisos de uso',
+    'Te comprometes a usar la aplicación de forma lícita, '
+        'solo con contenido que tengas derecho a guardar y '
+        'compartir, y a no utilizarla para vulnerar derechos '
+        'de terceros ni la legislación vigente. El contenido '
+        'que creas es tuyo; el desarrollador no reivindica '
+        'ningún derecho sobre él.',
+  ),
+  _Section(
+    '6. Limitación de responsabilidad',
+    'La aplicación se ofrece «tal cual», sin garantía de '
+        'que esté libre de errores. Como los datos se quedan '
+        'solo en tu dispositivo, perderlo, dañarlo o '
+        'cambiarlo sin copia de seguridad puede significar '
+        'perder el contenido; mantener las copias '
+        'actualizadas es responsabilidad tuya. En la máxima '
+        'medida permitida por la ley, el desarrollador no '
+        'responde por pérdidas derivadas del uso o de la '
+        'imposibilidad de usar la aplicación.',
+  ),
+  _Section(
+    '7. Cambios en estos términos',
+    'Estos términos pueden actualizarse en nuevas '
+        'versiones de la aplicación. La versión vigente es '
+        'siempre la mostrada en esta pantalla; seguir usando '
+        'la aplicación después de una actualización '
+        'significa aceptar los nuevos términos.',
+  ),
+];
+
+const _aboutSectionsEs = <_Section>[
+  _Section(
+    'Envelo Notes',
+    'Versión ${AboutScreen.version}\n\n'
+        'Tus notas y archivos, en sobres. En lugar de '
+        'carpetas y archivos sueltos, guardas textos, '
+        'fotos, vídeos, audios, documentos y hojas '
+        'dibujadas en notas — como anotaciones para ti '
+        'mismo —, organizas con sobres y etiquetas, marcas '
+        'fechas en el calendario y recibes recordatorios.',
+  ),
+  _Section(
+    'Sin conexión por diseño',
+    'Todo se queda en tu dispositivo: sin cuenta, sin '
+        'nube y sin internet. Las notas pueden protegerse '
+        'con contraseña mediante cifrado local, y la copia '
+        'de seguridad es un archivo tuyo, para guardar '
+        'donde quieras.',
+  ),
+  _Section(
+    'Hecho para durar',
+    'Dos modos de lectura (Estándar y Cuaderno), '
+        'búsqueda dentro de las notas y de los sobres, hoja '
+        'de dibujo con texto e imágenes, y temas que se '
+        'adaptan a tu gusto, incluido el estilo CARVOAK.',
+  ),
+  _Section(
+    'Autoría',
+    'Desarrollado por Felipe Carvalho · CARVOAK: '
+        'tecnología para impulsar pequeños negocios y '
+        'personas, con soluciones simples y consistentes: '
+        'todo pequeño negocio es una brasa; al soplarla, se '
+        'convierte en llama.',
+  ),
+];
+
+const _termsSectionsFr = <_Section>[
+  _Section(
+    'Conditions d’utilisation et confidentialité',
+    'Dernière mise à jour : décembre 2026.\n\n'
+        'En utilisant cette application, vous acceptez ces '
+        'conditions. C’est une archive personnelle hors '
+        'ligne : vos notes, fichiers, feuilles, marqueurs '
+        'et rappels sont conservés uniquement sur votre '
+        'appareil.',
+  ),
+  _Section(
+    '1. Vos données restent avec vous (LGPD)',
+    'L’application ne collecte, ne transmet ni ne '
+        'partage de données personnelles. Il n’y a ni '
+        'compte, ni inscription, ni cloud, ni publicité, ni '
+        'suivi, et l’application n’a pas l’autorisation '
+        'd’accéder à internet.\n\n'
+        'Au regard de la loi générale brésilienne sur la '
+        'protection des données (loi n° 13.709/2018), comme '
+        'aucune donnée n’est traitée par le développeur, '
+        'vous êtes la seule personne à avoir accès au '
+        'contenu que vous créez. Les droits prévus par la '
+        'LGPD — accès, correction, portabilité et '
+        'suppression — sont exercés par vous, directement '
+        'dans l’application : modifier, exporter '
+        '(sauvegarde) et supprimer notes et fichiers quand '
+        'vous le souhaitez. Supprimer l’application de '
+        'l’appareil efface aussi les données qu’elle a '
+        'conservées.',
+  ),
+  _Section(
+    '2. Notes protégées par mot de passe',
+    'Vous pouvez protéger des notes par mot de passe. '
+        'Les textes de la note protégée sont chiffrés sur '
+        'l’appareil lui-même et le mot de passe n’est ni '
+        'envoyé ni conservé sur aucun serveur : il '
+        'n’existe que dans votre mémoire. Si vous oubliez '
+        'le mot de passe, ces textes sont donc '
+        'irrécupérables : même le développeur ne peut pas y '
+        'accéder.\n\n'
+        'Attention à la limite de cette version : les '
+        'fichiers joints (photos, vidéos, audios, documents '
+        'et feuilles) et des informations comme le titre, '
+        'les étiquettes et les marqueurs ne sont pas '
+        'chiffrés. Le mot de passe empêche d’ouvrir la '
+        'note depuis l’application, mais ne remplace ni le '
+        'verrouillage ni le chiffrement de l’appareil '
+        'lui-même.',
+  ),
+  _Section(
+    '3. Sauvegarde, exportation et partage',
+    'Lorsque vous exportez une sauvegarde ou partagez un '
+        'fichier, le contenu quitte l’application à votre '
+        'initiative et devient votre responsabilité : '
+        'conservez les sauvegardes en lieu sûr et ne les '
+        'partagez qu’avec des personnes de confiance.\n\n'
+        'Dans la sauvegarde d’une note protégée, les textes '
+        'restent chiffrés et la note restaurée reste '
+        'protégée par mot de passe. En revanche, les '
+        'fichiers joints voyagent dans le fichier de '
+        'sauvegarde sans chiffrement et peuvent être '
+        'ouverts par quiconque possède ce fichier. Traitez '
+        'toute sauvegarde comme un fichier sensible.',
+  ),
+  _Section(
+    '4. Autorisations de l’appareil',
+    'L’application ne demande des autorisations que '
+        'lorsque vous utilisez la fonction correspondante ; '
+        'par exemple, l’appareil photo et le microphone '
+        'pour enregistrer photo, vidéo et audio ; l’accès '
+        'aux fichiers pour joindre des documents ; et les '
+        'notifications pour les rappels du calendrier. '
+        'Refuser une autorisation désactive seulement la '
+        'fonction concernée.',
+  ),
+  _Section(
+    '5. Engagements d’utilisation',
+    'Vous vous engagez à utiliser l’application de '
+        'manière licite, uniquement avec un contenu que '
+        'vous avez le droit de conserver et de partager, et '
+        'à ne pas l’utiliser pour violer les droits de '
+        'tiers ou la législation en vigueur. Le contenu que '
+        'vous créez vous appartient ; le développeur ne '
+        'revendique aucun droit sur lui.',
+  ),
+  _Section(
+    '6. Limitation de responsabilité',
+    'L’application est fournie « en l’état », sans '
+        'garantie qu’elle sera exempte d’erreurs. Comme les '
+        'données restent uniquement sur votre appareil, sa '
+        'perte, son endommagement ou son remplacement sans '
+        'sauvegarde peuvent entraîner la perte du contenu ; '
+        'maintenir des sauvegardes à jour relève de votre '
+        'responsabilité. Dans toute la mesure permise par '
+        'la loi, le développeur n’est pas responsable des '
+        'pertes résultant de l’utilisation ou de '
+        'l’impossibilité d’utiliser l’application.',
+  ),
+  _Section(
+    '7. Modification de ces conditions',
+    'Ces conditions peuvent être mises à jour dans de '
+        'nouvelles versions de l’application. La version en '
+        'vigueur est toujours celle affichée sur cet écran ; '
+        'continuer à utiliser l’application après une mise '
+        'à jour vaut acceptation des nouvelles conditions.',
+  ),
+];
+
+const _aboutSectionsFr = <_Section>[
+  _Section(
+    'Envelo Notes',
+    'Version ${AboutScreen.version}\n\n'
+        'Vos notes et fichiers, dans des enveloppes. Au '
+        'lieu de dossiers et de fichiers épars, vous '
+        'conservez textes, photos, vidéos, audios, '
+        'documents et feuilles dessinées dans des notes — '
+        'comme des entrées pour vous-même —, vous organisez '
+        'avec des enveloppes et des étiquettes, vous '
+        'marquez des dates dans le calendrier et vous '
+        'recevez des rappels.',
+  ),
+  _Section(
+    'Hors ligne par conception',
+    'Tout reste sur votre appareil : sans compte, sans '
+        'cloud et sans internet. Les notes peuvent être '
+        'protégées par mot de passe avec un chiffrement '
+        'local, et la sauvegarde est votre propre fichier, '
+        'à conserver où vous voulez.',
+  ),
+  _Section(
+    'Conçu pour durer',
+    'Deux modes de lecture (Standard et Cahier), '
+        'recherche dans les notes et les enveloppes, '
+        'feuille de dessin avec texte et images, et thèmes '
+        'qui s’adaptent à vos goûts — y compris le style '
+        'CARVOAK.',
+  ),
+  _Section(
+    'Auteur',
+    'Développé par Felipe Carvalho · CARVOAK : la '
+        'technologie pour faire grandir les petites '
+        'entreprises et les personnes, avec des solutions '
+        'simples et cohérentes : toute petite entreprise '
+        'est une braise ; soufflée, elle devient flamme.',
   ),
 ];

@@ -1,16 +1,24 @@
 import 'app_strings.dart';
+import 'translations_es.dart';
+import 'translations_fr.dart';
 
 /// Traduz um texto da interface (chave em português) para o
 /// idioma ativo. Sem tradução cadastrada, devolve o original —
 /// assim nenhum texto some da tela por falta de entrada aqui.
 String tr(String pt) {
-  if (!AppStrings.currentEnglish) return pt;
-  final exact = _en[pt];
+  final (dict, phrases) = switch (AppStrings.currentCode) {
+    'en' => (_en, _phrases),
+    'es' => (esTranslations, esPhrases),
+    'fr' => (frTranslations, frPhrases),
+    _ => (null, null),
+  };
+  if (dict == null || phrases == null) return pt;
+  final exact = dict[pt];
   if (exact != null) return exact;
   // Textos montados com valores no meio: troca os trechos em
   // português conhecidos, do maior para o menor.
   var out = pt;
-  for (final entry in _phrases.entries) {
+  for (final entry in phrases.entries) {
     out = out.replaceAll(entry.key, entry.value);
   }
   return out;
@@ -628,3 +636,9 @@ const _en = <String, String>{
   'Data editada manualmente': 'Date edited manually',
   'Ativar desbloqueio por biometria': 'Enable biometric unlock',
 };
+
+/// Mapas em inglês expostos para o teste de cobertura
+/// conferir que espanhol e francês têm exatamente as
+/// mesmas chaves (nenhuma frase sem tradução).
+const enTranslations = _en;
+const enPhrases = _phrases;

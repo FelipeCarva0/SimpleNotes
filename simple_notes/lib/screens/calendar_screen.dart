@@ -18,6 +18,7 @@ import 'calendar_settings_screen.dart';
 import '../widgets/app_state_view.dart';
 import '../widgets/message_content_view.dart';
 import '../l10n/translations.dart';
+import '../l10n/app_strings.dart';
 
 Future<void> createCalendarMarksForMessages(
   BuildContext context,
@@ -539,7 +540,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
           return Column(
             children: [
               TableCalendar<CalendarMarkOccurrence>(
-                locale: 'pt_BR',
+                locale: switch (AppStrings.currentCode) {
+                  'en' => 'en_US',
+                  'es' => 'es',
+                  'fr' => 'fr',
+                  _ => 'pt_BR',
+                },
                 // 20 = altura de linha do texto padrão; escala com a
                 // fonte para os dias da semana não cortarem (o padrão
                 // da biblioteca é 16 fixo). Linha do dia escala com
