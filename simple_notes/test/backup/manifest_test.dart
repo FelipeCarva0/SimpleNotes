@@ -21,7 +21,7 @@ void main() {
       'appSchema': 4,
       'conversation': {
         'id': 'c1',
-        'titulo': 'Conversa',
+        'titulo': 'Nota',
         'criadoEm': '2026-01-01T00:00:00.000',
         'atualizadoEm': '2026-01-01T00:00:00.000',
         'protegidoPorSenha': false,
@@ -88,7 +88,7 @@ void main() {
       'appSchema': 7,
       'conversation': {
         'id': 'c1',
-        'titulo': 'Conversa',
+        'titulo': 'Nota',
         'criadoEm': '2026-01-01T00:00:00.000',
         'atualizadoEm': '2026-01-01T00:00:00.000',
         'protegidoPorSenha': false,
@@ -100,7 +100,7 @@ void main() {
       'missingFiles': <dynamic>[],
     };
 
-    // Protegida sem salt/hash válidos viraria conversa trancada para sempre.
+    // Protegida sem salt/hash válidos viraria nota trancada para sempre.
     final protectedBroken = base();
     (protectedBroken['conversation'] as Map)['protegidoPorSenha'] = true;
     expect(
@@ -108,7 +108,7 @@ void main() {
       throwsFormatException,
     );
 
-    // Tipo de mensagem fora da faixa estourava o enum no restore.
+    // Tipo de anotação fora da faixa estourava o enum no restore.
     final badType = base();
     badType['messages'] = [
       {'id': 'm1', 'tipo': 99, 'position': 0, 'data': '2026-01-01'},
@@ -130,7 +130,7 @@ void main() {
     );
   });
 
-  test('remapeia ids de conversa, tags e mensagens', () {
+  test('remapeia ids de nota, tags e anotações', () {
     final manifest = {
       'conversation': {'id': 'old-conv'},
       'tags': [

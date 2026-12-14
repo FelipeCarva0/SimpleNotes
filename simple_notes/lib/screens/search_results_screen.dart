@@ -13,17 +13,18 @@ import '../widgets/tag_chip.dart';
 import '../widgets/tag_picker_many_sheet.dart';
 import '../widgets/search_options_sheet.dart';
 import '../widgets/app_state_view.dart';
+import '../l10n/translations.dart';
 
-/// RF05/4.5/4.6 — lista de resultados de busca dentro de uma Conversa.
+/// RF05/4.5/4.6 — lista de resultados de busca dentro de uma Nota.
 ///
 /// Duas responsabilidades:
 /// - 4.5: mostrar todos os `SearchHit`s com filtros (texto/tipo/tag/data)
-///   combináveis; toque leva ao local da mensagem na conversa (via
+///   combináveis; toque leva ao local da anotação na nota (via
 ///   [Navigator.pop] com o [SearchHit] escolhido).
 /// - 4.6: quando o filtro inclui faixa de datas, ativa seleção múltipla e
 ///   ações em lote (definir/remover tag, editar data, excluir).
 ///
-/// A conversa NUNCA é filtrada — esta tela é separada da `ChatScreen`.
+/// A nota NUNCA é filtrada — esta tela é separada da `ChatScreen`.
 class SearchResultsScreen extends ConsumerStatefulWidget {
   final String conversationId;
   final MessageFilter initialFilter;
@@ -114,13 +115,13 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
       if (!mounted) return;
       _showSnack(
         choice.clear
-            ? 'Tag removida de ${_selectedIds.length} mensagens.'
-            : 'Tag aplicada a ${_selectedIds.length} mensagens.',
+            ? tr('Tag removida de ${_selectedIds.length} anotações.')
+            : tr('Tag aplicada a ${_selectedIds.length} anotações.'),
       );
       _exitSelection();
     } catch (e) {
       debugPrint('Erro ao aplicar tag em lote: $e');
-      _showSnack('Não foi possível aplicar a tag.');
+      _showSnack(tr('Não foi possível aplicar a tag.'));
     }
   }
 
@@ -131,7 +132,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
       initialDate: DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime.now().add(const Duration(days: 365)),
-      helpText: 'Nova data para as mensagens',
+      helpText: tr('Nova data para as anotações'),
     );
     if (picked == null || !mounted) return;
 
@@ -140,11 +141,11 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
           .read(conversationRepositoryProvider)
           .setMessageDateMany(_selectedIds, picked);
       if (!mounted) return;
-      _showSnack('Data alterada em ${_selectedIds.length} mensagens.');
+      _showSnack(tr('Data alterada em ${_selectedIds.length} anotações.'));
       _exitSelection();
     } catch (e) {
       debugPrint('Erro ao alterar data em lote: $e');
-      _showSnack('Não foi possível alterar a data.');
+      _showSnack(tr('Não foi possível alterar a data.'));
     }
   }
 
@@ -192,21 +193,21 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Excluir $count ${count == 1 ? 'mensagem' : 'mensagens'}?'),
+        title: Text('${tr('Excluir')} $count ${count == 1 ? tr('anotação') : tr('anotações')}?'),
         content: Text(
           containsEnvelope
-              ? 'Os itens dentro dos envelopes selecionados também serão '
-                    'excluídos. Essa ação não pode ser desfeita.'
-              : 'Essa ação não pode ser desfeita.',
+              ? tr('Os itens dentro dos envelopes selecionados também serão ') +
+                    tr('excluídos. Essa ação não pode ser desfeita.')
+              : tr('Essa ação não pode ser desfeita.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
+            child: Text(tr('Excluir')),
           ),
         ],
       ),
@@ -217,12 +218,12 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
       await repo.deleteMessagesMany(_selectedIds);
       if (!mounted) return;
       _showSnack(
-        '$count ${count == 1 ? 'mensagem excluída' : 'mensagens excluídas'}.',
+        '$count ${count == 1 ? tr('anotação excluída') : tr('anotações excluídas')}.',
       );
       _exitSelection();
     } catch (e) {
       debugPrint('Erro ao excluir em lote: $e');
-      _showSnack('Não foi possível excluir.');
+      _showSnack(tr('Não foi possível excluir.'));
     }
   }
 
@@ -261,7 +262,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
       ))
         t.id: t,
     };
-    // 6.9.3 — se o conjunto de mensagens mudou, o cache de hits fica velho.
+    // 6.9.3 — se o conjunto de anotações mudou, o cache de hits fica velho.
     // (Barato: `clear` só se a identidade da lista mudou.)
     ref.listen(messagesStreamProvider(widget.conversationId), (_, _) {
       _hitsCache.clear();
@@ -280,15 +281,15 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
             debugPrint('Falha ao carregar resultados da busca: $error');
             return AppStateView(
               icon: Icons.cloud_off_outlined,
-              title: 'Não foi possível carregar as mensagens',
-              message: 'Tente novamente.',
+              title: tr('Não foi possível carregar as anotações'),
+              message: tr('Tente novamente.'),
               isError: true,
               action: FilledButton.tonalIcon(
                 onPressed: () => ref.invalidate(
                   messagesStreamProvider(widget.conversationId),
                 ),
                 icon: const Icon(Icons.refresh),
-                label: const Text('Tentar novamente'),
+                label: Text(tr('Tentar novamente')),
               ),
             );
           },
@@ -301,15 +302,15 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
               return AppStateView(
                 icon: Icons.search_off,
                 title: _filter.isEmpty
-                    ? 'Nenhuma mensagem nesta conversa'
-                    : 'Nenhuma mensagem corresponde aos filtros',
+                    ? tr('Nenhuma anotação nesta nota')
+                    : tr('Nenhuma anotação corresponde aos filtros'),
                 message: _filter.isEmpty
-                    ? 'As mensagens desta conversa aparecerão aqui.'
+                    ? tr('As anotações desta nota aparecerão aqui.')
                     : null,
                 action: FilledButton.tonalIcon(
                   onPressed: _openFilters,
                   icon: const Icon(Icons.filter_alt_outlined),
-                  label: const Text('Ajustar filtros'),
+                  label: Text(tr('Ajustar filtros')),
                 ),
               );
             }
@@ -380,23 +381,23 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
 
   PreferredSizeWidget _buildNormalAppBar() {
     return AppBar(
-      title: const Text('Resultados'),
+      title: Text(tr('Resultados')),
       actions: [
         if (_rangeMode)
           IconButton(
             icon: const Icon(Icons.checklist),
-            tooltip: 'Selecionar',
+            tooltip: tr('Selecionar'),
             onPressed: () => setState(() => _selecting = true),
           ),
         IconButton(
           icon: const Icon(Icons.filter_alt_outlined),
-          tooltip: 'Filtros',
+          tooltip: tr('Filtros'),
           onPressed: _openFilters,
         ),
         if (!_filter.isEmpty)
           IconButton(
             icon: const Icon(Icons.filter_alt_off_outlined),
-            tooltip: 'Limpar filtros',
+            tooltip: tr('Limpar filtros'),
             onPressed: _clearFilters,
           ),
       ],
@@ -408,24 +409,24 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.close),
-        tooltip: 'Cancelar seleção',
+        tooltip: tr('Cancelar seleção'),
         onPressed: _exitSelection,
       ),
-      title: Text('$count selecionada${count == 1 ? '' : 's'}'),
+      title: Text(tr('$count selecionada${count == 1 ? '' : 's'}')),
       actions: [
         IconButton(
           icon: const Icon(Icons.label_outline),
-          tooltip: 'Definir tag',
+          tooltip: tr('Definir tag'),
           onPressed: count == 0 ? null : _pickTagForMany,
         ),
         IconButton(
           icon: const Icon(Icons.event_outlined),
-          tooltip: 'Editar data',
+          tooltip: tr('Editar data'),
           onPressed: count == 0 ? null : _pickDateForMany,
         ),
         IconButton(
           icon: const Icon(Icons.delete_outline),
-          tooltip: 'Excluir',
+          tooltip: tr('Excluir'),
           onPressed: count == 0 ? null : _deleteMany,
         ),
       ],
@@ -490,7 +491,7 @@ class _ResultTile extends StatelessWidget {
 
     final subtitleParts = <Widget>[
       highlightedText(
-        previewText.isEmpty ? '(sem texto)' : previewText,
+        previewText.isEmpty ? tr('(sem texto)') : previewText,
         previewStyle,
         highlight,
         maxLines: 2,
@@ -514,7 +515,7 @@ class _ResultTile extends StatelessWidget {
             ),
           if (hit.steps > 1)
             Text(
-              '${hit.steps} ocorrências',
+              tr('${hit.steps} ocorrências'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
         ],
@@ -524,7 +525,7 @@ class _ResultTile extends StatelessWidget {
     return ListTile(
       leading: leading,
       title: highlightedText(
-        previewText.isEmpty ? '(sem texto)' : previewText,
+        previewText.isEmpty ? tr('(sem texto)') : previewText,
         previewStyle.copyWith(fontWeight: FontWeight.w500),
         highlight,
         maxLines: 1,
@@ -538,8 +539,8 @@ class _ResultTile extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress,
       trailing: hit.matches.isEmpty
-          ? const Tooltip(
-              message: 'Casou pelo nome original do arquivo',
+          ? Tooltip(
+              message: tr('Casou pelo nome original do arquivo'),
               child: Icon(Icons.info_outline, size: 18),
             )
           : null,

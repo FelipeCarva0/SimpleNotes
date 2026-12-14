@@ -10,6 +10,7 @@ import '../storage/media_storage.dart';
 import '../utils/file_kind.dart';
 import '../utils/text_encoding.dart';
 import '../widgets/file_viewers.dart' show UnsupportedView;
+import '../l10n/translations.dart';
 
 /// Sprint 11 (RF15) — editor de texto/Markdown/código. Tela separada do
 /// visualizador (invariante 47). Salvar só troca os bytes e o tamanho
@@ -76,22 +77,22 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
   // ---------------------------------------------------------------
 
   Future<void> _load() async {
-    // Conversa protegida: rascunho só em memória (invariante 67, mesma
+    // Nota protegida: rascunho só em memória (invariante 67, mesma
     // regra da folha) — nada de texto puro em disco.
     final conv = await _repo.getById(widget.message.conversationId);
     _protected = conv?.protegidoPorSenha ?? false;
     if (!mounted) return;
     final path = widget.message.arquivoPath;
-    if (path == null) return _refuse('Arquivo indisponível.');
+    if (path == null) return _refuse(tr('Arquivo indisponível.'));
 
     final file = await _storage.resolve(path);
-    if (!await file.exists()) return _refuse('Arquivo indisponível.');
+    if (!await file.exists()) return _refuse(tr('Arquivo indisponível.'));
 
     // Checa o tamanho ANTES de ler tudo para a memória.
     if (await file.length() > kMaxEditBytes) {
       return _refuse(
-        'Arquivo maior que 1 MB: não pode ser editado aqui (salvar '
-        'poderia truncar o conteúdo).',
+        tr('Arquivo maior que 1 MB: não pode ser editado aqui (salvar ') +
+        tr('poderia truncar o conteúdo).'),
       );
     }
 
@@ -100,10 +101,10 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
     if (decoded == null) {
       return _refuse(switch (result.refusal!) {
         EditRefusal.tooLarge =>
-          'Arquivo maior que 1 MB: não pode ser editado aqui.',
-        EditRefusal.binary => 'O arquivo parece binário, não texto.',
+          tr('Arquivo maior que 1 MB: não pode ser editado aqui.'),
+        EditRefusal.binary => tr('O arquivo parece binário, não texto.'),
         EditRefusal.invalidUtf8 =>
-          'O arquivo não é UTF-8 válido; salvar poderia corrompê-lo.',
+          tr('O arquivo não é UTF-8 válido; salvar poderia corrompê-lo.'),
       });
     }
     if (!mounted) return;
@@ -112,7 +113,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
     _original = decoded.text;
     _controller.text = decoded.text;
 
-    // Rascunho pendente (ex.: conversa bloqueou no meio da edição).
+    // Rascunho pendente (ex.: nota bloqueou no meio da edição).
     final draft = await EditDraftStore.read(_id, allowDisk: !_protected);
     if (!mounted) return;
     if (draft != null && draft != _original) {
@@ -120,19 +121,19 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
         context: context,
         barrierDismissible: false,
         builder: (context) => AlertDialog(
-          title: const Text('Restaurar rascunho?'),
-          content: const Text(
-            'Há uma edição não salva deste arquivo. O arquivo original '
-            'continua intacto.',
+          title: Text(tr('Restaurar rascunho?')),
+          content: Text(
+            tr('Há uma edição não salva deste arquivo. O arquivo original ') +
+            tr('continua intacto.'),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Descartar'),
+              child: Text(tr('Descartar')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Restaurar'),
+              child: Text(tr('Restaurar')),
             ),
           ],
         ),
@@ -180,7 +181,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      // Grava já o que está na tela: se a conversa bloquear em background,
+      // Grava já o que está na tela: se a nota bloquear em background,
       // nada se perde (o arquivo original não é tocado).
       if (_dirty) {
         _debounce?.cancel();
@@ -197,7 +198,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
     }
   }
 
-  /// Mesma regra do FileViewerScreen (invariante 33): conversa protegida que
+  /// Mesma regra do FileViewerScreen (invariante 33): nota protegida que
   /// perdeu a chave => fecha até a Home. O rascunho já está em disco.
   Future<void> _checkLock() async {
     final conv = await _repo.getById(widget.message.conversationId);
@@ -229,7 +230,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Não foi possível salvar o arquivo.')),
+          SnackBar(content: Text(tr('Não foi possível salvar o arquivo.'))),
         );
     }
   }
@@ -238,20 +239,20 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Alterações não salvas'),
-        content: const Text('Deseja salvar as alterações neste arquivo?'),
+        title: Text(tr('Alterações não salvas')),
+        content: Text(tr('Deseja salvar as alterações neste arquivo?')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, 'keep'),
-            child: const Text('Continuar editando'),
+            child: Text(tr('Continuar editando')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'discard'),
-            child: const Text('Descartar'),
+            child: Text(tr('Descartar')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, 'save'),
-            child: const Text('Salvar'),
+            child: Text(tr('Salvar')),
           ),
         ],
       ),
@@ -274,7 +275,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
   Widget build(BuildContext context) {
     final title = widget.message.arquivoNomeExibicao ??
         widget.message.arquivoNomeOriginal ??
-        'Arquivo';
+        tr('Arquivo');
 
     return PopScope(
       canPop: !_dirty && !_saving,
@@ -284,7 +285,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text('Editar: $title', overflow: TextOverflow.ellipsis),
+          title: Text(tr('Editar: $title'), overflow: TextOverflow.ellipsis),
           actions: [
             if (_refusal == null && !_loading) ...[
               ValueListenableBuilder<UndoHistoryValue>(
@@ -294,12 +295,12 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
                   children: [
                     IconButton(
                       icon: const Icon(Icons.undo),
-                      tooltip: 'Desfazer',
+                      tooltip: tr('Desfazer'),
                       onPressed: v.canUndo ? _undo.undo : null,
                     ),
                     IconButton(
                       icon: const Icon(Icons.redo),
-                      tooltip: 'Refazer',
+                      tooltip: tr('Refazer'),
                       onPressed: v.canRedo ? _undo.redo : null,
                     ),
                   ],
@@ -313,7 +314,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.save_outlined),
-                tooltip: 'Salvar',
+                tooltip: tr('Salvar'),
                 onPressed: (_dirty && !_saving) ? _save : null,
               ),
             ],
@@ -341,16 +342,16 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: SegmentedButton<bool>(
               showSelectedIcon: false,
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: false,
                   icon: Icon(Icons.edit_outlined),
-                  label: Text('Editar'),
+                  label: Text(tr('Editar')),
                 ),
                 ButtonSegment(
                   value: true,
                   icon: Icon(Icons.visibility_outlined),
-                  label: Text('Visualizar'),
+                  label: Text(tr('Visualizar')),
                 ),
               ],
               selected: {_preview},

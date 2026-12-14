@@ -72,7 +72,7 @@ void main() {
   );
 
   test('keeps standalone marks when a conversation is deleted', () async {
-    final conversation = await conversations.create(titulo: 'Conversa');
+    final conversation = await conversations.create(titulo: 'Nota');
     final markId = await calendar.create(
       CalendarMarkDraft(
         title: 'Anotação pessoal',

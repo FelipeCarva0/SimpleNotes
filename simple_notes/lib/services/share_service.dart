@@ -24,7 +24,7 @@ import '../storage/media_storage.dart';
 ///   ou arquivo inválido), cai no fluxo comum e compartilha o próprio
 ///   `.folha`. Não há exportação em PDF: o projeto não tem dependência
 ///   de geração de PDF e a Sprint 25 não acrescenta dependência nova.
-/// - Junta os textos das mensagens (na ordem de `position`) e passa como
+/// - Junta os textos das anotações (na ordem de `position`) e passa como
 ///   `text` para o share. Cada app de destino decide o que fazer (legenda,
 ///   etc.).
 /// - `Share.shareXFiles` fora do `AppLockShield` — quem chama deve envolver

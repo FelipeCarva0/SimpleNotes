@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum AppThemeMode { system, light, dark }
@@ -14,6 +16,57 @@ enum ConversationListMode { list, grid, details }
 /// ([AppSettings.customPaletteColor]) como seed do tema.
 enum AppStyle { padrao, carvoak, personalizado }
 
+/// Idioma da interface: sistema segue o aparelho; os demais fixam
+/// português ou inglês.
+enum AppLanguage { system, portugues, english }
+
+/// Elementos que o estilo Personalizado deixa colorir um a um,
+/// só pela roda de cores.
+enum CustomStyleElement { fundo, texto, botao, balao, destaque }
+
+/// Um estilo personalizado salvo pelo usuário: nome + cor (ARGB)
+/// de cada elemento que ele mexeu. Elemento sem cor usa a cor
+/// derivada da base do tema. Vários estilos podem existir salvos,
+/// mas só um fica ativo por vez
+/// ([AppSettings.activeCustomStyleId]).
+class CustomStyle {
+  final String id;
+  final String name;
+  final Map<CustomStyleElement, int> colors;
+
+  const CustomStyle({required this.id, required this.name, this.colors = const {}});
+
+  CustomStyle copyWith({String? name, Map<CustomStyleElement, int>? colors}) {
+    return CustomStyle(id: id, name: name ?? this.name, colors: colors ?? this.colors);
+  }
+
+  CustomStyle withColor(CustomStyleElement element, int argb) {
+    return copyWith(colors: {...colors, element: argb});
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'colors': {for (final e in colors.entries) e.key.name: e.value},
+  };
+
+  static CustomStyle? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final name = raw['name'];
+    if (id is! String || name is! String) return null;
+    final colors = <CustomStyleElement, int>{};
+    final rawColors = raw['colors'];
+    if (rawColors is Map) {
+      for (final element in CustomStyleElement.values) {
+        final value = rawColors[element.name];
+        if (value is int) colors[element] = value;
+      }
+    }
+    return CustomStyle(id: id, name: name, colors: colors);
+  }
+}
+
 class AppSettings {
   final AppThemeMode themeMode;
   final int paletteIndex;
@@ -21,7 +74,7 @@ class AppSettings {
   final double fontScale;
   final ConversationViewMode conversationView;
 
-  /// Ocultar nome de foto, vídeo, folha e áudio: ligado, a conversa
+  /// Ocultar nome de foto, vídeo, folha e áudio: ligado, a nota
   /// não mostra o nome do arquivo (foto/vídeo/folha ficam só com a
   /// prévia ou o rótulo genérico no Caderno compacto; o áudio mostra
   /// a faixa de barrinhas no lugar do nome). O padrão é LIGADO:
@@ -30,7 +83,7 @@ class AppSettings {
   final bool hideMediaNames;
 
   /// Mídia em miniatura: ligado, foto, vídeo e folha aparecem com a
-  /// prévia na conversa (no Caderno, prévia grande no fluxo do
+  /// prévia na nota (no Caderno, prévia grande no fluxo do
   /// texto, visível sem abrir); desligado, foto e vídeo viram só o
   /// ícone do arquivo e a folha fica na miniatura pequena. Vale para
   /// os dois modos de visualização (Padrão e Caderno). O padrão é
@@ -45,6 +98,14 @@ class AppSettings {
   /// então cai para o seed das paletas fixas, sem quebrar.
   final int? customPaletteColor;
 
+  /// Idioma escolhido (padrão: seguir o sistema).
+  final AppLanguage language;
+
+  /// Estilos personalizados salvos; só o de
+  /// [activeCustomStyleId] está ativo.
+  final List<CustomStyle> customStyles;
+  final String? activeCustomStyleId;
+
   const AppSettings({
     this.themeMode = AppThemeMode.system,
     this.paletteIndex = 0,
@@ -57,7 +118,18 @@ class AppSettings {
     this.conversationListMode = ConversationListMode.list,
     this.appStyle = AppStyle.padrao,
     this.customPaletteColor,
+    this.language = AppLanguage.system,
+    this.customStyles = const [],
+    this.activeCustomStyleId,
   });
+
+  /// Estilo personalizado ativo, se houver um válido.
+  CustomStyle? get activeCustomStyle {
+    for (final style in customStyles) {
+      if (style.id == activeCustomStyleId) return style;
+    }
+    return customStyles.isEmpty ? null : customStyles.first;
+  }
 
   AppSettings copyWith({
     AppThemeMode? themeMode,
@@ -72,6 +144,10 @@ class AppSettings {
     AppStyle? appStyle,
     int? customPaletteColor,
     bool clearCustomPaletteColor = false,
+    AppLanguage? language,
+    List<CustomStyle>? customStyles,
+    String? activeCustomStyleId,
+    bool clearActiveCustomStyleId = false,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -87,6 +163,11 @@ class AppSettings {
       customPaletteColor: clearCustomPaletteColor
           ? null
           : (customPaletteColor ?? this.customPaletteColor),
+      language: language ?? this.language,
+      customStyles: customStyles ?? this.customStyles,
+      activeCustomStyleId: clearActiveCustomStyleId
+          ? null
+          : (activeCustomStyleId ?? this.activeCustomStyleId),
     );
   }
 }
@@ -103,9 +184,39 @@ class SettingsRepository {
   static const _conversationListModeKey = 'settings.conversationListMode';
   static const _appStyleKey = 'settings.appStyle';
   static const _customPaletteKey = 'settings.customPaletteColor';
+  static const _languageKey = 'settings.language';
+  static const _customStylesKey = 'settings.customStyles';
+  static const _activeCustomStyleKey = 'settings.activeCustomStyleId';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
+    final customPaletteColor = prefs.getInt(_customPaletteKey);
+    var customStyles = <CustomStyle>[];
+    final rawStyles = prefs.getString(_customStylesKey);
+    if (rawStyles != null) {
+      try {
+        final decoded = jsonDecode(rawStyles);
+        if (decoded is List) {
+          customStyles = decoded
+              .map(CustomStyle.fromJson)
+              .whereType<CustomStyle>()
+              .toList();
+        }
+      } catch (_) {
+        customStyles = <CustomStyle>[];
+      }
+    }
+    // Migração: a antiga cor personalizada única vira o botão do
+    // primeiro estilo salvo, para ninguém perder a cor escolhida.
+    if (customStyles.isEmpty && customPaletteColor != null) {
+      customStyles = [
+        CustomStyle(
+          id: 'migrado',
+          name: 'Meu estilo',
+          colors: {CustomStyleElement.botao: customPaletteColor},
+        ),
+      ];
+    }
     return AppSettings(
       themeMode: AppThemeMode.values[prefs.getInt(_themeModeKey) ?? 0],
       paletteIndex: prefs.getInt(_paletteKey) ?? 0,
@@ -123,7 +234,15 @@ class SettingsRepository {
         0,
         AppStyle.values.length - 1,
       )],
-      customPaletteColor: prefs.getInt(_customPaletteKey),
+      customPaletteColor: customPaletteColor,
+      language: AppLanguage.values[(prefs.getInt(_languageKey) ?? 0).clamp(
+        0,
+        AppLanguage.values.length - 1,
+      )],
+      customStyles: customStyles,
+      activeCustomStyleId:
+          prefs.getString(_activeCustomStyleKey) ??
+          (customStyles.isEmpty ? null : customStyles.first.id),
     );
   }
 
@@ -146,6 +265,19 @@ class SettingsRepository {
       await prefs.remove(_customPaletteKey);
     } else {
       await prefs.setInt(_customPaletteKey, settings.customPaletteColor!);
+    }
+    await prefs.setInt(_languageKey, settings.language.index);
+    await prefs.setString(
+      _customStylesKey,
+      jsonEncode(settings.customStyles.map((s) => s.toJson()).toList()),
+    );
+    if (settings.activeCustomStyleId == null) {
+      await prefs.remove(_activeCustomStyleKey);
+    } else {
+      await prefs.setString(
+        _activeCustomStyleKey,
+        settings.activeCustomStyleId!,
+      );
     }
   }
 }

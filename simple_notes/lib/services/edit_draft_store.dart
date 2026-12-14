@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 /// Sprint 11 (11.6) — rascunho de edição de arquivo. Nunca substitui o
 /// arquivo original (invariante 49); só é lido para oferecer "Restaurar".
 ///
-/// Mesma regra do rascunho da folha (invariante 67): em conversa
+/// Mesma regra do rascunho da folha (invariante 67): em nota
 /// protegida o rascunho fica só em memória, nunca em disco em texto
 /// puro — é justamente o conteúdo que a senha deveria proteger.
 class EditDraftStore {
@@ -65,7 +65,7 @@ class EditDraftStore {
     }
   }
 
-  /// Varre na abertura: apaga rascunhos de mensagens que não existem mais.
+  /// Varre na abertura: apaga rascunhos de anotações que não existem mais.
   static Future<void> sweep(
     Future<Set<String>> Function(List<String> ids) existing,
   ) async {

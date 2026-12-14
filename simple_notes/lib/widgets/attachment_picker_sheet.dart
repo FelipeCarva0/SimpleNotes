@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/translations.dart';
 
 enum AttachmentAction {
   camera,
@@ -27,21 +28,21 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _tile(context, Icons.photo_camera_outlined, 'Tirar foto',
+            _tile(context, Icons.photo_camera_outlined, tr('Tirar foto'),
                 AttachmentAction.camera),
             _tile(context, Icons.photo_library_outlined,
-                'Galeria (fotos e vídeos)', AttachmentAction.gallery),
-            _tile(context, Icons.videocam_outlined, 'Gravar vídeo',
+                tr('Galeria (fotos e vídeos)'), AttachmentAction.gallery),
+            _tile(context, Icons.videocam_outlined, tr('Gravar vídeo'),
                 AttachmentAction.video),
-            _tile(context, Icons.mic_none, 'Gravar áudio',
+            _tile(context, Icons.mic_none, tr('Gravar áudio'),
                 AttachmentAction.audioRecord),
             _tile(context, Icons.audiotrack_outlined,
-                'Áudio do dispositivo', AttachmentAction.audioFile),
+                tr('Áudio do dispositivo'), AttachmentAction.audioFile),
             _tile(context, Icons.insert_drive_file_outlined,
-                'Documentos', AttachmentAction.document),
-            _tile(context, Icons.note_add_outlined, 'Criar documento',
+                tr('Documentos'), AttachmentAction.document),
+            _tile(context, Icons.note_add_outlined, tr('Criar documento'),
                 AttachmentAction.createDocument),
-            _tile(context, Icons.draw_outlined, 'Criar folha',
+            _tile(context, Icons.draw_outlined, tr('Criar folha'),
                 AttachmentAction.createFolha),
           ],
         ),

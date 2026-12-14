@@ -70,7 +70,7 @@ void main() {
     repo.lockConversation(conversation.id);
 
     // A chave guardada no cofre biométrico antes da troca não pode
-    // desbloquear (era a corrupção silenciosa: mensagens novas cifradas
+    // desbloquear (era a corrupção silenciosa: anotações novas cifradas
     // com a chave antiga).
     expect(await repo.unlockWithKey(conversation.id, oldKey), isFalse);
     expect(repo.isUnlocked(conversation.id), isFalse);
@@ -85,7 +85,7 @@ void main() {
     expect(repo.isUnlocked(conversation.id), isTrue);
   });
 
-  test('rascunho de conversa protegida é cifrado no banco', () async {
+  test('rascunho de nota protegida é cifrado no banco', () async {
     final conversation = await repo.create(titulo: 'Protegida');
     await repo.saveDraft(conversation.id, 'texto do rascunho');
     await repo.protectConversation(conversation.id, 'senha123');

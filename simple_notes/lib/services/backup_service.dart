@@ -200,9 +200,9 @@ class BackupService {
     required bool Function() isCancelled,
   }) async {
     final conv = await repo.getConversationRowRaw(conversationId);
-    if (conv == null) throw StateError('A conversa não existe mais.');
+    if (conv == null) throw StateError('A nota não existe mais.');
     if (conv.protegidoPorSenha && !repo.isUnlocked(conversationId)) {
-      throw StateError('Desbloqueie a conversa antes de fazer o backup.');
+      throw StateError('Desbloqueie a nota antes de fazer o backup.');
     }
 
     final tags = await repo.getTagRowsRaw(conversationId);
@@ -251,7 +251,7 @@ class BackupService {
     final sessionId = _uuid.v4();
     final sessionDir = Directory(p.join(base.path, _shareTmp, sessionId));
     await sessionDir.create(recursive: true);
-    final zipFile = File(p.join(sessionDir.path, 'conversa.zip'));
+    final zipFile = File(p.join(sessionDir.path, 'nota.zip'));
 
     final zipNameByMessageId = {
       for (final entry in mediaEntries) entry.$1.id: entry.$2,
@@ -362,7 +362,7 @@ class BackupService {
         () => SharePlus.instance.share(
           ShareParams(
             files: [XFile(zipFile.path, mimeType: 'application/zip')],
-            text: 'Backup da conversa',
+            text: 'Backup da nota',
           ),
         ),
       );
@@ -510,7 +510,7 @@ class BackupService {
 
       onProgress(
         BackupRestoreProgress(
-          message: 'Gravando conversa e copiando mídia...',
+          message: 'Gravando nota e copiando mídia...',
           total: extractedMedia.length,
         ),
       );

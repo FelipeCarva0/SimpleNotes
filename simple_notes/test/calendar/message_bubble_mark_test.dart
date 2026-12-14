@@ -15,7 +15,7 @@ void main() {
       conversationId: 'conversation-id',
       position: 0,
       tipo: MessageType.texto,
-      conteudoTexto: 'Mensagem marcada',
+      conteudoTexto: 'Anotação marcada',
       data: DateTime(2026),
     );
 

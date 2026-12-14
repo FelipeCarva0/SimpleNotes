@@ -5,6 +5,7 @@ import '../providers/tag_providers.dart';
 import '../utils/tag_colors.dart';
 import 'tag_chip.dart';
 import 'tag_editor_dialog.dart';
+import '../l10n/translations.dart';
 
 /// Resultado do sheet de tag em lote.
 ///
@@ -21,7 +22,7 @@ class TagChoice {
   const TagChoice.set(String id) : this._(id, false);
 }
 
-/// RF04/4.6 — define (ou remove) a Tag de várias Mensagens de uma vez.
+/// RF04/4.6 — define (ou remove) a Tag de várias Anotações de uma vez.
 /// Devolve um [TagChoice] ou null se fechado.
 Future<TagChoice?> showTagPickerManySheet(
   BuildContext context, {
@@ -62,7 +63,7 @@ class _TagPickerManySheet extends ConsumerWidget {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
-          content: Text('Já existia a tag "${created.nome}"; ela foi reutilizada.'),
+          content: Text(tr('Já existia a tag "${created.nome}"; ela foi reutilizada.')),
         ));
     }
     nav.pop<TagChoice>(TagChoice.set(created.id));
@@ -83,7 +84,7 @@ class _TagPickerManySheet extends ConsumerWidget {
           ),
           error: (e, _) => Padding(
             padding: const EdgeInsets.all(16),
-            child: const Text('Não foi possível carregar as tags.'),
+            child: Text(tr('Não foi possível carregar as tags.')),
           ),
           data: (tags) => _content(context, ref, tags),
         ),
@@ -99,16 +100,16 @@ class _TagPickerManySheet extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Text(
-            'Tag para $count ${count == 1 ? 'mensagem' : 'mensagens'}',
+            'Tag para $count ${count == 1 ? tr('anotação') : tr('anotações')}',
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
         const Divider(height: 1),
         Flexible(
           child: tags.isEmpty
-              ? const Padding(
+              ? Padding(
                   padding: EdgeInsets.all(16),
-                  child: Text('Nenhuma tag ainda. Crie a primeira abaixo.'),
+                  child: Text(tr('Nenhuma tag ainda. Crie a primeira abaixo.')),
                 )
               : ListView(
                   shrinkWrap: true,
@@ -136,12 +137,12 @@ class _TagPickerManySheet extends ConsumerWidget {
         const Divider(height: 1),
         ListTile(
           leading: const Icon(Icons.add),
-          title: const Text('Nova tag'),
+          title: Text(tr('Nova tag')),
           onTap: () => _newTag(context, ref, tags),
         ),
         ListTile(
           leading: const Icon(Icons.label_off_outlined),
-          title: const Text('Sem tag'),
+          title: Text(tr('Sem tag')),
           onTap: () => Navigator.pop<TagChoice>(
             context,
             const TagChoice.clear(),

@@ -5,8 +5,9 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 
+import '../l10n/translations.dart';
 import 'biometric_storage_keys.dart';
-/// Sprint 8 — porta biométrica para conversas protegidas por senha.
+/// Sprint 8 — porta biométrica para notas protegidas por senha.
 ///
 /// Modelo (Estratégia A):
 /// - A chave derivada por senha (32 bytes) **já existe** em memória quando
@@ -51,7 +52,7 @@ class BiometricUnlock {
     }
   }
 
-  /// True se há chave guardada para esta conversa. Leitura direta ao
+  /// True se há chave guardada para esta nota. Leitura direta ao
   /// secure storage (não exige biometria para checar existência).
   Future<bool> hasEnrollment(String conversationId) async {
     try {
@@ -68,7 +69,7 @@ class BiometricUnlock {
   // Ativar / desativar
   // -------------------------------------------------------------------
 
-  /// Ativa a biometria para a conversa. Exige autenticação biométrica
+  /// Ativa a biometria para a nota. Exige autenticação biométrica
   /// **agora** (o usuário precisa provar que é ele antes de guardar a
   /// chave). [key] é a chave derivada da senha já desbloqueada.
   ///
@@ -78,7 +79,7 @@ class BiometricUnlock {
     required List<int> key,
   }) async {
     final ok = await _authenticate(
-      reason: 'Ativar desbloqueio por biometria',
+      reason: tr('Ativar desbloqueio por biometria'),
     );
     if (!ok) return false;
 
@@ -121,7 +122,7 @@ class BiometricUnlock {
     }
   }
 
-  /// Desativa a biometria da conversa. Só apaga o cofre paralelo; não
+  /// Desativa a biometria da nota. Só apaga o cofre paralelo; não
   /// toca em `senhaHash`/`salt`/`protegidoPorSenha` nem recifra nada.
   Future<void> disable(String conversationId) async {
     try {
@@ -158,7 +159,7 @@ class BiometricUnlock {
     if (!await hasEnrollment(conversationId)) return null;
 
     final ok = await _authenticate(
-      reason: 'Desbloquear conversa',
+      reason: tr('Desbloquear nota'),
     );
     if (!ok) return null;
 

@@ -242,9 +242,9 @@ class AttachmentService {
     return File(p.join(dir.path, 'pending_capture.txt'));
   }
 
-  /// Grava em qual Conversa a captura foi pedida, ANTES de abrir a câmera.
+  /// Grava em qual Nota a captura foi pedida, ANTES de abrir a câmera.
   /// O Android pode encerrar e recriar o processo durante a captura; esse ID
-  /// é o vínculo necessário para salvar o resultado na conversa original.
+  /// é o vínculo necessário para salvar o resultado na nota original.
   Future<void> markPendingCapture(
     String conversationId, {
     String? envelopeId,

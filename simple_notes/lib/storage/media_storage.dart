@@ -103,7 +103,7 @@ class MediaStorage {
     await deleteThumbnail(relativePath);
   }
 
-  /// Apaga a pasta inteira de mídia de uma Conversa (usado ao excluí-la).
+  /// Apaga a pasta inteira de mídia de uma Nota (usado ao excluí-la).
   Future<void> deleteConversationFolder(String conversationId) async {
     final dir = Directory(await _absolute(p.join(_rootFolder, conversationId)));
     if (await dir.exists()) {

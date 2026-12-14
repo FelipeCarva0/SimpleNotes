@@ -2,7 +2,7 @@ import '../repositories/settings_repository.dart';
 
 /// Sprint 21 (RF25) — resolução das preferências de visualização.
 ///
-/// A escolha da conversa sobrepõe a global; sem escolha na conversa,
+/// A escolha da nota sobrepõe a global; sem escolha na nota,
 /// vale a global; sem global, vale o padrão.
 ///
 /// Valores persistidos em `Conversations` (schema v7):

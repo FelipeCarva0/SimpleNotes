@@ -61,7 +61,7 @@ void main() {
     expect(loaded.fontScale, 1);
     expect(loaded.conversationView, ConversationViewMode.standard);
     // "Ocultar nome de foto, vídeo, folha e áudio" nasce LIGADO:
-    // instalação nova não mostra nome de arquivo na conversa.
+    // instalação nova não mostra nome de arquivo na nota.
     expect(loaded.hideMediaNames, isTrue);
     // "Mídia em miniatura" nasce ligado: o Padrão continua como
     // sempre foi e o Caderno mostra a prévia grande.

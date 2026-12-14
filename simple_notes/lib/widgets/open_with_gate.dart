@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../screens/file_viewer_screen.dart';
 import '../services/open_with_receiver.dart';
+import '../l10n/translations.dart';
 
 /// "Abrir com": recebe um ACTION_VIEW de outro app e abre o arquivo no
 /// visualizador interno (sem salvar). Envolve a Home em `app.dart`.
@@ -42,7 +43,7 @@ class _OpenWithGateState extends State<OpenWithGate> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Não foi possível abrir o arquivo.')),
+          SnackBar(content: Text(tr('Não foi possível abrir o arquivo.'))),
         );
       return;
     }

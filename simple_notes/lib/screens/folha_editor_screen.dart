@@ -19,6 +19,7 @@ import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../repositories/new_message.dart';
 import '../widgets/color_wheel.dart';
+import '../l10n/translations.dart';
 
 /// Ponto único de entrada para abrir uma folha existente no editor.
 /// Devolve true se a folha foi salva (para quem abriu atualizar a
@@ -126,13 +127,13 @@ class _TextEditDialogState extends State<_TextEditDialog> {
               autofocus: true,
               minLines: 3,
               maxLines: 5,
-              decoration: const InputDecoration(
-                hintText: 'Escreva o texto da caixa',
+              decoration: InputDecoration(
+                hintText: tr('Escreva o texto da caixa'),
                 border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),
-            Text('Tamanho da fonte: ${_fontSize.round()}'),
+            Text(tr('Tamanho da fonte: ${_fontSize.round()}')),
             Slider(
               value: _fontSize,
               min: 12,
@@ -142,7 +143,7 @@ class _TextEditDialogState extends State<_TextEditDialog> {
               onChanged: (v) => setState(() => _fontSize = v),
             ),
             const SizedBox(height: 8),
-            const Text('Cor'),
+            Text(tr('Cor')),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -179,7 +180,7 @@ class _TextEditDialogState extends State<_TextEditDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(
@@ -190,7 +191,7 @@ class _TextEditDialogState extends State<_TextEditDialog> {
               color: _color,
             ),
           ),
-          child: const Text('Salvar'),
+          child: Text(tr('Salvar')),
         ),
       ],
     );
@@ -301,17 +302,17 @@ bool _pointInPolygon(ui.Offset point, List<ui.Offset> polygon) {
 /// O `Clipboard` do Flutter só trata texto. Ver o comentário em
 /// [_insertImageFromGallery], o ponto de entrada quando (e se) aprovado.
 ///
-/// Rascunho recuperável (como `EditDraftStore`): em conversa protegida,
+/// Rascunho recuperável (como `EditDraftStore`): em nota protegida,
 /// **só em memória** (invariante 67); fora dela, também em disco
 /// (manifesto + imagens).
 ///
 /// Bloqueio em segundo plano: como o `FileEditorScreen`, ao voltar do
-/// background com a conversa protegida bloqueada, fecha até a Home
+/// background com a nota protegida bloqueada, fecha até a Home
 /// (o rascunho em memória já foi guardado no `paused`).
 ///
 /// Salvar:
-/// - folha nova → cria a mensagem via `appendMessages` (cifra metadados
-///   em conversa protegida; bytes em claro, D7);
+/// - folha nova → cria a anotação via `appendMessages` (cifra metadados
+///   em nota protegida; bytes em claro, D7);
 /// - folha existente → sobrescrita atômica via `updateAttachmentContent`
 ///   (mesmo caminho da edição de texto da Sprint 11).
 /// Nos dois casos, gera a miniatura em `media_thumbs` (a sobrescrita
@@ -382,7 +383,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final picked = await showColorWheelDialog(
       context,
       initialColor: Color(_doc.backgroundColor),
-      title: 'Cor do fundo do papel',
+      title: tr('Cor do fundo do papel'),
     );
     if (picked == null || !mounted) return;
     final color = picked.toARGB32();
@@ -495,11 +496,11 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
 
       if (widget.message != null) {
         final path = widget.message!.arquivoPath;
-        if (path == null) throw const FormatException('Folha sem arquivo.');
+        if (path == null) throw FormatException(tr('Folha sem arquivo.'));
         final storage = ref.read(mediaStorageProvider);
         final file = await storage.resolve(path);
         if (!await file.exists()) {
-          throw const FormatException('Arquivo da folha indisponível.');
+          throw FormatException(tr('Arquivo da folha indisponível.'));
         }
         final bytes = await file.readAsBytes();
         final archive = decodeFolhaArchive(bytes);
@@ -507,7 +508,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         _imageBytes = Map.of(archive.images);
         await _decodeImagesForCurrentDoc();
       } else {
-        // Rascunho recuperável (disco só fora de conversa protegida).
+        // Rascunho recuperável (disco só fora de nota protegida).
         final draft = await FolhaDraftStore.readWithImages(
           _draftKey,
           allowDisk: !_protected,
@@ -520,7 +521,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       }
     } catch (e) {
       debugPrint('FolhaEditorScreen._load: $e');
-      _loadError = 'Não foi possível abrir a folha.';
+      _loadError = tr('Não foi possível abrir a folha.');
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -548,7 +549,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     if (missing.isNotEmpty) {
       debugPrint(
         'FolhaEditorScreen: ${missing.length} imagem(ns) sem bytes '
-        'válidos; removida(s).',
+        '${tr('válidos; removida(s).')}',
       );
       _doc = _doc.copyWith(
         images: _doc.images.where((i) => !missing.contains(i.id)).toList(),
@@ -565,7 +566,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      // Guarda o rascunho já: se a conversa bloquear em background,
+      // Guarda o rascunho já: se a nota bloquear em background,
       // nada se perde (o arquivo original não é tocado).
       if (_dirty) _saveDraftNow();
     } else if (state == AppLifecycleState.resumed) {
@@ -573,7 +574,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     }
   }
 
-  /// Mesma regra do FileViewerScreen/FileEditorScreen: conversa
+  /// Mesma regra do FileViewerScreen/FileEditorScreen: nota
   /// protegida que perdeu a chave => fecha até a Home.
   Future<void> _checkLock() async {
     final repo = ref.read(conversationRepositoryProvider);
@@ -1249,7 +1250,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       initialText: '',
       initialFontSize: 24,
       initialColor: _color,
-      title: 'Nova caixa de texto',
+      title: tr('Nova caixa de texto'),
     );
     if (result == null || result.text.trim().isEmpty) return;
     if (!mounted) return;
@@ -1289,7 +1290,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       initialText: box.text,
       initialFontSize: box.fontSize,
       initialColor: box.color,
-      title: 'Editar texto',
+      title: tr('Editar texto'),
     );
     if (result == null) return;
     _history.push(_doc);
@@ -1367,7 +1368,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Não foi possível abrir a galeria.')),
+          SnackBar(content: Text(tr('Não foi possível abrir a galeria.'))),
         );
       return;
     }
@@ -1376,7 +1377,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       final raw = await File(picked.path).readAsBytes();
       final resized = await downscaleImageBytes(raw);
       final decoded = await decodeFolhaImage(resized);
-      if (decoded == null) throw const FormatException('Imagem inválida.');
+      if (decoded == null) throw FormatException(tr('Imagem inválida.'));
       final downscaled = !identical(resized, raw);
       final fileName =
           'img_${_uuid.v4()}${_imageExtension(picked.path, downscaled)}';
@@ -1418,7 +1419,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Não foi possível inserir a imagem.')),
+          SnackBar(content: Text(tr('Não foi possível inserir a imagem.'))),
         );
     }
   }
@@ -1455,7 +1456,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       FolhaDraftStore.save(
         _draftKey,
         _doc.toManifestString(),
-        // Invariante 67: nunca em disco em conversa protegida.
+        // Invariante 67: nunca em disco em nota protegida.
         persistToDisk: !_protected,
         images: _imageBytes,
       ),
@@ -1493,7 +1494,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Desenhe algo antes de salvar.')),
+          SnackBar(content: Text(tr('Desenhe algo antes de salvar.'))),
         );
       return;
     }
@@ -1503,7 +1504,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       final bytes = encodeFolhaFile(_doc, images: _imageBytes);
       final repo = ref.read(conversationRepositoryProvider);
       if (widget.message == null) {
-        // Folha nova: cria a mensagem via appendMessages.
+        // Folha nova: cria a anotação via appendMessages.
         final tmpDir = await getTemporaryDirectory();
         final tmp = File(
           p.join(tmpDir.path, '${_uuid.v4()}.$folhaExtension'),
@@ -1547,7 +1548,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Não foi possível salvar a folha.')),
+          SnackBar(content: Text(tr('Não foi possível salvar a folha.'))),
         );
     }
   }
@@ -1560,20 +1561,20 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Alterações não salvas'),
-        content: const Text('Deseja salvar as alterações nesta folha?'),
+        title: Text(tr('Alterações não salvas')),
+        content: Text(tr('Deseja salvar as alterações nesta folha?')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, 'keep'),
-            child: const Text('Continuar editando'),
+            child: Text(tr('Continuar editando')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'discard'),
-            child: const Text('Descartar'),
+            child: Text(tr('Descartar')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, 'save'),
-            child: const Text('Salvar'),
+            child: Text(tr('Salvar')),
           ),
         ],
       ),
@@ -1624,7 +1625,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.message?.arquivoNomeExibicao ?? 'Nova folha';
+    final title = widget.message?.arquivoNomeExibicao ?? tr('Nova folha');
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -1637,12 +1638,12 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
           actions: [
             IconButton(
               icon: const Icon(Icons.undo),
-              tooltip: 'Desfazer',
+              tooltip: tr('Desfazer'),
               onPressed: _history.canUndo ? _undo : null,
             ),
             IconButton(
               icon: const Icon(Icons.redo),
-              tooltip: 'Refazer',
+              tooltip: tr('Refazer'),
               onPressed: _history.canRedo ? _redo : null,
             ),
             IconButton(
@@ -1653,7 +1654,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.check),
-              tooltip: 'Salvar',
+              tooltip: tr('Salvar'),
               onPressed: _saving ? null : _save,
             ),
           ],
@@ -1785,7 +1786,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
-              count == 1 ? '1 selecionado' : '$count selecionados',
+              count == 1 ? tr('1 selecionado') : '$count selecionados',
               style: const TextStyle(fontSize: 12.5),
             ),
             const SizedBox(width: 4),
@@ -1803,25 +1804,25 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                 style: compact,
                 onPressed: _editSelectedText,
                 icon: const Icon(Icons.edit_outlined, size: 16),
-                label: const Text('Editar'),
+                label: Text(tr('Editar')),
               ),
             TextButton.icon(
               style: compact,
               onPressed: _bringSelectionToFront,
               icon: const Icon(Icons.arrow_upward, size: 16),
-              label: const Text('P/ frente'),
+              label: Text(tr('P/ frente')),
             ),
             TextButton.icon(
               style: compact,
               onPressed: _sendSelectionToBack,
               icon: const Icon(Icons.arrow_downward, size: 16),
-              label: const Text('P/ trás'),
+              label: Text(tr('P/ trás')),
             ),
             TextButton.icon(
               style: compact,
               onPressed: _deleteSelection,
               icon: const Icon(Icons.delete_outline, size: 16),
-              label: const Text('Excluir'),
+              label: Text(tr('Excluir')),
             ),
           ],
         ),
@@ -1845,11 +1846,11 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _toolButton(Icons.draw_outlined, 'Desenhar', _FolhaTool.pen),
-                _toolButton(Icons.cleaning_services_outlined, 'Borracha', _FolhaTool.eraser),
-                _toolButton(Icons.pan_tool_outlined, 'Mover', _FolhaTool.pan),
-                _toolButton(Icons.touch_app, 'Selecionar', _FolhaTool.select),
-                _toolButton(Icons.text_fields, 'Texto', _FolhaTool.text),
+                _toolButton(Icons.draw_outlined, tr('Desenhar'), _FolhaTool.pen),
+                _toolButton(Icons.cleaning_services_outlined, tr('Borracha'), _FolhaTool.eraser),
+                _toolButton(Icons.pan_tool_outlined, tr('Mover'), _FolhaTool.pan),
+                _toolButton(Icons.touch_app, tr('Selecionar'), _FolhaTool.select),
+                _toolButton(Icons.text_fields, tr('Texto'), _FolhaTool.text),
                 _imageButton(),
               ],
             ),
@@ -1861,16 +1862,16 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
           if (_tool == _FolhaTool.eraser) ...[
             const SizedBox(height: 8),
             SegmentedButton<_EraserMode>(
-              segments: const [
+              segments: [
                 ButtonSegment<_EraserMode>(
                   value: _EraserMode.partial,
                   icon: Icon(Icons.blur_linear),
-                  label: Text('Só a parte'),
+                  label: Text(tr('Só a parte')),
                 ),
                 ButtonSegment<_EraserMode>(
                   value: _EraserMode.whole,
                   icon: Icon(Icons.delete_outline),
-                  label: Text('Tudo'),
+                  label: Text(tr('Tudo')),
                 ),
               ],
               selected: {_eraserMode},
@@ -1972,7 +1973,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                       border: Border.all(color: scheme.outlineVariant),
                     ),
                   ),
-                  label: const Text('Fundo'),
+                  label: Text(tr('Fundo')),
                 ),
               ],
             ),
@@ -1984,7 +1985,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             children: [
               const Icon(Icons.line_weight, size: 20),
               const SizedBox(width: 6),
-              const Text('Espessura'),
+              Text(tr('Espessura')),
               const SizedBox(width: 8),
               SizedBox(
                 width: 28,
@@ -2061,7 +2062,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       child: FilledButton.tonalIcon(
         onPressed: _insertImageFromGallery,
         icon: const Icon(Icons.image_outlined),
-        label: const Text('Imagem'),
+        label: Text(tr('Imagem')),
       ),
     );
   }

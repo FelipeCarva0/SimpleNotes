@@ -6,19 +6,20 @@ import '../providers/security_providers.dart';
 import '../security/unlock_flow.dart';
 import '../utils/text_normalize.dart';
 import '../widgets/app_state_view.dart';
+import '../l10n/translations.dart';
 
-/// Sprint 7 (7.4) — escolha da Conversa de destino para encaminhar (e,
+/// Sprint 7 (7.4) — escolha da Nota de destino para encaminhar (e,
 /// no bloco 7.6, para receber compartilhamento externo).
 ///
 /// Sprint 8: a desbloqueio de destino protegido passa pelo
 /// `runUnlockFlow` (biometria primeiro se houver). Sem diálogo próprio
 /// de senha.
 class DestinationPickerScreen extends ConsumerStatefulWidget {
-  /// Conversa que NÃO deve ser escolhida (normalmente a de origem).
+  /// Nota que NÃO deve ser escolhida (normalmente a de origem).
   final String? disabledConversationId;
 
   /// Título da tela. Default: "Encaminhar para".
-  final String title;
+  final String? title;
 
   /// Texto de apoio abaixo do título. Opcional.
   final String? subtitle;
@@ -26,7 +27,7 @@ class DestinationPickerScreen extends ConsumerStatefulWidget {
   const DestinationPickerScreen({
     super.key,
     this.disabledConversationId,
-    this.title = 'Encaminhar para',
+    this.title,
     this.subtitle,
   });
 
@@ -58,20 +59,20 @@ class _DestinationPickerScreenState
     final titulo = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Nova conversa'),
+        title: Text(tr('Nova nota')),
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'Título'),
+          decoration: InputDecoration(hintText: tr('Título')),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Criar'),
+            child: Text(tr('Criar')),
           ),
         ],
       ),
@@ -122,7 +123,7 @@ class _DestinationPickerScreenState
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        title: Text((widget.title ?? tr('Encaminhar para'))),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(56),
           child: Padding(
@@ -131,7 +132,7 @@ class _DestinationPickerScreenState
               controller: _searchController,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: 'Buscar conversa',
+                hintText: tr('Buscar nota'),
                 prefixIcon: const Icon(Icons.search),
                 isDense: true,
                 border: const OutlineInputBorder(),
@@ -152,7 +153,7 @@ class _DestinationPickerScreenState
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
-            tooltip: 'Nova conversa',
+            tooltip: tr('Nova nota'),
             onPressed: _createAndPick,
           ),
         ],
@@ -174,17 +175,17 @@ class _DestinationPickerScreenState
             child: conversationsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (error, _) {
-                debugPrint('Falha ao carregar conversas de destino: $error');
+                debugPrint('Falha ao carregar notas de destino: $error');
                 return AppStateView(
                   icon: Icons.cloud_off_outlined,
-                  title: 'Não foi possível carregar as conversas',
-                  message: 'Tente novamente.',
+                  title: tr('Não foi possível carregar as notas'),
+                  message: tr('Tente novamente.'),
                   isError: true,
                   action: FilledButton.tonalIcon(
                     onPressed: () =>
                         ref.invalidate(conversationsStreamProvider),
                     icon: const Icon(Icons.refresh),
-                    label: const Text('Tentar novamente'),
+                    label: Text(tr('Tentar novamente')),
                   ),
                 );
               },
@@ -194,16 +195,16 @@ class _DestinationPickerScreenState
                   return AppStateView(
                     icon: all.isEmpty ? Icons.forum_outlined : Icons.search_off,
                     title: all.isEmpty
-                        ? 'Nenhuma conversa disponível'
-                        : 'Nenhuma conversa encontrada',
+                        ? tr('Nenhuma nota disponível')
+                        : tr('Nenhuma nota encontrada'),
                     message: all.isEmpty
-                        ? 'Crie uma conversa para usá-la como destino.'
-                        : 'Tente buscar por outro título.',
+                        ? tr('Crie uma nota para usá-la como destino.')
+                        : tr('Tente buscar por outro título.'),
                     action: all.isEmpty
                         ? FilledButton.icon(
                             onPressed: _createAndPick,
                             icon: const Icon(Icons.add),
-                            label: const Text('Criar conversa'),
+                            label: Text(tr('Criar nota')),
                           )
                         : _query.isEmpty
                         ? null
@@ -213,7 +214,7 @@ class _DestinationPickerScreenState
                               setState(() => _query = '');
                             },
                             icon: const Icon(Icons.close),
-                            label: const Text('Limpar busca'),
+                            label: Text(tr('Limpar busca')),
                           ),
                   );
                 }
@@ -233,9 +234,9 @@ class _DestinationPickerScreenState
                       ),
                       title: Text(c.titulo),
                       subtitle: disabled
-                          ? const Text('Conversa de origem')
+                          ? Text(tr('Nota de origem'))
                           : protected
-                              ? const Text('Protegida por senha')
+                              ? Text(tr('Protegida por senha'))
                               : null,
                       onTap: disabled ? null : () => _pick(c),
                     );
@@ -307,7 +308,7 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
         widget.sourceProtected && !widget.destinationProtected;
 
     return AlertDialog(
-      title: Text('Encaminhar $n ${n == 1 ? 'mensagem' : 'mensagens'}'),
+      title: Text('${tr('Encaminhar')} $n ${n == 1 ? tr('anotação') : tr('anotações')}'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -318,9 +319,9 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
               onChanged: (v) => setState(() => _keepDate = v ?? false),
               // ITEM 5 — ícone identificador à esquerda.
               secondary: const Icon(Icons.event_outlined),
-              title: const Text('Manter data original'),
-              subtitle: const Text(
-                'Desligado: as mensagens recebem a data de hoje.',
+              title: Text(tr('Manter data original')),
+              subtitle: Text(
+                tr('Desligado: as anotações recebem a data de hoje.'),
               ),
               contentPadding: EdgeInsets.zero,
             ),
@@ -328,9 +329,9 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
               value: _carryTag,
               onChanged: (v) => setState(() => _carryTag = v ?? false),
               secondary: const Icon(Icons.label_outline),
-              title: const Text('Levar tag'),
-              subtitle: const Text(
-                'Recria a tag da origem no destino (nome + cor).',
+              title: Text(tr('Levar tag')),
+              subtitle: Text(
+                tr('Recria a tag da origem no destino (nome + cor).'),
               ),
               contentPadding: EdgeInsets.zero,
             ),
@@ -351,8 +352,8 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Os nomes e textos ficarão sem criptografia na '
-                        'conversa de destino.',
+                        tr('Os nomes e textos ficarão sem criptografia na ') +
+                        tr('nota de destino.'),
                         style: TextStyle(
                           color: Theme.of(
                             context,
@@ -370,7 +371,7 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(
@@ -380,7 +381,7 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
               carryTag: _carryTag,
             ),
           ),
-          child: const Text('Encaminhar'),
+          child: Text(tr('Encaminhar')),
         ),
       ],
     );

@@ -10,7 +10,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.text('Arquivo'), findsOneWidget);
+    expect(find.text('Envelo Notes'), findsOneWidget);
     expect(find.text('Notas'), findsOneWidget);
 
     await tester.tap(find.text('Calendário'));
@@ -23,6 +23,6 @@ void main() {
 
     await tester.tap(find.text('Notas'));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Arquivo'), findsOneWidget);
+    expect(find.text('Envelo Notes'), findsOneWidget);
   });
 }

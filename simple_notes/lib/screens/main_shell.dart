@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'calendar_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
+import '../l10n/translations.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -41,21 +42,21 @@ class _MainShellState extends State<MainShell> {
           _index = index;
           _visited.add(index);
         }),
-        destinations: const [
+        destinations: [
           NavigationDestination(
             icon: Icon(Icons.calendar_month_outlined),
             selectedIcon: Icon(Icons.calendar_month),
-            label: 'Calendário',
+            label: tr('Calendário'),
           ),
           NavigationDestination(
             icon: Icon(Icons.chat_bubble_outline),
             selectedIcon: Icon(Icons.chat_bubble),
-            label: 'Notas',
+            label: tr('Notas'),
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person),
-            label: 'Eu',
+            label: tr('Eu'),
           ),
         ],
       ),

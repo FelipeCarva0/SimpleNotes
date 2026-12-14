@@ -1,7 +1,7 @@
-# Simple Notes
+# Envelo Notes
 
-**Simple Notes** é um aplicativo Flutter para guardar textos, arquivos e lembretes
-em conversas organizadas. O conteúdo é armazenado localmente e o aplicativo
+**Envelo Notes** é um aplicativo Flutter para guardar textos, arquivos e lembretes
+em notas organizadas. O conteúdo é armazenado localmente e o aplicativo
 foi pensado para funcionar offline, sem depender de uma conta ou de serviços
 em nuvem.
 
@@ -9,18 +9,18 @@ O nome do pacote Flutter e do diretório do aplicativo é `simple_notes`.
 
 ## Funcionalidades
 
-- Crie conversas com mensagens de texto, fotos, vídeos, áudios e documentos.
+- Crie notas com mensagens de texto, fotos, vídeos, áudios e documentos.
 - Organize mensagens com tags, envelopes aninhados e datas editáveis.
-- Pesquise dentro de uma conversa por texto, data, tipo de arquivo e tag.
+- Pesquise dentro de uma nota por texto, data, tipo de arquivo e tag.
 - Selecione várias mensagens para aplicar ações em lote, encaminhar ou
   compartilhar.
 - Importe vários arquivos, visualize anexos no aplicativo e edite arquivos de
   texto compatíveis.
-- Crie documentos de texto dentro da conversa com nome, extensão livre e
+- Crie documentos de texto dentro da nota com nome, extensão livre e
   conteúdo inicial opcional.
-- Proteja conversas com senha e, em dispositivos compatíveis, configure
+- Proteja notas com senha e, em dispositivos compatíveis, configure
   desbloqueio biométrico.
-- Crie backups ZIP de conversas e restaure-os como novas conversas.
+- Crie backups ZIP de notas e restaure-os como novas notas.
 - Marque mensagens ou datas no calendário e configure lembretes locais.
 
 ## Requisitos
@@ -69,7 +69,7 @@ O artefato é criado em
 
 - Metadados e mensagens são mantidos em um banco SQLite local; os arquivos
   anexados ficam no armazenamento privado do dispositivo.
-- Conversas podem ser protegidas por senha. A biometria é uma opção adicional
+- Notas podem ser protegidas por senha. A biometria é uma opção adicional
   para desbloqueio e não substitui a senha. Essa proteção controla o acesso
   pelo aplicativo; os arquivos binários anexados não são criptografados no
   sistema de arquivos do dispositivo.

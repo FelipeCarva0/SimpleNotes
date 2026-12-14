@@ -16,11 +16,12 @@ import '../utils/format.dart';
 import '../calendar/recurrence.dart';
 import '../repositories/calendar_repository.dart';
 import '../repositories/conversation_repository.dart';
+import '../l10n/translations.dart';
 
 class NotificationScheduler extends ChangeNotifier {
   static const _defaultTimeKey = 'calendar_default_reminder_minutes';
   static const _channelId = 'calendar_reminders';
-  static const _channelName = 'Lembretes do calendário';
+  static String get _channelName => tr('Lembretes do calendário');
   static const maxScheduledNotifications = 400;
   static const _schedulingWindow = Duration(days: 90);
 
@@ -128,7 +129,7 @@ class NotificationScheduler extends ChangeNotifier {
         (remindersByMark[reminder.markId] ??= []).add(reminder.offsetMinutes);
       }
 
-      // Conversas e mensagens em lote: antes eram até 3 consultas por
+      // Notas e anotações em lote: antes eram até 3 consultas por
       // marcação, sequenciais, a cada rebuild (abertura, resume, edição).
       final marksWithReminders = marks
           .where((m) => (remindersByMark[m.id] ?? const []).isNotEmpty)
@@ -223,11 +224,11 @@ class NotificationScheduler extends ChangeNotifier {
           body: reminder.body,
           scheduledDate: reminder.at,
           payload: reminder.payload,
-          notificationDetails: const NotificationDetails(
+          notificationDetails: NotificationDetails(
             android: AndroidNotificationDetails(
               _channelId,
               _channelName,
-              channelDescription: 'Avisos das marcações do calendário',
+              channelDescription: tr('Avisos das marcações do calendário'),
               importance: Importance.high,
               priority: Priority.high,
               visibility: NotificationVisibility.private,
@@ -267,8 +268,8 @@ class NotificationScheduler extends ChangeNotifier {
     final conversation = conversationCache[mark.conversationId!];
     if (conversation == null) return null;
     if (conversation.protegidoPorSenha) {
-      return const _NotificationContent(
-        title: 'Você tem uma marcação',
+      return _NotificationContent(
+        title: tr('Você tem uma marcação'),
         body: '',
       );
     }

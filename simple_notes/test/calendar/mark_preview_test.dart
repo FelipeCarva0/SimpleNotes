@@ -31,8 +31,8 @@ void main() {
 
   test('uses message text or the preferred file name', () {
     expect(
-      calendarMessageTitle(message(text: ' Texto da mensagem ')),
-      'Texto da mensagem',
+      calendarMessageTitle(message(text: ' Texto da anotação ')),
+      'Texto da anotação',
     );
     expect(
       calendarMessageTitle(

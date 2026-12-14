@@ -43,7 +43,7 @@ void main() {
   testWidgets(
     'busca simples atravessa envelopes sem perder barra nem contagem',
     (tester) async {
-      final conversation = await repo.create(titulo: 'Conversa');
+      final conversation = await repo.create(titulo: 'Nota');
       // Posições crescentes entre contêineres (com preenchimento),
       // para a ordem das ocorrências ser determinística:
       // fora (raiz) -> depois (raiz) -> dentro (Caixa) -> aninhado.

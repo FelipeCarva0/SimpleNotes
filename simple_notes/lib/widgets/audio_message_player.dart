@@ -9,9 +9,10 @@ import '../providers/conversation_providers.dart';
 import '../screens/file_viewer_screen.dart';
 import '../utils/format.dart';
 import 'highlighted_text.dart';
+import '../l10n/translations.dart';
 
 /// Coordenação da reprodução inline de áudio: um áudio por vez na
-/// conversa inteira. Começar um pausa o anterior, esteja ele no
+/// nota inteira. Começar um pausa o anterior, esteja ele no
 /// balão do Padrão ou na linha do Caderno. O controller de cada
 /// áudio vive no seu widget; aqui só fica quem está tocando agora.
 abstract final class AudioPlaybackCoordinator {
@@ -30,19 +31,19 @@ abstract final class AudioPlaybackCoordinator {
   }
 
   /// Solta o registro quando o widget do áudio sai da tela (sair da
-  /// conversa, bloquear conversa protegida, rolar para longe).
+  /// nota, bloquear nota protegida, rolar para longe).
   static void release(VideoPlayerController controller) {
     if (identical(_current, controller)) _current = null;
   }
 }
 
-/// Áudio tocável na própria conversa (balão do Padrão e linha do
+/// Áudio tocável na própria nota (balão do Padrão e linha do
 /// Caderno): botão de play/pausa que reproduz ali mesmo, sem abrir
 /// outra tela, com duração e progresso. Reaproveita o
 /// `video_player` (já é dependência; o `MediaViewer` toca áudio com
 /// ele) e o mesmo ciclo de vida: pausa com o app em segundo plano
 /// e o controller é descartado ao sair da tela — o que também
-/// cobre sair da conversa e bloquear conversa protegida (a lista
+/// cobre sair da nota e bloquear nota protegida (a lista
 /// é limpa e o widget desmonta). Um áudio por vez, via
 /// [AudioPlaybackCoordinator].
 ///
@@ -50,7 +51,7 @@ abstract final class AudioPlaybackCoordinator {
 /// "Ocultar nome" ligado: botão + faixa de barrinhas estilo
 /// WhatsApp + duração, sem nome e sem tamanho — nos dois modos e
 /// nos dois estados da miniatura. A faixa é um DESENHO
-/// determinístico (semente estável por mensagem/arquivo: a mesma
+/// determinístico (semente estável por anotação/arquivo: a mesma
 /// faixa toda vez que abrir) com preenchimento conforme o
 /// progresso; NÃO é a frequência real extraída do áudio — isso
 /// pediria um plugin novo, ainda não aprovado. Toque na faixa
@@ -201,7 +202,7 @@ class _AudioMessageContentState extends ConsumerState<AudioMessageContent>
           children: [
             Icon(Icons.broken_image_outlined, color: color),
             const SizedBox(width: 8),
-            Text('Arquivo indisponível', style: TextStyle(color: color)),
+            Text(tr('Arquivo indisponível'), style: TextStyle(color: color)),
           ],
         ),
       );
@@ -303,7 +304,7 @@ class _AudioMessageContentState extends ConsumerState<AudioMessageContent>
     // Nome visível: botão + nome + tamanho, com duração e barra de
     // progresso da reprodução.
     final rawName = widget.message.arquivoNomeExibicao;
-    final name = (rawName == null || rawName.isEmpty) ? 'Áudio' : rawName;
+    final name = (rawName == null || rawName.isEmpty) ? tr('Áudio') : rawName;
     final size = formatBytes(widget.message.arquivoTamanhoBytes);
     final timeText = ready ? '${formatDuration(position)} / ${formatDuration(duration)}' : null;
     final details = [
@@ -462,7 +463,7 @@ class _WaveformPainter extends CustomPainter {
 }
 
 /// Alturas determinísticas das barrinhas da faixa (0..1), geradas
-/// de uma semente estável (mensagem/arquivo): a mesma faixa toda
+/// de uma semente estável (anotação/arquivo): a mesma faixa toda
 /// vez que abrir, em qualquer aparelho. É só um desenho — não lê
 /// o conteúdo do áudio.
 final _waveformCache = <String, List<double>>{};

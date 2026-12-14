@@ -18,7 +18,7 @@ import 'package:simple_notes/repositories/new_message.dart';
 import 'package:simple_notes/screens/folha_editor_screen.dart';
 import 'package:simple_notes/storage/media_storage.dart';
 
-/// Ajustes do editor de Folha (2026-12-12): sem aviso em conversa
+/// Ajustes do editor de Folha (2026-12-12): sem aviso em nota
 /// protegida, cor de fundo do papel, espessura analógica, OK na
 /// seleção e miniatura corrompida regenerada.
 ///
@@ -256,7 +256,7 @@ void main() {
       await _pumpFrames(tester);
     }
 
-    testWidgets('sem aviso em conversa protegida; slider e Fundo visíveis', (
+    testWidgets('sem aviso em nota protegida; slider e Fundo visíveis', (
       tester,
     ) async {
       final conversation = await repo.create(titulo: 'Protegida');

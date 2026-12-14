@@ -39,7 +39,7 @@ void main() {
   testWidgets('creates a nested envelope without a disposed-listener error', (
     tester,
   ) async {
-    final conversation = await repo.create(titulo: 'Conversa');
+    final conversation = await repo.create(titulo: 'Nota');
     final parentId = (await repo.appendMessages(conversation.id, [
       const NewMessage.envelope('Pai'),
     ])).single;
@@ -94,7 +94,7 @@ void main() {
   testWidgets('moves a selected message into an envelope and supports undo', (
     tester,
   ) async {
-    final conversation = await repo.create(titulo: 'Conversa');
+    final conversation = await repo.create(titulo: 'Nota');
     final envelopeId = (await repo.appendMessages(conversation.id, [
       const NewMessage.envelope('Destino'),
     ])).single;
@@ -275,7 +275,7 @@ void main() {
     final conversation = await repo.create(titulo: 'Rolar');
     final messages = List.generate(
       30,
-      (index) => NewMessage.texto('Mensagem $index'),
+      (index) => NewMessage.texto('Anotação $index'),
     );
     await repo.appendMessages(conversation.id, messages);
 
@@ -289,20 +289,20 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Mensagem 29'), findsOneWidget);
-    expect(find.byTooltip('Ir para a última mensagem'), findsNothing);
+    expect(find.text('Anotação 29'), findsOneWidget);
+    expect(find.byTooltip('Ir para a última anotação'), findsNothing);
 
     await tester.drag(
       find.byType(ScrollablePositionedList),
       const Offset(0, 360),
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Ir para a última mensagem'), findsOneWidget);
+    expect(find.byTooltip('Ir para a última anotação'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Ir para a última mensagem'));
+    await tester.tap(find.byTooltip('Ir para a última anotação'));
     await tester.pumpAndSettle();
-    expect(find.text('Mensagem 29'), findsOneWidget);
-    expect(find.byTooltip('Ir para a última mensagem'), findsNothing);
+    expect(find.text('Anotação 29'), findsOneWidget);
+    expect(find.byTooltip('Ir para a última anotação'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -312,7 +312,7 @@ void main() {
   testWidgets('dropping a message over an envelope moves it inside', (
     tester,
   ) async {
-    final conversation = await repo.create(titulo: 'Conversa');
+    final conversation = await repo.create(titulo: 'Nota');
     final envelopeId = (await repo.appendMessages(conversation.id, [
       const NewMessage.envelope('Destino'),
     ])).single;
@@ -359,7 +359,7 @@ void main() {
   });
 
   testWidgets('empties and transfers direct envelope contents', (tester) async {
-    final conversation = await repo.create(titulo: 'Conversa');
+    final conversation = await repo.create(titulo: 'Nota');
     final sourceEnvelopeId = (await repo.appendMessages(conversation.id, [
       const NewMessage.envelope('Pai'),
     ])).single;

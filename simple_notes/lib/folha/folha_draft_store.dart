@@ -19,9 +19,9 @@ typedef FolhaDraft = ({
 /// guarda o manifesto da folha em edição para recuperá-lo se o editor
 /// fechar sem salvar.
 ///
-/// Invariante 67: em conversa protegida, o rascunho **não é gravado em
+/// Invariante 67: em nota protegida, o rascunho **não é gravado em
 /// disco** — fica só em memória (mapa estático) e se perde com a morte
-/// do processo. Em conversa não protegida, também vai para disco
+/// do processo. Em nota não protegida, também vai para disco
 /// (`<support>/folha_drafts/<chave>/manifest.json` +
 /// `<support>/folha_drafts/<chave>/images/<nome>`), então sobrevive ao
 /// fechamento do app.
@@ -58,7 +58,7 @@ class FolhaDraftStore {
       File(p.join((await _dir()).path, '${_safeKey(key)}.draft'));
 
   /// Guarda o manifesto JSON e os bytes das imagens. [persistToDisk]
-  /// é false em conversa protegida (invariante 67).
+  /// é false em nota protegida (invariante 67).
   static Future<void> save(
     String key,
     String manifestJson, {
@@ -159,7 +159,7 @@ class FolhaDraftStore {
   }
 
   /// Apaga os rascunhos em disco cujas chaves começam com [keyPrefix]
-  /// (ex.: `new:<conversationId>:` ao proteger a conversa: rascunho de
+  /// (ex.: `new:<conversationId>:` ao proteger a nota: rascunho de
   /// folha nova criado enquanto ela estava aberta não pode ficar em
   /// texto puro no disco).
   static Future<void> deleteByKeyPrefix(String keyPrefix) async {

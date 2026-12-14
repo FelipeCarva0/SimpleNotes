@@ -4,16 +4,16 @@ import '../database/app_database.dart';
 import '../models/tag.dart';
 
 /// Lançada ao renomear uma Tag para um nome que já pertence a outra
-/// Tag da mesma Conversa.
+/// Tag da mesma Nota.
 class DuplicateTagNameException implements Exception {
   final String nome;
   const DuplicateTagNameException(this.nome);
   @override
-  String toString() => 'Já existe uma tag chamada "$nome" nesta conversa.';
+  String toString() => 'Já existe uma tag chamada "$nome" nesta nota.';
 }
 
-/// RF04 — CRUD de Tag, sempre no escopo de uma Conversa. A unicidade de nome
-/// vale dentro da Conversa (não no schema): nome em MAIÚSCULAS, sem espaços
+/// RF04 — CRUD de Tag, sempre no escopo de uma Nota. A unicidade de nome
+/// vale dentro da Nota (não no schema): nome em MAIÚSCULAS, sem espaços
 /// nas pontas e com espaços internos colapsados. Símbolos são permitidos.
 class TagRepository {
   final AppDatabase db;
@@ -25,7 +25,7 @@ class TagRepository {
   static String normalizeName(String raw) =>
       raw.trim().replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
 
-  /// Tags de UMA Conversa, em ordem alfabética, ao vivo.
+  /// Tags de UMA Nota, em ordem alfabética, ao vivo.
   Stream<List<Tag>> watchByConversation(String conversationId) {
     final query = db.select(db.tags)
       ..where((t) => t.conversationId.equals(conversationId))
@@ -33,7 +33,7 @@ class TagRepository {
     return query.watch().map((rows) => rows.map(_toModel).toList());
   }
 
-  /// Cria a Tag na Conversa, ou devolve a já existente se o nome normalizado
+  /// Cria a Tag na Nota, ou devolve a já existente se o nome normalizado
   /// repetir (nesse caso a cor existente é mantida).
   Future<Tag> createOrGet({
     required String conversationId,
@@ -71,9 +71,9 @@ class TagRepository {
     });
   }
 
-  /// Atualiza nome e/ou cor (vale para as mensagens da Conversa que usam a Tag).
+  /// Atualiza nome e/ou cor (vale para as anotações da Nota que usam a Tag).
   /// Lança [DuplicateTagNameException] se o novo nome já for de OUTRA Tag
-  /// da mesma Conversa.
+  /// da mesma Nota.
   Future<void> update(String id, {String? nome, String? cor}) async {
     String? normalized;
     if (nome != null) {
@@ -103,7 +103,7 @@ class TagRepository {
     );
   }
 
-  /// Exclui só a Tag; as mensagens permanecem e apenas perdem a tag.
+  /// Exclui só a Tag; as anotações permanecem e apenas perdem a tag.
   Future<void> delete(String id) async {
     await db.transaction(() async {
       await (db.update(db.messages)..where((m) => m.tagId.equals(id)))
@@ -112,7 +112,7 @@ class TagRepository {
     });
   }
 
-  /// Quantas mensagens usam a Tag (para o aviso de confirmação ao excluir).
+  /// Quantas anotações usam a Tag (para o aviso de confirmação ao excluir).
   Future<int> countMessages(String tagId) async {
     final count = db.messages.id.count();
     final row = await (db.selectOnly(db.messages)

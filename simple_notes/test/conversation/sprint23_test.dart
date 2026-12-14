@@ -401,7 +401,7 @@ void main() {
       );
     });
 
-    test('em conversa protegida, o nome é cifrado e o arquivo fica em claro',
+    test('em nota protegida, o nome é cifrado e o arquivo fica em claro',
         () async {
       final conversation = await repo.create(titulo: 'Segredo');
       await repo.protectConversation(conversation.id, 'senha123');
@@ -660,7 +660,7 @@ void main() {
       await _pumpFrames(tester);
       expect(find.text('Desenhe algo antes de salvar.'), findsOneWidget);
 
-      // Nenhuma mensagem foi criada.
+      // Nenhuma anotação foi criada.
       expect(await repo.countMessages(conversation.id), 0);
     });
   });

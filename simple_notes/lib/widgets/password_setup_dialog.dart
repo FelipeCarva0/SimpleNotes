@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import '../security/password_crypto.dart';
+import '../l10n/translations.dart';
 
-/// RF08 — define uma senha nova para uma conversa (ativar a proteção).
+/// RF08 — define uma senha nova para uma nota (ativar a proteção).
 /// Devolve a senha digitada (String) se confirmar, ou null se cancelar.
 ///
 /// Regra mínima: 4 caracteres. O chamador é quem efetivamente chama o
@@ -49,7 +50,7 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
       return;
     }
     if (a != b) {
-      setState(() => _error = 'As senhas não coincidem.');
+      setState(() => _error = tr('As senhas não coincidem.'));
       return;
     }
 
@@ -63,16 +64,15 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Definir senha'),
+      title: Text(tr('Definir senha')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'A conversa "${widget.conversationTitle}" será protegida e '
-              'seus metadados serão cifrados. Guarde a senha: não há '
-              'recuperação.',
+              tr('A nota "${widget.conversationTitle}" será protegida e ') +
+              tr('seus metadados serão cifrados. Guarde a senha: não há ') + tr('recuperação.'),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -81,12 +81,12 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
               obscureText: _obscure,
               enabled: !_saving,
               decoration: InputDecoration(
-                labelText: 'Senha',
+                labelText: tr('Senha'),
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
                   onPressed: () => setState(() => _obscure = !_obscure),
-                  tooltip: _obscure ? 'Mostrar senha' : 'Ocultar senha',
+                  tooltip: _obscure ? tr('Mostrar senha') : tr('Ocultar senha'),
                 ),
               ),
               onChanged: (_) {
@@ -99,7 +99,7 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
               obscureText: _obscure,
               enabled: !_saving,
               decoration: InputDecoration(
-                labelText: 'Confirmar senha',
+                labelText: tr('Confirmar senha'),
                 border: const OutlineInputBorder(),
                 errorText: _error,
               ),
@@ -111,11 +111,11 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         FilledButton(
           onPressed: _saving ? null : _submit,
-          child: const Text('Definir'),
+          child: Text(tr('Definir')),
         ),
       ],
     );

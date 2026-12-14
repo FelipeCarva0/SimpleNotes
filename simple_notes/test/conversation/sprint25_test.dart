@@ -355,7 +355,7 @@ void main() {
       expect(aindaLa.texts.single.text, 'Olá');
     });
 
-    test('duplicar na mesma conversa cria cópia física independente',
+    test('duplicar na mesma nota cria cópia física independente',
         () async {
       final conversation = await repo.create(titulo: 'Teste');
       final folha = await createFolha(conversation.id);
@@ -832,7 +832,7 @@ void main() {
       expect(find.text('Abrir no editor'), findsOneWidget);
     });
 
-    testWidgets('miniatura recarrega quando o tamanho da mensagem muda', (
+    testWidgets('miniatura recarrega quando o tamanho da anotação muda', (
       tester,
     ) async {
       // Editar e salvar a folha reescreve o mesmo arquivo e só muda o
@@ -876,7 +876,7 @@ void main() {
     });
   });
 
-  group('folha: conversa protegida (Sprint 25)', () {
+  group('folha: nota protegida (Sprint 25)', () {
     test(
       'rascunho fica só em memória quando persistToDisk é false '
       '(invariante 67)',
@@ -976,7 +976,7 @@ void main() {
       await _pumpFrames(tester);
       expect(find.byType(FolhaEditorScreen), findsOneWidget);
 
-      // O app vai para segundo plano e a conversa bloqueia; ao voltar,
+      // O app vai para segundo plano e a nota bloqueia; ao voltar,
       // o editor fecha até a Home (o rascunho em memória já foi
       // guardado no `paused`).
       repo.lockConversation(conversation.id);

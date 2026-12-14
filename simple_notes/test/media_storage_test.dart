@@ -50,7 +50,7 @@ void main() {
     await storage.delete('media/conv1/nao_existe.jpg');
   });
 
-  test('deleteConversationFolder remove todos os arquivos da conversa',
+  test('deleteConversationFolder remove todos os arquivos da nota',
       () async {
     final a = await storage.saveFile(await makeSource('a.jpg', [1]), 'conv1');
     final b = await storage.saveFile(await makeSource('b.mp3', [2]), 'conv1');

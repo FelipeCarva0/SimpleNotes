@@ -4,19 +4,19 @@ import '../models/message.dart';
 import '../widgets/highlighted_text.dart';
 import 'message_search.dart';
 
-/// Uma tela de conversa registrada numa [WordSearchSession].
+/// Uma tela de nota registrada numa [WordSearchSession].
 ///
 /// O registro permite à navegação por ocorrências reutilizar a tela
 /// que já está na pilha para um envelope (voltar para ela) em vez de
 /// empilhar outra igual por cima.
 class WordSearchScreenRegistration {
-  /// Envelope exibido pela tela (`null` = raiz da conversa).
+  /// Envelope exibido pela tela (`null` = raiz da nota).
   final String? envelopeId;
 
   /// Rota da tela na pilha do Navigator.
   final Route<dynamic> route;
 
-  /// Rola a tela até a mensagem e a destaca (usado ao voltar para
+  /// Rola a tela até a anotação e a destaca (usado ao voltar para
   /// uma tela que já estava na pilha).
   final Future<void> Function(String messageId) revealMessage;
 
@@ -27,14 +27,14 @@ class WordSearchScreenRegistration {
   });
 }
 
-/// Sessão da pesquisa simples (palavra na conversa), compartilhada
-/// por referência entre as telas da mesma conversa: raiz e
+/// Sessão da pesquisa simples (palavra na nota), compartilhada
+/// por referência entre as telas da mesma nota: raiz e
 /// envelopes (inclusive aninhados) leem e alteram o MESMO estado —
 /// consulta, ocorrências, posição atual e contagem nunca divergem
 /// ao entrar ou sair de um envelope, e fechar a busca numa tela
 /// fecha em todas.
 ///
-/// A sessão também guarda o registro das telas abertas da conversa
+/// A sessão também guarda o registro das telas abertas da nota
 /// (ver [WordSearchScreenRegistration]) para a navegação entre
 /// envelopes não empilhar telas duplicadas.
 class WordSearchSession extends ChangeNotifier {
@@ -124,7 +124,7 @@ class WordSearchSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Destaque de busca para uma mensagem. `null` se ela não casou.
+  /// Destaque de busca para uma anotação. `null` se ela não casou.
   SearchHighlight? highlightFor(Message message) {
     if (!_active || _hits.isEmpty) return null;
     final hitIndex = _hits.indexWhere((hit) => hit.message.id == message.id);
@@ -138,7 +138,7 @@ class WordSearchSession extends ChangeNotifier {
     );
   }
 
-  /// Registra uma tela da conversa (raiz ou envelope) na sessão.
+  /// Registra uma tela da nota (raiz ou envelope) na sessão.
   void registerScreen(WordSearchScreenRegistration registration) {
     _screens.removeWhere((screen) => screen.route == registration.route);
     _screens.add(registration);

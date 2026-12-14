@@ -19,8 +19,8 @@ import 'package:simple_notes/widgets/notebook_entry.dart';
 import 'package:simple_notes/widgets/tag_ribbon.dart';
 
 void main() {
-  group('resolução de modo (conversa > global > Padrão)', () {
-    test('sem escolha na conversa, vale a global', () {
+  group('resolução de modo (nota > global > Padrão)', () {
+    test('sem escolha na nota, vale a global', () {
       expect(
         resolveConversationView(
           conversationMode: null,
@@ -37,7 +37,7 @@ void main() {
       );
     });
 
-    test('a escolha da conversa sobrepõe a global', () {
+    test('a escolha da nota sobrepõe a global', () {
       expect(
         resolveConversationView(
           conversationMode: conversationViewNotebookValue,
@@ -65,8 +65,8 @@ void main() {
     });
   });
 
-  group('resolução de ocultar nome (conversa > global)', () {
-    test('sem escolha na conversa, vale a global', () {
+  group('resolução de ocultar nome (nota > global)', () {
+    test('sem escolha na nota, vale a global', () {
       expect(
         resolveHideMediaNames(conversationValue: null, globalValue: true),
         isTrue,
@@ -77,7 +77,7 @@ void main() {
       );
     });
 
-    test('a escolha da conversa sobrepõe a global', () {
+    test('a escolha da nota sobrepõe a global', () {
       expect(
         resolveHideMediaNames(
           conversationValue: hideMediaNamesHideValue,
@@ -123,7 +123,7 @@ void main() {
       }
     });
 
-    test('modo e ocultar nome persistem por conversa', () async {
+    test('modo e ocultar nome persistem por nota', () async {
       final conversation = await repo.create(titulo: 'Modos');
       await repo.setModoVisualizacao(conversation.id, 1);
       await repo.setOcultarNomesMidia(conversation.id, 1);

@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart' show compute;
 /// RF08 — primitivas de senha e cifragem de campos.
 ///
 /// Modelo de segurança (flag única `Conversations.protegidoPorSenha`):
-/// - Ativar a senha **também** cifra os metadados sensíveis de cada mensagem
+/// - Ativar a senha **também** cifra os metadados sensíveis de cada anotação
 ///   (`conteudoTexto`, `arquivoNomeOriginal`, `arquivoNomeExibicao`,
 ///   `arquivoMimeType`). Desativar **decifra de volta**.
 /// - Senha NUNCA é gravada; só `sha256(chaveDerivada)` (hex) vai para
@@ -19,7 +19,7 @@ import 'package:flutter/foundation.dart' show compute;
 /// - Cada campo cifrado é `base64(nonce(12) || ciphertext || tag(16))` com
 ///   AES-256-GCM. O nonce é aleatório por campo.
 class PasswordCrypto {
-  /// Tamanho mínimo da senha de conversa (único lugar; os diálogos de
+  /// Tamanho mínimo da senha de nota (único lugar; os diálogos de
   /// definir/trocar senha leem daqui).
   static const int minPasswordLength = 4;
 

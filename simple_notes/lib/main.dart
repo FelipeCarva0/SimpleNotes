@@ -12,12 +12,12 @@ Future<void> main() async {
   // escolher foto/vídeo). Sem isso, o image_picker usa o seletor
   // genérico de arquivos (ACTION_GET_CONTENT) e a seleção
   // múltipla de fotos/vídeos cai no gerenciador de arquivos.
-  // Vale para a conversa e para a folha; em aparelhos sem o
+  // Vale para a nota e para a folha; em aparelhos sem o
   // Photo Picker, o Android volta ao seletor genérico sozinho.
   final imagePickerImplementation = ImagePickerPlatform.instance;
   if (imagePickerImplementation is ImagePickerAndroid) {
     imagePickerImplementation.useAndroidPhotoPicker = true;
   }
   await initializeDateFormatting('pt_BR');
-  runApp(const ProviderScope(child: ArquivoApp()));
+  runApp(const ProviderScope(child: EnveloNotesApp()));
 }

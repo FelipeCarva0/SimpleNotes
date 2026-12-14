@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/translations.dart';
 
 Future<String?> showTextInputDialog(
   BuildContext context, {
@@ -59,9 +60,9 @@ class _TextInputDialogState extends State<_TextInputDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
-        FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+        FilledButton(onPressed: _submit, child: Text(tr(widget.confirmLabel))),
       ],
     );
   }

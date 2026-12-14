@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/translations.dart';
 
 Future<bool?> showBiometricSetupDialog(
   BuildContext context, {
@@ -44,7 +45,7 @@ class _BiometricSetupDialogState extends State<_BiometricSetupDialog> {
   Future<void> _configure() async {
     final password = _controller.text;
     if (password.isEmpty) {
-      setState(() => _error = 'Digite a senha da conversa.');
+      setState(() => _error = tr('Digite a senha da nota.'));
       return;
     }
 
@@ -65,20 +66,19 @@ class _BiometricSetupDialogState extends State<_BiometricSetupDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(
-        _configured ? 'Biometria configurada' : 'Configurar biometria',
+        _configured ? tr('Biometria configurada') : tr('Configurar biometria'),
       ),
       content: _configured
           ? Text(
-              'A biometria foi ativada para "${widget.conversationTitle}". '
-              'Você pode usá-la para desbloquear esta conversa.',
+              tr('A biometria foi ativada para "${widget.conversationTitle}". ') +
+              tr('Você pode usá-la para desbloquear esta nota.'),
             )
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Confirme a senha de "${widget.conversationTitle}" para '
-                  'ativar o desbloqueio por biometria.',
+                  tr('Confirme a senha de "${widget.conversationTitle}" para ativar o desbloqueio por biometria.'),
                 ),
                 const SizedBox(height: 16),
                 TextField(
@@ -87,14 +87,14 @@ class _BiometricSetupDialogState extends State<_BiometricSetupDialog> {
                   obscureText: _obscure,
                   textInputAction: TextInputAction.done,
                   decoration: InputDecoration(
-                    labelText: 'Senha',
+                    labelText: tr('Senha'),
                     border: const OutlineInputBorder(),
                     errorText: _error,
                     suffixIcon: IconButton(
                       icon: Icon(
                         _obscure ? Icons.visibility : Icons.visibility_off,
                       ),
-                      tooltip: _obscure ? 'Mostrar senha' : 'Ocultar senha',
+                      tooltip: _obscure ? tr('Mostrar senha') : tr('Ocultar senha'),
                       onPressed: () => setState(() => _obscure = !_obscure),
                     ),
                   ),
@@ -109,7 +109,7 @@ class _BiometricSetupDialogState extends State<_BiometricSetupDialog> {
         if (!_configured)
           TextButton(
             onPressed: _busy ? null : () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
         FilledButton(
           onPressed: _busy
@@ -123,7 +123,7 @@ class _BiometricSetupDialogState extends State<_BiometricSetupDialog> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text(_configured ? 'Concluir' : 'Ativar biometria'),
+              : Text(_configured ? tr('Concluir') : tr('Ativar biometria')),
         ),
       ],
     );

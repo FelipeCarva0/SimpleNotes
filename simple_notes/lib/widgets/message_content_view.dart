@@ -15,12 +15,13 @@ import '../screens/folha_editor_screen.dart';
 import '../utils/file_kind.dart';
 import '../utils/format.dart';
 import 'file_viewers.dart';
+import '../l10n/translations.dart';
 
-/// Sprint 22 (RF26) — conteúdo de uma Mensagem, reutilizável.
+/// Sprint 22 (RF26) — conteúdo de uma Anotação, reutilizável.
 ///
 /// Extraído dos viewers de `file_viewers.dart` para ser usado no diálogo
 /// de detalhes da marcação do calendário (e em qualquer outro lugar que
-/// precise exibir uma mensagem fora da conversa).
+/// precise exibir uma anotação fora da nota).
 ///
 /// Por tipo:
 /// - texto: conteúdo completo e rolável;
@@ -36,13 +37,13 @@ import 'file_viewers.dart';
 /// - tipo desconhecido: cai em "Abrir arquivo".
 ///
 /// Não desbloqueia nada por conta própria: quem exibe este widget já
-/// deve ter garantido o desbloqueio (invariante 58). Não altera mensagem,
+/// deve ter garantido o desbloqueio (invariante 58). Não altera anotação,
 /// arquivo, data nem `atualizadoEm` (o conteúdo é somente leitura).
 class MessageContentView extends ConsumerWidget {
   final Message message;
 
   /// Ação de "abrir" (vídeo, documento, tipo desconhecido). Quando
-  /// omitida, abre o `FileViewerScreen` da mensagem.
+  /// omitida, abre o `FileViewerScreen` da anotação.
   final VoidCallback? onOpenFile;
 
   const MessageContentView({
@@ -71,7 +72,7 @@ class MessageContentView extends ConsumerWidget {
     if (!await file.exists()) {
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Arquivo indisponível.')));
+        ..showSnackBar(SnackBar(content: Text(tr('Arquivo indisponível.'))));
       return;
     }
 
@@ -80,8 +81,8 @@ class MessageContentView extends ConsumerWidget {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('Nenhum app disponível para abrir este arquivo.'),
+          SnackBar(
+            content: Text(tr('Nenhum app disponível para abrir este arquivo.')),
           ),
         );
     }
@@ -96,7 +97,7 @@ class MessageContentView extends ConsumerWidget {
     if (message.tipo == MessageType.texto) {
       final text = message.conteudoTexto ?? '';
       if (text.isEmpty) {
-        return const Text('Mensagem sem texto.');
+        return Text(tr('Anotação sem texto.'));
       }
       // Altura limitada: o texto rola dentro da caixa, sem estourar o
       // diálogo que contém este widget.
@@ -161,7 +162,7 @@ class MessageContentView extends ConsumerWidget {
   }
 }
 
-/// Resolve o arquivo físico da mensagem via `MediaStorage` (invariante 29)
+/// Resolve o arquivo físico da anotação via `MediaStorage` (invariante 29)
 /// e entrega o [File] ao [builder]; arquivo ausente vira aviso.
 class _ResolvedFile extends ConsumerStatefulWidget {
   final Message message;
@@ -198,7 +199,7 @@ class _ResolvedFileState extends ConsumerState<_ResolvedFile> {
         }
         final file = snap.data;
         if (file == null) {
-          return const Center(child: Text('Arquivo indisponível.'));
+          return Center(child: Text(tr('Arquivo indisponível.')));
         }
         return widget.builder(context, file);
       },
@@ -206,7 +207,7 @@ class _ResolvedFileState extends ConsumerState<_ResolvedFile> {
   }
 }
 
-/// Vídeo: miniatura (mesmo caminho do balão da conversa) + play, que abre
+/// Vídeo: miniatura (mesmo caminho do balão da nota) + play, que abre
 /// o `FileViewerScreen`. Sem miniatura, segue com placeholder.
 class _VideoContentView extends ConsumerStatefulWidget {
   final Message message;
@@ -264,7 +265,7 @@ class _VideoContentViewState extends ConsumerState<_VideoContentView> {
           }
           final data = snap.data;
           if (data == null) {
-            return const Center(child: Text('Arquivo indisponível.'));
+            return Center(child: Text(tr('Arquivo indisponível.')));
           }
           return ClipRRect(
             borderRadius: BorderRadius.circular(10),
@@ -287,7 +288,7 @@ class _VideoContentViewState extends ConsumerState<_VideoContentView> {
                     child: IconButton(
                       icon: const Icon(Icons.play_circle_fill, size: 56),
                       color: Colors.white70,
-                      tooltip: 'Reproduzir',
+                      tooltip: tr('Reproduzir'),
                       onPressed: widget.onOpenFile,
                     ),
                   ),
@@ -355,7 +356,7 @@ class _DocumentContentView extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final name =
-        message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? 'Arquivo';
+        message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? tr('Arquivo');
     final size = message.arquivoTamanhoBytes;
     return Row(
       children: [
@@ -387,7 +388,7 @@ class _DocumentContentView extends StatelessWidget {
         FilledButton.tonalIcon(
           onPressed: onOpenFile,
           icon: const Icon(Icons.open_in_new),
-          label: const Text('Abrir arquivo'),
+          label: Text(tr('Abrir arquivo')),
         ),
       ],
     );
@@ -430,7 +431,7 @@ class _EnvelopeContentView extends ConsumerWidget {
 }
 
 /// Folha (Sprint 25): miniatura + nome/tamanho + abrir no editor de
-/// desenho. O conteúdo aqui é somente leitura (não altera mensagem,
+/// desenho. O conteúdo aqui é somente leitura (não altera anotação,
 /// arquivo, data nem `atualizadoEm`); a edição acontece na tela do
 /// editor, aberta pelo toque na miniatura ou pelo botão. Quando o
 /// editor volta com "salvou", a miniatura é recriada (mesmo motivo do
@@ -461,7 +462,7 @@ class _FolhaContentViewState extends ConsumerState<_FolhaContentView> {
     final scheme = Theme.of(context).colorScheme;
     final message = widget.message;
     final name =
-        message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? 'Folha';
+        message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? tr('Folha');
     final size = message.arquivoTamanhoBytes;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -520,7 +521,7 @@ class _FolhaContentViewState extends ConsumerState<_FolhaContentView> {
         FilledButton.tonalIcon(
           onPressed: _openEditor,
           icon: const Icon(Icons.draw_outlined),
-          label: const Text('Abrir no editor'),
+          label: Text(tr('Abrir no editor')),
         ),
       ],
     );
@@ -536,7 +537,7 @@ class _OpenFileFallback extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name =
-        message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? 'Arquivo';
+        message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? tr('Arquivo');
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -552,7 +553,7 @@ class _OpenFileFallback extends StatelessWidget {
         FilledButton.tonalIcon(
           onPressed: onOpenFile,
           icon: const Icon(Icons.open_in_new),
-          label: const Text('Abrir arquivo'),
+          label: Text(tr('Abrir arquivo')),
         ),
       ],
     );

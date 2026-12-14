@@ -32,7 +32,7 @@ import 'folha_document.dart';
 /// (lado maior, em px).
 const folhaExportMaxDimension = 2048;
 
-/// Lê o arquivo `.folha` da mensagem e decodifica o ZIP com as imagens
+/// Lê o arquivo `.folha` da anotação e decodifica o ZIP com as imagens
 /// embutidas. Devolve null se o caminho for nulo, o arquivo não existir
 /// ou o conteúdo for inválido.
 Future<FolhaArchive?> _readFolhaArchive(
@@ -87,7 +87,7 @@ Future<void> evictFolhaThumbnail(
 /// mesmo tempo (e o editor grava a dele ao salvar). Sem deduplicar,
 /// duas escritas simultâneas no mesmo arquivo se intercalavam e o
 /// PNG saía corrompido — e como a miniatura "existia", nunca era
-/// regenerada: a folha ficava sem desenho na conversa para sempre.
+/// regenerada: a folha ficava sem desenho na nota para sempre.
 final _thumbnailInFlight = <String, Future<File?>>{};
 
 /// Grava os bytes de uma miniatura de forma atômica: escreve num

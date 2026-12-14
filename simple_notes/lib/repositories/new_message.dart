@@ -3,7 +3,7 @@ import '../database/tables.dart' show MessageType;
 
 /// Sprint 7 (7.1a) — item a inserir por [ConversationRepository.appendMessages].
 ///
-/// Representa **uma** mensagem nova, ainda sem `id`/`position` (o repositório
+/// Representa **uma** anotação nova, ainda sem `id`/`position` (o repositório
 /// atribui). É deliberadamente independente dos models de domínio para deixar
 /// claro que não é uma entidade persistida — só o "formato de entrada" da
 /// operação de inserção em lote.
@@ -27,7 +27,7 @@ class NewMessage {
   final DateTime? data;
   final bool dataEditadaManualmente;
 
-  /// Tag já resolvida **na conversa de destino** (o chamador resolve via
+  /// Tag já resolvida **na nota de destino** (o chamador resolve via
   /// `TagRepository.createOrGet` no encaminhamento). `null` = sem tag.
   final String? tagId;
 
@@ -88,26 +88,26 @@ class NewMessage {
 
   /// Validação de consistência — chamada por
   /// [ConversationRepository.appendMessages].
-  /// Devolve `null` se ok, ou a mensagem de erro (para `ArgumentError`).
+  /// Devolve `null` se ok, ou a anotação de erro (para `ArgumentError`).
   String? validate() {
     if (tipo == MessageType.texto || tipo == MessageType.envelope) {
       if (texto == null || texto!.trim().isEmpty) {
         return tipo == MessageType.envelope
             ? 'Envelope sem nome.'
-            : 'Mensagem de texto sem conteúdo.';
+            : 'Anotação de texto sem conteúdo.';
       }
       if (arquivo != null) {
         return tipo == MessageType.envelope
             ? 'Envelope não pode ter arquivo.'
-            : 'Mensagem de texto não pode ter arquivo.';
+            : 'Anotação de texto não pode ter arquivo.';
       }
       return null;
     }
     if (arquivo == null) {
-      return 'Mensagem de ${tipo.name} sem arquivo.';
+      return 'Anotação de ${tipo.name} sem arquivo.';
     }
     if (nomeOriginal == null || nomeOriginal!.isEmpty) {
-      return 'Mensagem de ${tipo.name} sem nome original.';
+      return 'Anotação de ${tipo.name} sem nome original.';
     }
     return null;
   }

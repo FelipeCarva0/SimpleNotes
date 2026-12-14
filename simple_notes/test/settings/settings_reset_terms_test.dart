@@ -120,7 +120,7 @@ void main() {
     );
     // Os Termos não podem prometer mais do que o app faz hoje:
     // textos protegidos são criptografados, anexos ainda não.
-    await scrollTo(tester, '2. Conversas protegidas por senha');
+    await scrollTo(tester, '2. Notas protegidas por senha');
     expect(
       find.textContaining('os arquivos anexados'),
       findsWidgets,
@@ -132,7 +132,7 @@ void main() {
     await scrollTo(tester, 'Sobre');
     await tester.tap(find.text('Sobre'));
     await _pumpFrames(tester);
-    expect(find.text('Arquivo — Simple Notes'), findsOneWidget);
+    expect(find.text('Envelo Notes'), findsOneWidget);
     expect(find.textContaining('Versão 1.0.0'), findsOneWidget);
   });
 }

@@ -4,10 +4,11 @@ import '../models/tag.dart';
 import '../search/message_filter.dart';
 import '../utils/format.dart';
 import '../utils/tag_colors.dart';
+import '../l10n/translations.dart';
 
-/// Modos de pesquisa dentro de uma Conversa (RF05).
+/// Modos de pesquisa dentro de uma Nota (RF05).
 ///
-/// - [goToDate]:          vai para a primeira mensagem do dia escolhido (4.3).
+/// - [goToDate]:          vai para a primeira anotação do dia escolhido (4.3).
 /// - [wordInConversation]: destaca as ocorrências e permite saltar entre elas (4.4).
 /// - [resultsList]:       pesquisa avançada com filtros e lista de resultados (4.5/4.6).
 enum SearchMode { goToDate, wordInConversation, resultsList }
@@ -65,8 +66,8 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
             children: [
               ListTile(
                 leading: const Icon(Icons.event_outlined),
-                title: const Text('Ir para uma data'),
-                subtitle: const Text('Vai para a primeira mensagem do dia'),
+                title: Text(tr('Ir para uma data')),
+                subtitle: Text(tr('Vai para a primeira anotação do dia')),
                 onTap: () => Navigator.pop<SearchRequest>(context, (
                   mode: SearchMode.goToDate,
                   query: null,
@@ -75,9 +76,9 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.search),
-                title: const Text('Palavra na conversa'),
-                subtitle: const Text(
-                  'Destaca e permite saltar entre as ocorrências',
+                title: Text(tr('Palavra na nota')),
+                subtitle: Text(
+                  tr('Destaca e permite saltar entre as ocorrências'),
                 ),
                 selected: _mode == SearchMode.wordInConversation,
                 onTap: () =>
@@ -85,8 +86,8 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
               ),
               ListTile(
                 leading: const Icon(Icons.list_alt_outlined),
-                title: const Text('Pesquisa avançada'),
-                subtitle: const Text('Filtre por data, texto, tipo ou tag'),
+                title: Text(tr('Pesquisa avançada')),
+                subtitle: Text(tr('Filtre por data, texto, tipo ou tag')),
                 selected: _mode == SearchMode.resultsList,
                 onTap: () => Navigator.pop<SearchRequest>(context, (
                   mode: SearchMode.resultsList,
@@ -102,12 +103,12 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
                     autofocus: true,
                     textInputAction: TextInputAction.search,
                     decoration: InputDecoration(
-                      labelText: 'Palavra ou frase',
-                      hintText: 'Ex.: josé, relatório 2024',
+                      labelText: tr('Palavra ou frase'),
+                      hintText: tr('Ex.: josé, relatório 2024'),
                       border: const OutlineInputBorder(),
                       suffixIcon: IconButton(
                         icon: const Icon(Icons.arrow_forward),
-                        tooltip: 'Buscar',
+                        tooltip: tr('Buscar'),
                         onPressed: _submit,
                       ),
                     ),
@@ -120,13 +121,13 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
                     children: [
                       Expanded(
                         child: Text(
-                          'Ignora maiúsculas e acentos.',
+                          tr('Ignora maiúsculas e acentos.'),
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ),
                       FilledButton(
                         onPressed: _submit,
-                        child: const Text('Buscar'),
+                        child: Text(tr('Buscar')),
                       ),
                     ],
                   ),
@@ -183,14 +184,14 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
     super.dispose();
   }
 
-  static const _typeLabels = <MessageType, String>{
-    MessageType.texto: 'Texto',
-    MessageType.imagem: 'Imagem',
-    MessageType.video: 'Vídeo',
-    MessageType.audio: 'Áudio',
-    MessageType.documento: 'Documento',
-    MessageType.envelope: 'Envelope',
-    MessageType.folha: 'Folha',
+  static Map<MessageType, String> get _typeLabels => <MessageType, String>{
+    MessageType.texto: tr('Texto'),
+    MessageType.imagem: tr('Imagem'),
+    MessageType.video: tr('Vídeo'),
+    MessageType.audio: tr('Áudio'),
+    MessageType.documento: tr('Documento'),
+    MessageType.envelope: tr('Envelope'),
+    MessageType.folha: tr('Folha'),
   };
 
   // ITEM 5 — todo chip de escolha tem ícone identificador.
@@ -210,7 +211,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
       initialDate: (isFrom ? _from : _to) ?? DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime.now().add(const Duration(days: 365)),
-      helpText: isFrom ? 'Data inicial' : 'Data final',
+      helpText: isFrom ? tr('Data inicial') : tr('Data final'),
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -255,20 +256,20 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Filtros', style: theme.textTheme.titleMedium),
+              Text(tr('Filtros'), style: theme.textTheme.titleMedium),
               const SizedBox(height: 12),
               TextField(
                 controller: _textController,
                 textInputAction: TextInputAction.search,
-                decoration: const InputDecoration(
-                  labelText: 'Palavra ou frase',
-                  hintText: 'Ignora maiúsculas e acentos',
+                decoration: InputDecoration(
+                  labelText: tr('Palavra ou frase'),
+                  hintText: tr('Ignora maiúsculas e acentos'),
                   border: OutlineInputBorder(),
                 ),
                 onSubmitted: (_) => _apply(),
               ),
               const SizedBox(height: 16),
-              Text('Tipo', style: theme.textTheme.labelLarge),
+              Text(tr('Tipo'), style: theme.textTheme.labelLarge),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -290,11 +291,11 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                 ],
               ),
               const SizedBox(height: 16),
-              Text('Tag', style: theme.textTheme.labelLarge),
+              Text(tr('Tag'), style: theme.textTheme.labelLarge),
               const SizedBox(height: 8),
               if (widget.availableTags.isEmpty)
                 Text(
-                  'Nenhuma tag nesta conversa.',
+                  tr('Nenhuma tag nesta nota.'),
                   style: theme.textTheme.bodySmall,
                 )
               else
@@ -322,7 +323,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                   ],
                 ),
               const SizedBox(height: 16),
-              Text('Datas', style: theme.textTheme.labelLarge),
+              Text(tr('Datas'), style: theme.textTheme.labelLarge),
               const SizedBox(height: 8),
               Row(
                 children: [
@@ -330,7 +331,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.event_outlined),
                       label: Text(
-                        _from == null ? 'Data inicial' : formatDate(_from!),
+                        _from == null ? tr('Data inicial') : formatDate(_from!),
                       ),
                       onPressed: () => _pickDate(isFrom: true),
                     ),
@@ -340,7 +341,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.event_available_outlined),
                       label: Text(
-                        _to == null ? 'Data final' : formatDate(_to!),
+                        _to == null ? tr('Data final') : formatDate(_to!),
                       ),
                       onPressed: () => _pickDate(isFrom: false),
                     ),
@@ -353,7 +354,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                   alignment: Alignment.centerRight,
                   child: TextButton.icon(
                     icon: const Icon(Icons.clear),
-                    label: const Text('Limpar datas'),
+                    label: Text(tr('Limpar datas')),
                     onPressed: _clearDates,
                   ),
                 ),
@@ -364,14 +365,14 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () => Navigator.pop(context),
-                      child: const Text('Cancelar'),
+                      child: Text(tr('Cancelar')),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton(
                       onPressed: _apply,
-                      child: const Text('Aplicar'),
+                      child: Text(tr('Aplicar')),
                     ),
                   ),
                 ],

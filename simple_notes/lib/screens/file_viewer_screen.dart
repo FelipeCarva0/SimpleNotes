@@ -14,8 +14,9 @@ import '../services/open_with_receiver.dart';
 import 'chat_screen.dart';
 import 'destination_picker_screen.dart';
 import 'file_editor_screen.dart';
+import '../l10n/translations.dart';
 
-/// Ponto único de entrada para abrir o anexo de uma mensagem.
+/// Ponto único de entrada para abrir o anexo de uma anotação.
 Future<void> openFileViewer(BuildContext context, Message message) {
   return Navigator.of(
     context,
@@ -67,8 +68,8 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
     super.dispose();
   }
 
-  /// Monta a "playlist": todas as mídias da conversa, em ordem de
-  /// `position`. Se a mensagem aberta não é mídia (ou algo falhar), abre
+  /// Monta a "playlist": todas as mídias da nota, em ordem de
+  /// `position`. Se a anotação aberta não é mídia (ou algo falhar), abre
   /// só ela.
   Future<void> _load() async {
     var items = <Message>[widget.message];
@@ -89,7 +90,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
           index = i;
         }
       } catch (e) {
-        debugPrint('Erro ao montar a lista de mídias: $e');
+        debugPrint(tr('Erro ao montar a lista de mídias: $e'));
       }
     }
 
@@ -102,7 +103,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
     });
   }
 
-  /// Mesma regra do ChatScreen: se a conversa protegida foi re-bloqueada
+  /// Mesma regra do ChatScreen: se a nota protegida foi re-bloqueada
   /// enquanto estávamos em segundo plano, fecha tudo até a Home.
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
@@ -125,7 +126,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
     if (!await file.exists()) {
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Arquivo indisponível.')));
+        ..showSnackBar(SnackBar(content: Text(tr('Arquivo indisponível.'))));
       return;
     }
 
@@ -134,8 +135,8 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('Nenhum app disponível para abrir este arquivo.'),
+          SnackBar(
+            content: Text(tr('Nenhum app disponível para abrir este arquivo.')),
           ),
         );
     }
@@ -157,7 +158,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
   Widget build(BuildContext context) {
     final current = _ready ? _items[_index] : widget.message;
     final title =
-        current.arquivoNomeExibicao ?? current.arquivoNomeOriginal ?? 'Arquivo';
+        current.arquivoNomeExibicao ?? current.arquivoNomeOriginal ?? tr('Arquivo');
 
     return Scaffold(
       appBar: AppBar(
@@ -167,7 +168,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
             Text(title, overflow: TextOverflow.ellipsis),
             if (_items.length > 1)
               Text(
-                '${_index + 1} de ${_items.length}',
+                '${_index + 1} ${tr('de')} ${_items.length}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
           ],
@@ -176,17 +177,17 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
           if (_ready && isEditable(current))
             IconButton(
               icon: const Icon(Icons.edit_outlined),
-              tooltip: 'Editar',
+              tooltip: tr('Editar'),
               onPressed: () => _edit(current),
             ),
           PopupMenuButton<String>(
             onSelected: (_) => _openExternal(current),
-            itemBuilder: (_) => const [
+            itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'external',
                 child: ListTile(
                   leading: Icon(Icons.open_in_new),
-                  title: Text('Abrir em outro app'),
+                  title: Text(tr('Abrir em outro app')),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -295,14 +296,14 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         onOpenExternal: ext,
       ),
       FileKind.presentation => UnsupportedView(
-        reason: 'Apresentações (PowerPoint) abrem em um aplicativo externo.',
+        reason: tr('Apresentações (PowerPoint) abrem em um aplicativo externo.'),
         onOpenExternal: ext,
       ),
       // Sprint 23: a folha abre no editor de desenho, não aqui. Este
       // ramo só é alcançado se alguém empurrar uma folha para o
       // visualizador genérico por engano.
       FileKind.folha => UnsupportedView(
-        reason: 'A folha abre no editor de desenho.',
+        reason: tr('A folha abre no editor de desenho.'),
         onOpenExternal: ext,
       ),
       FileKind.unsupported => UnsupportedView(onOpenExternal: ext),
@@ -319,7 +320,7 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         }
         final file = snap.data;
         if (file == null) {
-          return const Center(child: Text('Arquivo indisponível.'));
+          return Center(child: Text(tr('Arquivo indisponível.')));
         }
         return _viewer(file);
       },
@@ -328,7 +329,7 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
 }
 
 /// "Abrir com": mostra um arquivo vindo de outro app (copiado para
-/// `cache/open_with`), sem salvá-lo. Oferece "Salvar em uma conversa".
+/// `cache/open_with`), sem salvá-lo. Oferece "Salvar em uma nota".
 class ExternalViewerScreen extends ConsumerStatefulWidget {
   final File file;
   final String name;
@@ -346,7 +347,7 @@ class ExternalViewerScreen extends ConsumerStatefulWidget {
 class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
   bool _saving = false;
 
-  // Mensagem sintética, só para os viewers decidirem o tipo pela extensão.
+  // Anotação sintética, só para os viewers decidirem o tipo pela extensão.
   // Nunca é gravada no banco.
   late final Message _message = Message(
     id: 'external',
@@ -373,8 +374,8 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('Nenhum app disponível para abrir este arquivo.'),
+          SnackBar(
+            content: Text(tr('Nenhum app disponível para abrir este arquivo.')),
           ),
         );
     }
@@ -387,7 +388,7 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
 
     final destId = await nav.push<String>(
       MaterialPageRoute(
-        builder: (_) => const DestinationPickerScreen(title: 'Salvar em'),
+        builder: (_) => DestinationPickerScreen(title: tr('Salvar em')),
       ),
     );
     if (destId == null || !mounted) return;
@@ -407,13 +408,13 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Não foi possível salvar.')),
+          SnackBar(content: Text(tr('Não foi possível salvar.'))),
         );
       return;
     }
     if (!mounted) return;
 
-    // Vai para a conversa de destino (a cópia temporária é apagada no dispose).
+    // Vai para a nota de destino (a cópia temporária é apagada no dispose).
     nav.popUntil((r) => r.isFirst);
     nav.push(
       MaterialPageRoute(builder: (_) => ChatScreen(conversationId: destId)),
@@ -428,17 +429,17 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.save_alt),
-            tooltip: 'Salvar em uma conversa',
+            tooltip: tr('Salvar em uma nota'),
             onPressed: _saving ? null : _save,
           ),
           PopupMenuButton<String>(
             onSelected: (_) => _openExternal(),
-            itemBuilder: (_) => const [
+            itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'external',
                 child: ListTile(
                   leading: Icon(Icons.open_in_new),
-                  title: Text('Abrir em outro app'),
+                  title: Text(tr('Abrir em outro app')),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),

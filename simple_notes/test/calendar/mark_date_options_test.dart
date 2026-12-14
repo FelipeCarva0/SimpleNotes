@@ -43,9 +43,9 @@ void main() {
   });
 
   testWidgets(
-    'opções são mensagem/hoje/escolher e hoje marca todas hoje',
+    'opções são anotação/hoje/escolher e hoje marca todas hoje',
     (tester) async {
-      final conversation = await conversations.create(titulo: 'Conversa');
+      final conversation = await conversations.create(titulo: 'Nota');
       final ids = await conversations.appendMessages(conversation.id, [
         const NewMessage.texto('Antiga 1'),
         const NewMessage.texto('Antiga 2'),
@@ -86,7 +86,7 @@ void main() {
       await _pumpFrames(tester);
 
       // Exatamente as três opções pedidas, nesta ordem, com ícone.
-      final messageDate = find.text('Na data da mensagem');
+      final messageDate = find.text('Na data da anotação');
       final today = find.text('Na data de hoje');
       final choose = find.text('Escolher data');
       expect(messageDate, findsOneWidget);
@@ -122,7 +122,7 @@ void main() {
       await tester.tap(find.text('Salvar'));
       await _pumpFrames(tester);
 
-      // As duas mensagens selecionadas foram marcadas hoje, apesar
+      // As duas anotações selecionadas foram marcadas hoje, apesar
       // de as datas delas serem antigas e diferentes.
       final marks = await calendar.getAll();
       expect(marks, hasLength(2));

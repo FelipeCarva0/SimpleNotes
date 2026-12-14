@@ -189,7 +189,7 @@ void main() {
         'Texto original',
       );
       // Cancelar/Salvar NÃO ficam mais dentro do balão: eles moram na
-      // barra de edição, no lugar do campo de nova mensagem.
+      // barra de edição, no lugar do campo de nova anotação.
       expect(
         find.descendant(
           of: find.byType(MessageBubble),
@@ -212,7 +212,7 @@ void main() {
       expect(find.byType(InlineTextEditor), findsNothing);
     });
 
-    testWidgets('mensagem de mídia não vira campo editável', (
+    testWidgets('anotação de mídia não vira campo editável', (
       tester,
     ) async {
       final media = Message(
@@ -307,7 +307,7 @@ void main() {
         db,
         MediaStorage.withBaseDir(() async => tempDir),
       );
-      final conversation = await repo.create(titulo: 'Conversa');
+      final conversation = await repo.create(titulo: 'Nota');
       conversationId = conversation.id;
       messageId = (await repo.appendMessages(conversationId, [
         const NewMessage.texto('Texto original'),
@@ -352,16 +352,16 @@ void main() {
         await pumpChat(tester);
         // Fora da edição: composer visível, barra ausente.
         expect(find.text('Escreva algo...'), findsOneWidget);
-        expect(find.text('Editando mensagem'), findsNothing);
+        expect(find.text('Editando anotação'), findsNothing);
         expect(find.text('Texto original'), findsOneWidget);
 
         await tester.tap(find.text('Texto original'));
         await _pumpFrames(tester);
 
-        // Editando: o campo de nova mensagem sumiu e as opções de
+        // Editando: o campo de nova anotação sumiu e as opções de
         // edição ocupam o lugar dele.
         expect(find.text('Escreva algo...'), findsNothing);
-        expect(find.text('Editando mensagem'), findsOneWidget);
+        expect(find.text('Editando anotação'), findsOneWidget);
         expect(
           find.widgetWithText(TextButton, 'Cancelar'),
           findsOneWidget,
@@ -392,7 +392,7 @@ void main() {
 
         // Salvou: barra sai, composer volta, texto novo no balão e no
         // banco.
-        expect(find.text('Editando mensagem'), findsNothing);
+        expect(find.text('Editando anotação'), findsNothing);
         expect(find.text('Escreva algo...'), findsOneWidget);
         expect(find.text('Texto editado'), findsOneWidget);
         expect(find.text('Texto original'), findsNothing);
@@ -411,14 +411,14 @@ void main() {
 
       await tester.tap(find.text('Texto original'));
       await _pumpFrames(tester);
-      expect(find.text('Editando mensagem'), findsOneWidget);
+      expect(find.text('Editando anotação'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), 'Texto descartado');
       await _pumpFrames(tester, 3);
       await tester.tap(find.widgetWithText(TextButton, 'Cancelar'));
       await _pumpFrames(tester);
 
-      expect(find.text('Editando mensagem'), findsNothing);
+      expect(find.text('Editando anotação'), findsNothing);
       expect(find.text('Escreva algo...'), findsOneWidget);
       expect(find.text('Texto original'), findsOneWidget);
       expect(find.text('Texto descartado'), findsNothing);
@@ -430,7 +430,7 @@ void main() {
     });
 
     testWidgets(
-      'rascunho de nova mensagem é preservado ao entrar e sair da '
+      'rascunho de nova anotação é preservado ao entrar e sair da '
       'edição',
       (tester) async {
         await pumpChat(tester);
@@ -442,10 +442,10 @@ void main() {
         );
         await _pumpFrames(tester, 3);
 
-        // Entra na edição tocando na mensagem...
+        // Entra na edição tocando na anotação...
         await tester.tap(find.text('Texto original'));
         await _pumpFrames(tester);
-        expect(find.text('Editando mensagem'), findsOneWidget);
+        expect(find.text('Editando anotação'), findsOneWidget);
         expect(find.text('Escreva algo...'), findsNothing);
 
         // ...e cancela: o composer volta com o rascunho intacto.

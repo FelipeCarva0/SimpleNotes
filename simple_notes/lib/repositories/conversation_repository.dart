@@ -35,12 +35,12 @@ class ConversationRepository {
   final _uuid = const Uuid();
 
   /// Cache em memória das chaves derivadas, por `conversationId`. Nunca vai
-  /// para disco. É o que permite os streams de mensagens entregarem os campos já
+  /// para disco. É o que permite os streams de anotações entregarem os campos já
   /// decifrados sem que a `ChatScreen` saiba de criptografia.
   final Map<String, List<int>> _unlockedKeys = {};
   final Map<String, _DecryptedFields> _plaintextCache = {};
 
-  /// True se a conversa está protegida e a chave está na sessão (ou seja,
+  /// True se a nota está protegida e a chave está na sessão (ou seja,
   /// o usuário já desbloqueou nesta execução do app).
   bool isUnlocked(String conversationId) =>
       _unlockedKeys.containsKey(conversationId);
@@ -69,7 +69,7 @@ class ConversationRepository {
         .customSelect(
           // Colunas explícitas (sem senha_hash/salt, que a Home não usa)
           // e contagem num único LEFT JOIN + GROUP BY, em vez de uma
-          // subconsulta de COUNT por conversa.
+          // subconsulta de COUNT por nota.
           'SELECT c.id, c.titulo, c.criado_em, c.atualizado_em, '
           'c.protegido_por_senha, c.rascunho, c.fixada_em, '
           'c.modo_visualizacao, c.ocultar_nomes_midia, c.titulo_automatico, '
@@ -139,17 +139,17 @@ class ConversationRepository {
     );
   }
 
-  /// Sprint 21 (RF25) — modo de visualização desta conversa.
+  /// Sprint 21 (RF25) — modo de visualização desta nota.
   /// `null` = seguir o padrão global; `0` = Padrão; `1` = Caderno.
   /// Não toca em `atualizadoEm`: preferência de exibição não altera
-  /// dados da conversa (invariantes 62 e 66).
+  /// dados da nota (invariantes 62 e 66).
   Future<void> setModoVisualizacao(String id, int? modo) async {
     await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
       ConversationsCompanion(modoVisualizacao: Value(modo)),
     );
   }
 
-  /// Sprint 21 (RF25) — ocultar nome de foto, vídeo, folha e áudio nesta conversa.
+  /// Sprint 21 (RF25) — ocultar nome de foto, vídeo, folha e áudio nesta nota.
   /// `null` = seguir o padrão global; `0` = mostrar; `1` = ocultar.
   /// Não toca em `atualizadoEm` (invariantes 62 e 66).
   Future<void> setOcultarNomesMidia(String id, int? ocultar) async {
@@ -167,8 +167,8 @@ class ConversationRepository {
         row.rascunho.trim().isNotEmpty) {
       return;
     }
-    // EXISTS em vez de COUNT(*): para na primeira mensagem, sem
-    // varrer a conversa inteira só para saber se ela é vazia.
+    // EXISTS em vez de COUNT(*): para na primeira anotação, sem
+    // varrer a nota inteira só para saber se ela é vazia.
     final any =
         await (db.selectOnly(db.messages)
               ..addColumns([db.messages.id])
@@ -178,13 +178,13 @@ class ConversationRepository {
     if (any == null) await delete(id);
   }
 
-  /// Varredura de abertura do app (Bug 1): descarta todas as conversas
+  /// Varredura de abertura do app (Bug 1): descarta todas as notas
   /// com título automático que ficaram vazias, por exemplo quando o
   /// processo morreu com uma "Sem título" aberta e o descarte ao voltar
   /// para a Home nunca rodou. Devolve quantas foram descartadas.
   Future<int> discardAllEmptyAutoTitled() async {
     // Uma consulta só: título automático, rascunho vazio e nenhuma
-    // mensagem. Antes eram 4 consultas sequenciais por conversa
+    // anotação. Antes eram 4 consultas sequenciais por nota
     // automática, disputando com a Home na abertura.
     final rows = await db
         .customSelect(
@@ -238,7 +238,7 @@ class ConversationRepository {
     );
   }
 
-  /// Texto puro do rascunho gravado. Em conversa protegida o rascunho é
+  /// Texto puro do rascunho gravado. Em nota protegida o rascunho é
   /// cifrado como os demais campos; rascunho antigo em texto puro
   /// (gravado antes dessa correção) é devolvido como está e passa a ser
   /// cifrado no próximo [saveDraft]. Sem chave na sessão, devolve ''
@@ -278,10 +278,10 @@ class ConversationRepository {
     return query.get();
   }
 
-  /// Restaura um manifest como uma conversa totalmente nova.
+  /// Restaura um manifest como uma nota totalmente nova.
   ///
-  /// Gera novos ids, remapeia tags e mensagens, copia os arquivos extraídos
-  /// e grava conversas, tags e mensagens numa única transação.
+  /// Gera novos ids, remapeia tags e anotações, copia os arquivos extraídos
+  /// e grava notas, tags e anotações numa única transação.
   Future<String> restoreBackup({
     required Map<String, dynamic> conversation,
     required List<Map<String, dynamic>> tags,
@@ -384,7 +384,7 @@ class ConversationRepository {
               ),
             );
 
-        // Inserts em lote: restaurar conversa grande eram milhares de
+        // Inserts em lote: restaurar nota grande eram milhares de
         // round-trips à isolate do banco, um por linha.
         await db.batch((batch) {
           batch.insertAll(db.tags, [
@@ -425,7 +425,7 @@ class ConversationRepository {
                 arquivoNomeExibicao: Value(
                   raw['arquivoNomeExibicao'] as String?,
                 ),
-                // Os metadados de conversas protegidas já estão cifrados
+                // Os metadados de notas protegidas já estão cifrados
                 // no manifest. Não substitua o MIME cifrado pelo inferido
                 // do arquivo, que faria a descriptografia falhar ao abrir.
                 arquivoMimeType: Value(raw['arquivoMimeType'] as String?),
@@ -540,7 +540,7 @@ class ConversationRepository {
     );
   }
 
-  /// Exclui a Conversa, suas Mensagens e a pasta de mídia no filesystem.
+  /// Exclui a Nota, suas Anotações e a pasta de mídia no filesystem.
   Future<void> delete(String id) async {
     _plaintextCache.clear();
     final allMessageIds = await getMessageIds(id, allContainers: true);
@@ -574,8 +574,8 @@ class ConversationRepository {
     tituloAutomatico: row.tituloAutomatico,
   );
 
-  /// Página "de chat": devolve as [limit] mensagens MAIS RECENTES
-  /// (maior `position`) começando a [offset] mensagens do fim. A ordem
+  /// Página "de chat": devolve as [limit] anotações MAIS RECENTES
+  /// (maior `position`) começando a [offset] anotações do fim. A ordem
   /// devolvida é **crescente** (mais antigas primeiro).
   ///
   /// - `offset: 0` → as `limit` mais recentes.
@@ -613,7 +613,7 @@ class ConversationRepository {
   }
 
   /// Sem paginação. Usado pela `SearchResultsScreen`
-  /// para varrer a conversa inteira (a paginação da `ChatScreen` não pode
+  /// para varrer a nota inteira (a paginação da `ChatScreen` não pode
   /// afetar a busca).
   Stream<List<Message>> watchAllMessages(String conversationId) =>
       (db.select(db.messages)
@@ -632,7 +632,7 @@ class ConversationRepository {
             );
           });
 
-  /// Quantas mensagens a conversa tem. Usado pela `ChatScreen` para saber
+  /// Quantas anotações a nota tem. Usado pela `ChatScreen` para saber
   /// quando parar de paginar.
   Future<int> countMessages(String conversationId, {String? envelopeId}) async {
     final count = db.messages.id.count();
@@ -671,7 +671,7 @@ class ConversationRepository {
   ) async {
     if (envelopeId == null) return const [];
     // Sobe a cadeia por chave primária: antes lia (e decifrava) todos
-    // os envelopes da conversa para montar um caminho curto.
+    // os envelopes da nota para montar um caminho curto.
     final isProtected = await _isProtected(conversationId);
     final reversed = <Message>[];
     String? id = envelopeId;
@@ -703,7 +703,7 @@ class ConversationRepository {
     return reversed.reversed.toList();
   }
 
-  /// Contagem de mensagens da conversa, ao vivo. Reage a qualquer
+  /// Contagem de anotações da nota, ao vivo. Reage a qualquer
   /// inserção ou exclusão, venha de onde vier.
   Stream<int> watchMessageCount(String conversationId, {String? envelopeId}) {
     final count = db.messages.id.count();
@@ -716,7 +716,7 @@ class ConversationRepository {
     return query.watchSingle().map((row) => row.read(count) ?? 0);
   }
 
-  /// Consulta `protegidoPorSenha` da conversa. Barato (índice implícito em
+  /// Consulta `protegidoPorSenha` da nota. Barato (índice implícito em
   /// `conversations.id`).
   Future<bool> _isProtected(String conversationId) async {
     final row = await (db.select(
@@ -741,7 +741,7 @@ class ConversationRepository {
     if (parent == null ||
         parent.conversationId != conversationId ||
         parent.tipo != MessageType.envelope) {
-      throw StateError('O envelope de destino não existe nesta conversa.');
+      throw StateError('O envelope de destino não existe nesta nota.');
     }
   }
 
@@ -762,9 +762,9 @@ class ConversationRepository {
           return await _decryptRow(row, key);
         } catch (e) {
           // Um campo corrompido (ou cifrado com chave velha) não pode
-          // derrubar a conversa inteira: a mensagem vira placeholder e
+          // derrubar a nota inteira: a anotação vira placeholder e
           // o resto continua acessível, inclusive para excluir a ruim.
-          debugPrint('Falha ao decifrar mensagem ${row.id}: $e');
+          debugPrint('Falha ao decifrar anotação ${row.id}: $e');
           return _withPlaceholders(row);
         }
       }),
@@ -841,8 +841,8 @@ class ConversationRepository {
   /// pausa de digitação; o debounce fica a cargo da UI (`ChatScreen`), não
   /// deste método.
   Future<void> saveDraft(String conversationId, String draft) async {
-    // Em conversa protegida o rascunho é cifrado com a chave da sessão,
-    // como o texto das mensagens — antes ele ia em texto puro para o
+    // Em nota protegida o rascunho é cifrado com a chave da sessão,
+    // como o texto das anotações — antes ele ia em texto puro para o
     // banco (e para o manifesto do backup). Se a sessão estiver
     // bloqueada, não grava nada: melhor manter o rascunho anterior do
     // que persistir texto puro.
@@ -859,15 +859,15 @@ class ConversationRepository {
         .write(ConversationsCompanion(rascunho: Value(stored)));
   }
 
-  /// RF02.2 — confirma o rascunho como UMA única Mensagem de texto, mesmo
+  /// RF02.2 — confirma o rascunho como UMA única Anotação de texto, mesmo
   /// que tenha quebras de linha internas (diferente da v4.0, que gerava uma
-  /// Linha por quebra — aqui uma ação de envio = uma Mensagem). A data é
+  /// Linha por quebra — aqui uma ação de envio = uma Anotação). A data é
   /// atribuída neste exato momento, nunca durante a digitação.
   ///
   /// Não faz nada se o rascunho estiver vazio (só espaços em branco).
   Future<void> sendDraft(String conversationId, {String? envelopeId}) async {
     _plaintextCache
-        .clear(); // a nova Mensagem vai invalidar o cache de todas as anteriores
+        .clear(); // a nova Anotação vai invalidar o cache de todas as anteriores
     final conversation = await (db.select(
       db.conversations,
     )..where((c) => c.id.equals(conversationId))).getSingle();
@@ -878,7 +878,7 @@ class ConversationRepository {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
-    // Se a conversa está protegida, cifra o conteúdo antes de gravar.
+    // Se a nota está protegida, cifra o conteúdo antes de gravar.
     // Se não está, `_encodeForStorage` devolve o texto como está.
     final storedContent = await _encodeForStorage(conversationId, content);
 
@@ -911,12 +911,12 @@ class ConversationRepository {
     });
   }
 
-  /// RF02.4 / RF03 — reescreve o conteúdo de uma Mensagem de texto já
+  /// RF02.4 / RF03 — reescreve o conteúdo de uma Anotação de texto já
   /// enviada SEM tocar em `data`. A imutabilidade da data é garantida por
   /// este método simplesmente nunca escrever a coluna `data` aqui — não há
   /// heurística de diff/similaridade envolvida (ver nota de RF03 na spec).
   Future<void> updateMessageContent(String messageId, String newContent) async {
-    // Descobre a conversa da mensagem para saber se precisa cifrar.
+    // Descobre a nota da anotação para saber se precisa cifrar.
     _plaintextCache.remove(messageId);
     final row = await (db.select(
       db.messages,
@@ -935,7 +935,7 @@ class ConversationRepository {
     await deleteMessagesMany([messageId]);
   }
 
-  /// RF02.6 / RF03 — sobrescrita manual da data de qualquer Mensagem, a
+  /// RF02.6 / RF03 — sobrescrita manual da data de qualquer Anotação, a
   /// qualquer momento, independente do fluxo automático de envio.
   Future<void> setMessageDateManually(String messageId, DateTime date) async {
     final dateOnly = DateTime(date.year, date.month, date.day);
@@ -948,7 +948,7 @@ class ConversationRepository {
   }
 
   /// Sprint 6: `position` passa a usar **gaps de 1000** para permitir
-  /// inserções no meio sem renumerar em massa. Conversas antigas têm
+  /// inserções no meio sem renumerar em massa. Notas antigas têm
   /// `position` 0..N-1, que continua sendo uma sequência válida (o gap
   /// só é criado ao inserir novas).
   static const int _positionGap = 1000;
@@ -995,7 +995,7 @@ class ConversationRepository {
     dataEditadaManualmente: row.dataEditadaManualmente,
   );
 
-  /// RF02.3 — copia o arquivo para o storage e cria uma Mensagem de anexo
+  /// RF02.3 — copia o arquivo para o storage e cria uma Anotação de anexo
   /// com a data de hoje. Se o banco falhar, remove o arquivo copiado para
   /// não deixar órfão.
   Future<void> sendAttachment({
@@ -1021,7 +1021,7 @@ class ConversationRepository {
     ], envelopeId: envelopeId);
   }
 
-  /// Sprint 7 (7.1a) — insere N mensagens de uma vez, em **duas fases**:
+  /// Sprint 7 (7.1a) — insere N anotações de uma vez, em **duas fases**:
   ///
   /// **Fase 1 (fora da transação):** copia arquivos para o storage e cifra
   /// metadados (paralelo, via `Future.wait`). Se [isCancelled] retornar
@@ -1039,7 +1039,7 @@ class ConversationRepository {
   /// Lista vazia → no-op (devolve `[]`).
   ///
   /// Notas:
-  /// - **Não** valida tag contra a conversa aqui — o chamador (encaminhar)
+  /// - **Não** valida tag contra a nota aqui — o chamador (encaminhar)
   ///   já resolveu via `TagRepository.createOrGet`. O `tagId` chega
   ///   pertencendo ao destino. Se quiser defesa em profundidade, o chamador
   ///   deve validar antes; aqui confiamos no contrato (S7-2: primitiva única).
@@ -1062,13 +1062,13 @@ class ConversationRepository {
       }
     }
 
-    // Lê a conversa uma vez: precisamos do estado de proteção para cifrar
+    // Lê a nota uma vez: precisamos do estado de proteção para cifrar
     // e (no fim) atualizar `atualizadoEm`.
     final conversation = await (db.select(
       db.conversations,
     )..where((c) => c.id.equals(conversationId))).getSingleOrNull();
     if (conversation == null) {
-      throw StateError('A conversa não existe mais.');
+      throw StateError('A nota não existe mais.');
     }
     final targetEnvelope = envelopeId ?? items.first.envelopeId;
     for (final item in items) {
@@ -1084,7 +1084,7 @@ class ConversationRepository {
     final key = _unlockedKeys[conversationId];
     if (isProtected && key == null) {
       throw StateError(
-        'Conversa protegida, mas a sessão não está desbloqueada. '
+        'Nota protegida, mas a sessão não está desbloqueada. '
         'Desbloqueie antes de gravar.',
       );
     }
@@ -1252,9 +1252,9 @@ class ConversationRepository {
     return createdIds;
   }
 
-  /// Encaminha as mensagens de [messageIds] (todas da mesma origem) para
-  /// [destinationConversationId]. Cada mensagem gera um **novo** `id` e um
-  /// **novo** arquivo físico no destino (S7-1: cópia física por mensagem),
+  /// Encaminha as anotações de [messageIds] (todas da mesma origem) para
+  /// [destinationConversationId]. Cada anotação gera um **novo** `id` e um
+  /// **novo** arquivo físico no destino (S7-1: cópia física por anotação),
   /// então excluir a origem **não** afeta o destino.
   ///
   /// Origem e destino podem ser protegidos por senha, mas o destino precisa
@@ -1262,13 +1262,13 @@ class ConversationRepository {
   ///
   /// Opções:
   /// - [keepOriginalDate] → `true` preserva `data`/`dataEditadaManualmente`
-  ///   de cada mensagem; `false` (default) usa a data de hoje.
+  ///   de cada anotação; `false` (default) usa a data de hoje.
   /// - [carryTag] → `true` recria a tag da origem no destino
   ///   (`TagRepository.createOrGet` por nome normalizado + cor) e a aplica
-  ///   na mensagem encaminhada; `false` (default) não leva tag.
+  ///   na anotação encaminhada; `false` (default) não leva tag.
   ///
-  /// Arquivo físico ausente (órfão) → a mensagem é **pulada** e contada em
-  /// [ForwardResult.skippedCount]. Demais mensagens são encaminhadas
+  /// Arquivo físico ausente (órfão) → a anotação é **pulada** e contada em
+  /// [ForwardResult.skippedCount]. Demais anotações são encaminhadas
   /// normalmente. Não há falha total por causa de um arquivo faltante.
   ///
   /// Processa em **lotes de 10** via `appendMessages`, com
@@ -1299,12 +1299,12 @@ class ConversationRepository {
       db.conversations,
     )..where((c) => c.id.equals(destinationConversationId))).getSingleOrNull();
     if (destRow == null) {
-      throw StateError('A conversa de destino não existe mais.');
+      throw StateError('A nota de destino não existe mais.');
     }
     final destProtected = destRow.protegidoPorSenha;
     if (destProtected && _unlockedKeys[destinationConversationId] == null) {
       throw StateError(
-        'A conversa de destino está protegida, mas a sessão não está '
+        'A nota de destino está protegida, mas a sessão não está '
         'desbloqueada. Desbloqueie antes de encaminhar.',
       );
     }
@@ -1335,7 +1335,7 @@ class ConversationRepository {
     }
 
     // Monta os NewMessage. Fase 1 do appendMessages fará a cópia física.
-    // Arquivo ausente => pula a mensagem.
+    // Arquivo ausente => pula a anotação.
     final items = <NewMessage>[];
     var skipped = 0;
     for (final m in source) {
@@ -1427,7 +1427,7 @@ class ConversationRepository {
   ///
   /// Consulta em **blocos de 500** ids para respeitar o limite de variáveis
   /// do SQLite (invariante 20 do `SPRINT_7_PLAN.md`). Reusa `_decryptRows`
-  /// e o cache de plaintext — em conversa não protegida, caminho rápido.
+  /// e o cache de plaintext — em nota não protegida, caminho rápido.
   ///
   /// Ids inexistentes são **ignorados** (não é erro). Lista vazia devolve
   /// lista vazia. Duplicatas em [ids] não duplicam o resultado.
@@ -1451,17 +1451,17 @@ class ConversationRepository {
     }
     if (rows.isEmpty) return const [];
 
-    // Uma consulta de `protegidoPorSenha` por conversa representada.
-    // Como todas as mensagens em [ids] vêm do mesmo contexto de uso
-    // (seleção/encaminhamento de UMA conversa), normalmente é 1 só.
+    // Uma consulta de `protegidoPorSenha` por nota representada.
+    // Como todas as anotações em [ids] vêm do mesmo contexto de uso
+    // (seleção/encaminhamento de UMA nota), normalmente é 1 só.
     final convIds = rows.map((r) => r.conversationId).toSet();
     final protectedByConv = <String, bool>{};
     for (final convId in convIds) {
       protectedByConv[convId] = await _isProtected(convId);
     }
 
-    // _decryptRows assume uma única conversa; por segurança, agrupa.
-    // (Na prática, ids vêm sempre de uma conversa; o agrupamento evita
+    // _decryptRows assume uma única nota; por segurança, agrupa.
+    // (Na prática, ids vêm sempre de uma nota; o agrupamento evita
     // ambiguidade se o chamador misturar.)
     final result = <Message>[];
     final byConv = <String, List<MessageRow>>{};
@@ -1482,9 +1482,9 @@ class ConversationRepository {
     return result;
   }
 
-  /// Sprint 7 (7.1b) — todos os ids de mensagens da conversa, ordenados por
+  /// Sprint 7 (7.1b) — todos os ids de anotações da nota, ordenados por
   /// `position`. Não decifra nada (devolve só `id`s), então é barato mesmo
-  /// em conversa protegida e em conversa grande.
+  /// em nota protegida e em nota grande.
   ///
   /// Usado por "Selecionar tudo" no modo seleção (7.2), sem carregar conteúdo.
   Future<List<String>> getMessageIds(
@@ -1508,8 +1508,8 @@ class ConversationRepository {
     return rows.map((r) => r.read(db.messages.id)!).toList();
   }
 
-  /// Mensagens de anexo da conversa, decifradas e em ordem
-  /// de `position`. Não lê nem decifra mensagens de texto. Usado pelo
+  /// Anotações de anexo da nota, decifradas e em ordem
+  /// de `position`. Não lê nem decifra anotações de texto. Usado pelo
   /// visualizador para o swipe entre mídias.
   Future<List<Message>> getAttachmentMessages(
     String conversationId, {
@@ -1564,9 +1564,9 @@ class ConversationRepository {
     final row = await (db.select(
       db.messages,
     )..where((m) => m.id.equals(messageId))).getSingleOrNull();
-    if (row == null) throw StateError('A mensagem não existe mais.');
+    if (row == null) throw StateError('A anotação não existe mais.');
     final path = row.arquivoPath;
-    if (path == null) throw StateError('A mensagem não tem arquivo.');
+    if (path == null) throw StateError('A anotação não tem arquivo.');
 
     final size = await storage.overwrite(path, bytes);
 
@@ -1594,10 +1594,10 @@ class ConversationRepository {
   }
 
   /// RF04 — define, substitui ou remove (tagId == null) a Tag de uma
-  /// Mensagem. Cada Mensagem tem no máximo uma Tag.
+  /// Anotação. Cada Anotação tem no máximo uma Tag.
   ///
   /// Escreve APENAS `tag_id`: `data`, `dataEditadaManualmente` e o
-  /// `atualizadoEm` da Conversa permanecem intactos.
+  /// `atualizadoEm` da Nota permanecem intactos.
   Future<void> setMessageTag(String messageId, String? tagId) async {
     if (tagId != null) {
       final message = await (db.select(
@@ -1612,7 +1612,7 @@ class ConversationRepository {
         throw StateError('A tag selecionada não existe mais.');
       }
       if (tag.conversationId != message.conversationId) {
-        throw StateError('Esta tag pertence a outra conversa.');
+        throw StateError('Esta tag pertence a outra nota.');
       }
     }
 
@@ -1622,7 +1622,7 @@ class ConversationRepository {
   }
 
   /// Move itens para [envelopeId] sem alterar posição ou metadados.
-  /// Destino nulo representa a raiz da conversa.
+  /// Destino nulo representa a raiz da nota.
   Future<List<EnvelopeLocation>> moveToEnvelope(
     Iterable<String> messageIds,
     String? envelopeId,
@@ -1634,7 +1634,7 @@ class ConversationRepository {
   );
 
   /// Move itens para o fim de [envelopeId], atribuindo posições consecutivas.
-  /// Usado pela opção "Como próxima mensagem".
+  /// Usado pela opção "Como próxima anotação".
   Future<List<EnvelopeLocation>> moveToEnvelopeEnd(
     Iterable<String> messageIds,
     String? envelopeId,
@@ -1671,7 +1671,7 @@ class ConversationRepository {
       final conversationId = selected.first.conversationId;
       if (selected.any((row) => row.conversationId != conversationId)) {
         throw ArgumentError(
-          'As mensagens precisam pertencer à mesma conversa.',
+          'As anotações precisam pertencer à mesma nota.',
         );
       }
       await _validateEnvelope(conversationId, envelopeId);
@@ -1828,7 +1828,7 @@ class ConversationRepository {
           byId.values.any(
             (location) => location.conversationId != conversationId,
           )) {
-        throw StateError('As mensagens precisam pertencer à mesma conversa.');
+        throw StateError('As anotações precisam pertencer à mesma nota.');
       }
       final envelopeRows =
           await (db.select(db.messages)..where(
@@ -1917,10 +1917,10 @@ class ConversationRepository {
     return previous + (next - previous) ~/ 2;
   }
 
-  /// Sprint 6: reordenar em conversa grande passa a ser **O(1)** no caso
+  /// Sprint 6: reordenar em nota grande passa a ser **O(1)** no caso
   /// comum. A `position` vira uma chave esparsa (gaps de 1000); mover
   /// calcula a nova posição como a **média entre os vizinhos**. Só quando o
-  /// gap esgota (colisão) é que renumeramos toda a conversa — o que é raro.
+  /// gap esgota (colisão) é que renumeramos toda a nota — o que é raro.
   ///
   /// Continua devolvendo o índice ANTERIOR (para o "Desfazer") ou null.
   Future<int?> reorderMessage(String messageId, int newIndex) {
@@ -1945,7 +1945,7 @@ class ConversationRepository {
       final oldIndex = rows.indexWhere((m) => m.id == messageId);
       if (oldIndex < 0) return null;
 
-      // Lista SEM a mensagem movida, na ordem atual.
+      // Lista SEM a anotação movida, na ordem atual.
       final others = [...rows]..removeAt(oldIndex);
       final last = others.length;
       final target = newIndex < 0 ? 0 : (newIndex > last ? last : newIndex);
@@ -1970,7 +1970,7 @@ class ConversationRepository {
         final next = others[target].position;
         newPosition = (prev + next) ~/ 2;
         if (newPosition == prev || newPosition == next) {
-          // Gap esgotado: renumera a conversa inteira em passos de 1000,
+          // Gap esgotado: renumera a nota inteira em passos de 1000,
           // reposiciona a movida e retorna.
           final reordered = [...others]..insert(target, row);
           final updates = <(String, int)>[];
@@ -1996,11 +1996,11 @@ class ConversationRepository {
     });
   }
 
-  /// Define (ou remove, com [tagId] == null) a Tag de várias Mensagens de
-  /// uma vez. Valida que a Tag existe e pertence à mesma conversa da
-  /// primeira mensagem antes de aplicar. Escreve **apenas `tag_id`**;
+  /// Define (ou remove, com [tagId] == null) a Tag de várias Anotações de
+  /// uma vez. Valida que a Tag existe e pertence à mesma nota da
+  /// primeira anotação antes de aplicar. Escreve **apenas `tag_id`**;
   /// `data`, `dataEditadaManualmente`, `position` e `atualizadoEm` da
-  /// Conversa ficam intactos. Operação idempotente (ids inexistentes são
+  /// Nota ficam intactos. Operação idempotente (ids inexistentes são
   /// ignorados).
   Future<void> setMessageTagMany(
     Iterable<String> messageIds,
@@ -2010,7 +2010,7 @@ class ConversationRepository {
     if (ids.isEmpty) return;
 
     if (tagId != null) {
-      // Descobre a conversa a partir da primeira mensagem existente e valida
+      // Descobre a nota a partir da primeira anotação existente e valida
       // que a Tag pertence a ela. (Mesma lógica de antes; usa o primeiro
       // bloco para não estourar com ids demais.)
       final head = ids.length <= _sqlChunkSize
@@ -2030,7 +2030,7 @@ class ConversationRepository {
         throw StateError('A tag selecionada não existe mais.');
       }
       if (tag.conversationId != first.conversationId) {
-        throw StateError('Esta tag pertence a outra conversa.');
+        throw StateError('Esta tag pertence a outra nota.');
       }
     }
 
@@ -2047,10 +2047,10 @@ class ConversationRepository {
     });
   }
 
-  /// Sobrescreve manualmente a `data` de várias Mensagens de uma vez
+  /// Sobrescreve manualmente a `data` de várias Anotações de uma vez
   /// (RF02.6/RF03). Marca `dataEditadaManualmente = true` em todas. Escreve
   /// **apenas `data` e `dataEditadaManualmente`**; `tagId`, `position` e
-  /// `atualizadoEm` da Conversa ficam intactos.
+  /// `atualizadoEm` da Nota ficam intactos.
   Future<void> setMessageDateMany(
     Iterable<String> messageIds,
     DateTime date,
@@ -2075,9 +2075,9 @@ class ConversationRepository {
     });
   }
 
-  /// Exclui várias Mensagens de uma vez. Apaga os registros em transação e,
+  /// Exclui várias Anotações de uma vez. Apaga os registros em transação e,
   /// depois, os arquivos físicos correspondentes do storage (se houver).
-  /// Não altera `atualizadoEm` da Conversa (a exclusão em si já é uma
+  /// Não altera `atualizadoEm` da Nota (a exclusão em si já é uma
   /// operação de conteúdo; o padrão vigente é o mesmo de `deleteMessage`).
   Future<void> deleteMessagesMany(Iterable<String> messageIds) async {
     _plaintextCache.clear();
@@ -2151,10 +2151,10 @@ class ConversationRepository {
       (await _collectSubtreeIds(messageIds)).length;
 
   /// Ativa a proteção por senha: gera salt, deriva a chave, **cifra** os
-  /// campos sensíveis de todas as mensagens da conversa e grava
+  /// campos sensíveis de todas as anotações da nota e grava
   /// `senhaHash`/`salt`/`protegidoPorSenha = true` — tudo em transação.
   ///
-  /// Se a conversa já estiver protegida, lança [StateError]. Use
+  /// Se a nota já estiver protegida, lança [StateError]. Use
   /// [changeConversationPassword] nesse caso.
   Future<void> protectConversation(String id, String password) async {
     _plaintextCache.clear();
@@ -2162,10 +2162,10 @@ class ConversationRepository {
       db.conversations,
     )..where((c) => c.id.equals(id))).getSingleOrNull();
     if (row == null) {
-      throw StateError('A conversa não existe mais.');
+      throw StateError('A nota não existe mais.');
     }
     if (row.protegidoPorSenha) {
-      throw StateError('Esta conversa já está protegida por senha.');
+      throw StateError('Esta nota já está protegida por senha.');
     }
 
     final salt = PasswordCrypto.newSaltBase64();
@@ -2176,7 +2176,7 @@ class ConversationRepository {
     final hash = await PasswordCrypto.hashKey(key);
 
     await db.transaction(() async {
-      // Cifra as mensagens existentes.
+      // Cifra as anotações existentes.
       final messages = await (db.select(
         db.messages,
       )..where((m) => m.conversationId.equals(id))).get();
@@ -2232,7 +2232,7 @@ class ConversationRepository {
         }
       });
 
-      // Grava os metadados de senha na conversa (e o rascunho cifrado).
+      // Grava os metadados de senha na nota (e o rascunho cifrado).
       await (db.update(db.conversations)..where((c) => c.id.equals(id))).write(
         ConversationsCompanion(
           protegidoPorSenha: const Value(true),
@@ -2247,7 +2247,7 @@ class ConversationRepository {
       );
     });
 
-    // Rascunhos criados enquanto a conversa estava aberta estavam em
+    // Rascunhos criados enquanto a nota estava aberta estavam em
     // texto puro no disco: apaga (edição de arquivo e folha).
     final messageIds = await getMessageIds(id, allContainers: true);
     await EditDraftStore.deleteMany(messageIds);
@@ -2256,25 +2256,25 @@ class ConversationRepository {
     }
     await FolhaDraftStore.deleteByKeyPrefix('new:$id:');
 
-    // Deixa a conversa desbloqueada na sessão (usuário acabou de provar a
+    // Deixa a nota desbloqueada na sessão (usuário acabou de provar a
     // senha ao ativar).
     _unlockedKeys[id] = key;
   }
 
-  /// Desativa a proteção: verifica a senha, **decifra** todas as mensagens
+  /// Desativa a proteção: verifica a senha, **decifra** todas as anotações
   /// e limpa `senhaHash`/`salt`/`protegidoPorSenha = false` — tudo em
   /// transação.
   ///
-  /// Lança [StateError] se a senha estiver errada ou a conversa não estiver
+  /// Lança [StateError] se a senha estiver errada ou a nota não estiver
   /// protegida.
   Future<void> unprotectConversation(String id, String password) async {
     _plaintextCache.clear();
     final row = await (db.select(
       db.conversations,
     )..where((c) => c.id.equals(id))).getSingleOrNull();
-    if (row == null) throw StateError('A conversa não existe mais.');
+    if (row == null) throw StateError('A nota não existe mais.');
     if (!row.protegidoPorSenha) {
-      throw StateError('Esta conversa não está protegida por senha.');
+      throw StateError('Esta nota não está protegida por senha.');
     }
 
     final salt = row.salt;
@@ -2364,7 +2364,7 @@ class ConversationRepository {
     _unlockedKeys.remove(id);
   }
 
-  /// Troca a senha mantendo a conversa protegida. Verifica a senha atual,
+  /// Troca a senha mantendo a nota protegida. Verifica a senha atual,
   /// deriva uma nova chave (novo salt), **re-cifra tudo** (decifra com a
   /// antiga, cifra com a nova) e atualiza `senhaHash`/`salt` — em transação.
   ///
@@ -2378,9 +2378,9 @@ class ConversationRepository {
     final row = await (db.select(
       db.conversations,
     )..where((c) => c.id.equals(id))).getSingleOrNull();
-    if (row == null) throw StateError('A conversa não existe mais.');
+    if (row == null) throw StateError('A nota não existe mais.');
     if (!row.protegidoPorSenha) {
-      throw StateError('Esta conversa não está protegida por senha.');
+      throw StateError('Esta nota não está protegida por senha.');
     }
 
     final oldSalt = row.salt;
@@ -2499,9 +2499,9 @@ class ConversationRepository {
     _unlockedKeys[id] = newKey;
   }
 
-  /// Verifica a senha de uma conversa protegida. Se correta, devolve a chave
+  /// Verifica a senha de uma nota protegida. Se correta, devolve a chave
   /// e, por padrão, guarda-a em cache na sessão. [cacheKey] pode ser false
-  /// para fluxos que precisam da chave sem desbloquear a conversa.
+  /// para fluxos que precisam da chave sem desbloquear a nota.
   Future<List<int>?> verifyConversationPassword(
     String id,
     String password, {
@@ -2532,8 +2532,8 @@ class ConversationRepository {
   /// Sprint 8 — coloca a chave na sessão depois de a biometria ter
   /// validado o usuário. A chave é conferida contra `senhaHash` antes
   /// de ser aceita: um enrolamento biométrico velho (senha trocada,
-  /// conversa restaurada/re-protegida) devolveria a chave antiga, e
-  /// mensagens novas seriam cifradas com ela — ilegíveis para a senha
+  /// nota restaurada/re-protegida) devolveria a chave antiga, e
+  /// anotações novas seriam cifradas com ela — ilegíveis para a senha
   /// atual. Devolve `false` sem desbloquear se a chave não confere.
   Future<bool> unlockWithKey(String conversationId, List<int> key) async {
     final row = await (db.select(
@@ -2557,13 +2557,13 @@ class ConversationRepository {
   List<int>? unlockedKeyOrNull(String conversationId) =>
       _unlockedKeys[conversationId];
 
-  /// Devolve o valor a ser gravado em [field], conforme o estado da conversa:
-  /// - Conversa **não protegida** → devolve [plaintext] como está.
-  /// - Conversa **protegida + chave na sessão** → devolve o ciphertext
+  /// Devolve o valor a ser gravado em [field], conforme o estado da nota:
+  /// - Nota **não protegida** → devolve [plaintext] como está.
+  /// - Nota **protegida + chave na sessão** → devolve o ciphertext
   ///   (`base64(nonce||ciphertext||tag)`).
-  /// - Conversa **protegida + SEM chave na sessão** → lança [StateError]
+  /// - Nota **protegida + SEM chave na sessão** → lança [StateError]
   ///   (não deveria acontecer: o gate da Home impede o envio sem chave;
-  ///   falhar aqui é melhor do que gravar texto puro numa conversa cifrada).
+  ///   falhar aqui é melhor do que gravar texto puro numa nota cifrada).
   ///
   /// [plaintext] nulo devolve nulo (preserva a semântica de campos opcionais).
   Future<String?> _encodeForStorage(
@@ -2582,7 +2582,7 @@ class ConversationRepository {
     final key = _unlockedKeys[conversationId];
     if (key == null) {
       throw StateError(
-        'Conversa protegida, mas a sessão não está desbloqueada. '
+        'Nota protegida, mas a sessão não está desbloqueada. '
         'Desbloqueie antes de gravar.',
       );
     }
@@ -2640,10 +2640,10 @@ class ForwardResult {
   /// Ids criados no destino, na ordem em que foram gravados.
   final List<String> createdIds;
 
-  /// Quantas mensagens da origem foram ignoradas (arquivo físico ausente).
+  /// Quantas anotações da origem foram ignoradas (arquivo físico ausente).
   final int skippedCount;
 
-  /// Quantas mensagens foram consideradas no total.
+  /// Quantas anotações foram consideradas no total.
   final int total;
 
   const ForwardResult({

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/notification_providers.dart';
 import '../screens/calendar_screen.dart';
+import '../l10n/translations.dart';
 
 class CalendarNotificationGate extends ConsumerStatefulWidget {
   final Widget child;
@@ -35,7 +36,7 @@ class _CalendarNotificationGateState
           .start(onNotificationTap: _openMark);
     } catch (error, stackTrace) {
       debugPrint(
-        'Erro ao iniciar lembretes do calendário: $error\n$stackTrace',
+        tr('Erro ao iniciar lembretes do calendário: $error\n$stackTrace'),
       );
     }
   }
@@ -64,7 +65,7 @@ class _CalendarNotificationGateState
   void _showUnavailableSnack() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Esta marcação não está disponível.')),
+      SnackBar(content: Text(tr('Esta marcação não está disponível.'))),
     );
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../calendar/calendar_mark.dart';
+import '../l10n/translations.dart';
 
 class CalendarMarkEditorResult {
   final CalendarMarkDraft draft;
@@ -145,31 +146,31 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     final minutes = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Antecedência personalizada'),
+        title: Text(tr('Antecedência personalizada')),
         content: TextField(
           keyboardType: TextInputType.number,
           onChanged: (value) => enteredMinutes = value,
-          decoration: const InputDecoration(
-            labelText: 'Minutos antes',
-            hintText: 'Ex.: 30',
+          decoration: InputDecoration(
+            labelText: tr('Minutos antes'),
+            hintText: tr('Ex.: 30'),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.pop(context, int.tryParse(enteredMinutes.trim())),
-            child: const Text('Adicionar'),
+            child: Text(tr('Adicionar')),
           ),
         ],
       ),
     );
     if (minutes == null) return;
     if (minutes < 0) {
-      setState(() => _error = 'A antecedência precisa ser zero ou maior.');
+      setState(() => _error = tr('A antecedência precisa ser zero ou maior.'));
       return;
     }
     setState(() {
@@ -179,18 +180,18 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
   }
 
   String _reminderLabel(int minutes) {
-    if (minutes == 0) return 'Na hora';
+    if (minutes == 0) return tr('Na hora');
     if (minutes == 10) return '10 min';
     if (minutes == 60) return '1 h';
-    if (minutes == 1440) return '1 dia';
-    if (minutes == 10080) return '1 semana';
+    if (minutes == 1440) return tr('1 dia');
+    if (minutes == 10080) return tr('1 semana');
     return '$minutes min';
   }
 
   void _save() {
     final title = _titleController.text.trim();
     if (!_isLinked && title.isEmpty) {
-      setState(() => _error = 'Informe um título para a marcação.');
+      setState(() => _error = tr('Informe um título para a marcação.'));
       return;
     }
     final interval = int.tryParse(_intervalController.text.trim()) ?? 0;
@@ -205,11 +206,11 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     if (_recurrenceType != RecurrenceType.none &&
         _recurrenceEndMode == 2 &&
         (count == null || count < 1)) {
-      setState(() => _error = 'Informe uma quantidade válida de ocorrências.');
+      setState(() => _error = tr('Informe uma quantidade válida de ocorrências.'));
       return;
     }
     if (_recurrenceType == RecurrenceType.weekly && _recurrenceDays == 0) {
-      setState(() => _error = 'Selecione ao menos um dia da semana.');
+      setState(() => _error = tr('Selecione ao menos um dia da semana.'));
       return;
     }
 
@@ -256,7 +257,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
       scrollable: true,
       actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       actionsOverflowButtonSpacing: 8,
-      title: Text(widget.mark == null ? 'Nova marcação' : 'Editar marcação'),
+      title: Text(widget.mark == null ? tr('Nova marcação') : tr('Editar marcação')),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: SizedBox(
@@ -270,38 +271,38 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                   controller: _titleController,
                   autofocus: true,
                   scrollPadding: const EdgeInsets.only(bottom: 260),
-                  decoration: const InputDecoration(labelText: 'Título'),
+                  decoration: InputDecoration(labelText: tr('Título')),
                   textCapitalization: TextCapitalization.sentences,
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _descriptionController,
                   scrollPadding: const EdgeInsets.only(bottom: 260),
-                  decoration: const InputDecoration(labelText: 'Descrição'),
+                  decoration: InputDecoration(labelText: tr('Descrição')),
                   minLines: 2,
                   maxLines: 4,
                 ),
                 const SizedBox(height: 12),
               ] else
-                const Text(
-                  'Esta marcação mostrará o conteúdo atual da mensagem.',
+                Text(
+                  tr('Esta marcação mostrará o conteúdo atual da anotação.'),
                 ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 // ITEM 5 — ícone identificador à esquerda (antes era
                 // trailing; o toque na linha continua abrindo o seletor).
                 leading: const Icon(Icons.calendar_month),
-                title: const Text('Data'),
+                title: Text(tr('Data')),
                 subtitle: Text(_dateLabel(context, _date)),
                 onTap: _chooseDate,
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.schedule_outlined),
-                title: const Text('Horário'),
+                title: Text(tr('Horário')),
                 subtitle: Text(
                   _timeMinutes == null
-                      ? 'Usar horário padrão'
+                      ? tr('Usar horário padrão')
                       : MaterialLocalizations.of(context).formatTimeOfDay(
                           TimeOfDay(
                             hour: _timeMinutes! ~/ 60,
@@ -313,12 +314,12 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                   children: [
                     if (_timeMinutes != null)
                       IconButton(
-                        tooltip: 'Remover horário',
+                        tooltip: tr('Remover horário'),
                         onPressed: () => setState(() => _timeMinutes = null),
                         icon: const Icon(Icons.clear),
                       ),
                     IconButton(
-                      tooltip: 'Escolher horário',
+                      tooltip: tr('Escolher horário'),
                       onPressed: _chooseTime,
                       icon: const Icon(Icons.schedule),
                     ),
@@ -327,15 +328,15 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
               ),
               DropdownButtonFormField<RecurrenceType>(
                 initialValue: _recurrenceType,
-                decoration: const InputDecoration(labelText: 'Repetir'),
-                items: const [
+                decoration: InputDecoration(labelText: tr('Repetir')),
+                items: [
                   DropdownMenuItem(
                     value: RecurrenceType.none,
                     child: Row(
                       children: [
                         Icon(Icons.block_outlined),
                         SizedBox(width: 12),
-                        Text('Nunca'),
+                        Text(tr('Nunca')),
                       ],
                     ),
                   ),
@@ -345,7 +346,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                       children: [
                         Icon(Icons.today_outlined),
                         SizedBox(width: 12),
-                        Text('Todo dia'),
+                        Text(tr('Todo dia')),
                       ],
                     ),
                   ),
@@ -355,7 +356,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                       children: [
                         Icon(Icons.date_range_outlined),
                         SizedBox(width: 12),
-                        Text('Toda semana'),
+                        Text(tr('Toda semana')),
                       ],
                     ),
                   ),
@@ -365,7 +366,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                       children: [
                         Icon(Icons.calendar_view_month_outlined),
                         SizedBox(width: 12),
-                        Text('Todo mês'),
+                        Text(tr('Todo mês')),
                       ],
                     ),
                   ),
@@ -375,7 +376,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                       children: [
                         Icon(Icons.event_repeat_outlined),
                         SizedBox(width: 12),
-                        Text('Todo ano'),
+                        Text(tr('Todo ano')),
                       ],
                     ),
                   ),
@@ -389,9 +390,9 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                 TextField(
                   controller: _intervalController,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Repetir a cada',
-                    suffixText: 'intervalo(s)',
+                  decoration: InputDecoration(
+                    labelText: tr('Repetir a cada'),
+                    suffixText: tr('intervalo(s)'),
                   ),
                 ),
                 if (_recurrenceType == RecurrenceType.weekly)
@@ -430,15 +431,15 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                   padding: const EdgeInsets.only(top: 12),
                   child: DropdownButtonFormField<int>(
                     initialValue: _recurrenceEndMode,
-                    decoration: const InputDecoration(labelText: 'Termina'),
-                    items: const [
+                    decoration: InputDecoration(labelText: tr('Termina')),
+                    items: [
                       DropdownMenuItem(
                         value: 0,
                         child: Row(
                           children: [
                             Icon(Icons.block_outlined),
                             SizedBox(width: 12),
-                            Text('Nunca'),
+                            Text(tr('Nunca')),
                           ],
                         ),
                       ),
@@ -448,7 +449,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                           children: [
                             Icon(Icons.event_outlined),
                             SizedBox(width: 12),
-                            Text('Em uma data'),
+                            Text(tr('Em uma data')),
                           ],
                         ),
                       ),
@@ -458,7 +459,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                           children: [
                             Icon(Icons.repeat_outlined),
                             SizedBox(width: 12),
-                            Text('Após N vezes'),
+                            Text(tr('Após N vezes')),
                           ],
                         ),
                       ),
@@ -485,7 +486,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                       contentPadding: EdgeInsets.zero,
                       // ITEM 5 — ícone identificador à esquerda.
                       leading: const Icon(Icons.event_outlined),
-                      title: const Text('Data final'),
+                      title: Text(tr('Data final')),
                       subtitle: Text(_dateLabel(context, _recurrenceUntil!)),
                       onTap: _chooseUntil,
                     ),
@@ -497,14 +498,14 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                       controller: _countController,
                       keyboardType: TextInputType.number,
                       scrollPadding: const EdgeInsets.only(bottom: 260),
-                      decoration: const InputDecoration(
-                        labelText: 'Número de ocorrências',
+                      decoration: InputDecoration(
+                        labelText: tr('Número de ocorrências'),
                       ),
                     ),
                   ),
               ],
               const SizedBox(height: 12),
-              Text('Lembretes', style: Theme.of(context).textTheme.titleSmall),
+              Text(tr('Lembretes'), style: Theme.of(context).textTheme.titleSmall),
               Wrap(
                 spacing: 4,
                 runSpacing: 6,
@@ -525,7 +526,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
                     ),
                   ActionChip(
                     avatar: const Icon(Icons.add_alarm_outlined, size: 18),
-                    label: const Text('Personalizado'),
+                    label: Text(tr('Personalizado')),
                     onPressed: _addCustomReminder,
                   ),
                   for (final offset in _reminderOffsets.difference({
@@ -558,9 +559,9 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
-        FilledButton(onPressed: _save, child: const Text('Salvar')),
+        FilledButton(onPressed: _save, child: Text(tr('Salvar'))),
       ],
     );
   }

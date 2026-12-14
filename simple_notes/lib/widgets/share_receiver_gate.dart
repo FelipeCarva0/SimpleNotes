@@ -7,6 +7,7 @@ import '../screens/chat_screen.dart';
 import '../screens/destination_picker_screen.dart';
 import '../services/attachment_service.dart';
 import '../services/share_receiver.dart';
+import '../l10n/translations.dart';
 
 /// Sprint 7 (7.6) — recebe compartilhamento de outros apps.
 ///
@@ -16,7 +17,7 @@ import '../services/share_receiver.dart';
 ///
 /// Ao receber payload (texto + arquivos), empilha a
 /// [DestinationPickerScreen] no Navigator raiz. Escolhido o destino:
-/// 1) se há texto, cria **primeiro** uma mensagem de texto (S7-9);
+/// 1) se há texto, cria **primeiro** uma anotação de texto (S7-9);
 /// 2) os arquivos viram anexos via `appendMessages` (bloco 7.3);
 /// 3) volta para a Home e abre a [ChatScreen] do destino.
 ///
@@ -97,7 +98,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
     }
   }
 
-  /// Escolhe o destino e grava as mensagens. Devolve o id da conversa de
+  /// Escolhe o destino e grava as anotações. Devolve o id da nota de
   /// destino, ou null se cancelou/falhou.
   Future<String?> _process(SharedPayload payload) async {
     // 1) Escolher destino.
@@ -105,17 +106,17 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
         .push<String>(
           MaterialPageRoute(
             builder: (_) => DestinationPickerScreen(
-              title: 'Salvar em',
+              title: tr('Salvar em'),
               subtitle: _subtitleFor(payload),
             ),
           ),
         );
     if (destinationId == null || !mounted) return null;
 
-    // 2) Montar as mensagens: texto primeiro (S7-9), depois arquivos.
+    // 2) Montar as anotações: texto primeiro (S7-9), depois arquivos.
     final items = await _buildItems(payload);
     if (items.isEmpty) {
-      _showSnack('Nada para salvar.');
+      _showSnack(tr('Nada para salvar.'));
       return null;
     }
 
@@ -125,7 +126,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
       await repo.appendMessages(destinationId, items);
     } catch (e) {
       debugPrint('Falha ao salvar compartilhamento: $e');
-      _showSnack('Não foi possível salvar o conteúdo compartilhado.');
+      _showSnack(tr('Não foi possível salvar o conteúdo compartilhado.'));
       return null;
     }
     if (!mounted) return null;
@@ -144,7 +145,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
     if (n > 0) {
       return '$n ${n == 1 ? 'arquivo' : 'arquivos'}';
     }
-    return 'Texto';
+    return tr('Texto');
   }
 
   Future<List<NewMessage>> _buildItems(SharedPayload payload) async {

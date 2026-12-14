@@ -43,8 +43,9 @@ import 'calendar_screen.dart';
 import 'folha_editor_screen.dart';
 import '../utils/text_lists.dart';
 import '../widgets/text_input_dialog.dart';
+import '../l10n/translations.dart';
 
-/// Tela de chat de uma Conversa (RF01, RF02, RF03) — Sprint 1: só mensagens
+/// Tela de chat de uma Nota (RF01, RF02, RF03) — Sprint 1: só anotações
 /// de texto. Anexos de arquivo (RF02.3) entram na Sprint 2 e o gesto de
 /// arrastar para tag (RF04) na Sprint 3 — os pontos de extensão ficam
 /// marcados nos comentários abaixo.
@@ -54,8 +55,8 @@ class ChatScreen extends ConsumerStatefulWidget {
   final String? initialMessageId;
 
   /// Sessão da pesquisa simples compartilhada entre as telas da
-  /// mesma conversa (raiz e envelopes). Quando uma tela abre outra
-  /// da mesma conversa, ela passa a própria sessão adiante: a barra
+  /// mesma nota (raiz e envelopes). Quando uma tela abre outra
+  /// da mesma nota, ela passa a própria sessão adiante: a barra
   /// de busca (consulta, contagem e setas) acompanha a navegação
   /// para dentro e para fora dos envelopes, sem divergir.
   final WordSearchSession? searchSession;
@@ -93,7 +94,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Offset? _lastPointer;
   int? _lastDropIndex;
   /// Sessão da pesquisa simples, compartilhada com as outras telas
-  /// desta conversa (ver [ChatScreen.searchSession]). O estado da
+  /// desta nota (ver [ChatScreen.searchSession]). O estado da
   /// busca mora nela, não nesta tela: entrar num envelope pela seta
   /// da busca mantém consulta, contagem, setas e destaque, e fechar
   /// a busca lá dentro fecha aqui também.
@@ -105,17 +106,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   final Set<String> _selectedIds = {};
   String? _anchorId;
 
-  /// Edição inline (item 1): id da mensagem de texto cujo balão/linha
+  /// Edição inline (item 1): id da anotação de texto cujo balão/linha
   /// está virado em campo editável no lugar. `null` = ninguém editando.
   String? _editingMessageId;
 
   /// Controller do campo de edição (no balão/linha), criado ao começar
-  /// a editar com o texto atual da mensagem e descartado ao
+  /// a editar com o texto atual da anotação e descartado ao
   /// salvar/cancelar. É o mesmo estado que a barra de edição lê para
   /// saber se o texto mudou — campo e barra nunca divergem.
   TextEditingController? _editController;
 
-  /// Texto da mensagem quando a edição começou (para o "mudou ou
+  /// Texto da anotação quando a edição começou (para o "mudou ou
   /// não" que habilita o Salvar da barra de edição).
   String? _editingInitialText;
 
@@ -196,7 +197,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   /// A sessão de busca mudou (nesta tela ou em outra da mesma
-  /// conversa): reconstrói para a barra/contagem/destaque ficarem
+  /// nota): reconstrói para a barra/contagem/destaque ficarem
   /// sincronizados ao ir e voltar entre envelopes.
   void _onSearchSessionChanged() {
     if (mounted) setState(() {});
@@ -234,7 +235,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       setState(() => _envelopePath = path);
     } catch (e) {
       debugPrint('Erro ao carregar caminho do envelope: $e');
-      if (mounted) _showSnack('Não foi possível abrir este envelope.');
+      if (mounted) _showSnack(tr('Não foi possível abrir este envelope.'));
     }
   }
 
@@ -270,7 +271,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ref.invalidate(messagesStreamProvider(widget.conversationId));
     // A sessão guarda consulta e ocorrências (conteúdo decifrado):
-    // fecha junto, em todas as telas da conversa.
+    // fecha junto, em todas as telas da nota.
     _searchSession.close();
     setState(() {
       _locked = true;
@@ -310,7 +311,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _positionsListener.itemPositions.addListener(_onPositionsChanged);
   }
 
-  /// (Re)assina a janela das [_limit] mensagens mais recentes. O stream do
+  /// (Re)assina a janela das [_limit] anotações mais recentes. O stream do
   /// drift continua observando o banco, então toda mudança nessa janela
   /// chega em [_onPage].
   void _subscribe() {
@@ -326,12 +327,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .listen(
           _onPage,
           onError: (Object e) {
-            debugPrint('Erro no stream de mensagens: $e');
+            debugPrint('Erro no stream de anotações: $e');
             _preloading = false;
             _pageSignal?.complete();
             _pageSignal = null;
             // Sem isto, uma falha na primeira emissão deixava a tela no
-            // spinner para sempre, sem mensagem nem como tentar de novo.
+            // spinner para sempre, sem anotação nem como tentar de novo.
             if (mounted && !_paginationReady) {
               setState(() => _loadError = true);
             }
@@ -349,7 +350,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         return byPosition != 0 ? byPosition : a.id.compareTo(b.id);
       });
 
-    // Mensagem realmente nova no fim (envio/anexo) => rola para o fim.
+    // Anotação realmente nova no fim (envio/anexo) => rola para o fim.
     final newestId = sorted.isEmpty ? null : sorted.last.id;
     final hasNewAtEnd =
         _paginationReady && newestId != null && !_ids.contains(newestId);
@@ -403,7 +404,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
 
     // Lista invertida: índice 0 = mais nova; o MAIOR índice visível é a
-    // mensagem mais antiga na tela. Quando ela chega perto do fim da janela
+    // anotação mais antiga na tela. Quando ela chega perto do fim da janela
     // carregada, amplia a janela em mais uma página.
     final maxVisible = positions
         .map((p) => p.index)
@@ -495,7 +496,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         if (picked.isEmpty || !mounted) return;
         await _sendPickedMany(picked);
       } else if (action == AttachmentAction.createFolha) {
-        // Sprint 23 (RF27): abre o editor de folha; a mensagem é
+        // Sprint 23 (RF27): abre o editor de folha; a anotação é
         // criada pelo próprio editor ao salvar.
         if (!mounted) return;
         await Navigator.push<void>(
@@ -525,7 +526,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     } on AttachmentPermissionException catch (e) {
       _showSnack(e.message);
     } catch (e) {
-      _showSnack('Não foi possível anexar.');
+      _showSnack(tr('Não foi possível anexar.'));
       debugPrint('Erro ao anexar: $e');
     } finally {
       if (isCapture) await service.clearPendingCapture();
@@ -554,16 +555,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final newName = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Renomear arquivo'),
+        title: Text(tr('Renomear arquivo')),
         content: TextField(controller: controller, autofocus: true),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Salvar'),
+            child: Text(tr('Salvar')),
           ),
         ],
       ),
@@ -694,9 +695,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (sent == total) {
       _scrollToBottomOnNextFrame();
     } else if (_batchCancelled) {
-      _showSnack('Cancelado. $sent de $total enviados.');
+      _showSnack('${tr('Cancelado.')} $sent ${tr('de')} $total ${tr('enviados.')}');
     } else if (failed) {
-      _showSnack('Falha no envio. $sent de $total enviados.');
+      _showSnack('${tr('Falha no envio.')} $sent ${tr('de')} $total ${tr('enviados.')}');
     }
   }
 
@@ -713,8 +714,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
   }
 
-  /// Todas as mensagens da conversa, esperando o carregamento terminar.
-  /// Usado só pelas buscas (que precisam da conversa inteira, fora da janela
+  /// Todas as anotações da nota, esperando o carregamento terminar.
+  /// Usado só pelas buscas (que precisam da nota inteira, fora da janela
   /// paginada). Nunca devolve "vazio por ainda estar carregando".
   Future<List<Message>> _loadAllMessages() {
     return ref.read(messagesStreamProvider(widget.conversationId).future);
@@ -726,7 +727,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   void _scrollToLatest() {
     if (!_itemScrollController.isAttached) return;
-    // Lista invertida: o índice 0 é a mensagem mais recente.
+    // Lista invertida: o índice 0 é a anotação mais recente.
     _itemScrollController.scrollTo(
       index: 0,
       duration: const Duration(milliseconds: 200),
@@ -734,7 +735,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  /// Destaque temporário da mensagem, sem rolar a lista.
+  /// Destaque temporário da anotação, sem rolar a lista.
   void _flashHighlight(String messageId) {
     _highlightTimer?.cancel();
     setState(() => _highlightedId = messageId);
@@ -747,15 +748,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final found = await _repo.getMessagesByIds([messageId]);
     if (!mounted || _disposed || found.isEmpty) return;
     if (found.first.envelopeId != widget.envelopeId) {
-      // A tela nasceu na raiz, mas a mensagem mora num envelope
-      // (ex.: "Ir para a mensagem" do calendário): navega até lá.
+      // A tela nasceu na raiz, mas a anotação mora num envelope
+      // (ex.: "Ir para a anotação" do calendário): navega até lá.
       await _navigateToMessage(found.first);
       return;
     }
     await _scrollToMessageById(messageId);
   }
 
-  /// Sprint 6: vai até a mensagem, esteja ela neste nível, dentro de
+  /// Sprint 6: vai até a anotação, esteja ela neste nível, dentro de
   /// um envelope ou fora dele. A sessão de busca acompanha a tela
   /// nova, então as setas e a contagem não somem ao entrar no
   /// envelope — e voltar para um nível já aberto reutiliza a tela
@@ -773,7 +774,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Navega até [target], trocando de tela só quando o envelope dela
   /// é outro:
-  /// - mesmo nível: só rola até a mensagem;
+  /// - mesmo nível: só rola até a anotação;
   /// - nível já aberto na pilha: volta para aquela tela (popUntil) e
   ///   rola nela — nada de duplicada por cima;
   /// - envelope descendente do atual: empilha a tela dele;
@@ -809,7 +810,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           );
         } catch (error) {
           debugPrint('Erro ao abrir envelope da busca: $error');
-          if (mounted) _showSnack('Não foi possível abrir este envelope.');
+          if (mounted) _showSnack(tr('Não foi possível abrir este envelope.'));
           return;
         }
       }
@@ -831,7 +832,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// Rola até a mensagem neste nível, paginando a janela até
+  /// Rola até a anotação neste nível, paginando a janela até
   /// incluí-la se ela ainda não estiver carregada, e a destaca.
   Future<void> _scrollToMessageById(String messageId) async {
     if (_disposed || !mounted) return;
@@ -884,7 +885,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     return result;
   }
 
-  /// Onde a mensagem em movimento cairia com o dedo em [globalY]:
+  /// Onde a anotação em movimento cairia com o dedo em [globalY]:
   /// índice final e Y (global) da linha de inserção.
   _Drop? _computeDrop(Offset global, List<Message> messages) {
     for (final envelope in messages) {
@@ -910,20 +911,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final movedIdx = messages.indexWhere((m) => m.id == _moveId);
     if (movedIdx < 0) return null;
 
-    // A linha da própria mensagem movida fica de fora: ela pode estar mantida
+    // A linha da própria anotação movida fica de fora: ela pode estar mantida
     // viva fora da tela, com uma posição sem significado.
     final rects = _itemRects()..remove(movedIdx);
     if (rects.isEmpty) return null;
 
     final minRendered = rects.keys.reduce((a, b) => a < b ? a : b);
 
-    // Mensagens mais antigas que as montadas estão acima da tela.
+    // Anotações mais antigas que as montadas estão acima da tela.
     var s = minRendered - (movedIdx < minRendered ? 1 : 0);
     for (final e in rects.entries) {
       if (e.value.center.dy < global.dy) s++;
     }
 
-    // Posição "t" na lista SEM a mensagem movida -> índice cronológico.
+    // Posição "t" na lista SEM a anotação movida -> índice cronológico.
     int toChron(int t) => t < movedIdx ? t : t + 1;
 
     final others = messages.length - 1;
@@ -1023,11 +1024,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           visual!.envelopeTargetId,
         );
         if (mounted && locations.isNotEmpty) {
-          _showEnvelopeUndoSnack('Itens movidos para o envelope.', locations);
+          _showEnvelopeUndoSnack(tr('Itens movidos para o envelope.'), locations);
           if (_selecting) _exitSelection();
         }
       } else if (id != null && visual?.dropIndex != null) {
-        // Índice da janela -> índice global da conversa.
+        // Índice da janela -> índice global da nota.
         final total = _totalCount < _ordered.length
             ? _ordered.length
             : _totalCount;
@@ -1043,8 +1044,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
       }
     } catch (e) {
-      debugPrint('Erro ao mover mensagem: $e');
-      _showSnack('Não foi possível mover a mensagem.');
+      debugPrint(tr('Erro ao mover anotação: $e'));
+      _showSnack(tr('Não foi possível mover a anotação.'));
     } finally {
       _resetMove();
     }
@@ -1096,7 +1097,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     double step = 0;
     if (y < zone) {
       // Perto do topo: a lista é invertida, então avançar o offset mostra
-      // mensagens mais ANTIGAS.
+      // anotações mais ANTIGAS.
       step = maxStep * ((zone - y) / zone).clamp(0.0, 1.0).toDouble();
     } else if (y > area.size.height - zone) {
       final depth = (y - (area.size.height - zone)) / zone;
@@ -1113,21 +1114,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
       );
     } catch (e) {
-      debugPrint('Falha na rolagem automática: $e');
+      debugPrint(tr('Falha na rolagem automática: $e'));
     }
   }
 
-  /// Aviso "Mensagem movida" com a opção de voltar à posição original.
+  /// Aviso "Anotação movida" com a opção de voltar à posição original.
   void _showUndoSnack(String messageId, int originalIndex) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: const Text('Mensagem movida'),
+          content: Text(tr('Anotação movida')),
           duration: const Duration(seconds: 5),
           dismissDirection: DismissDirection.horizontal,
           action: SnackBarAction(
-            label: 'Desfazer',
+            label: tr('Desfazer'),
             onPressed: () async {
               try {
                 await ref
@@ -1136,7 +1137,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 if (mounted) _flashHighlight(messageId);
               } catch (e) {
                 debugPrint('Erro ao desfazer: $e');
-                _showSnack('Não foi possível desfazer.');
+                _showSnack(tr('Não foi possível desfazer.'));
               }
             },
           ),
@@ -1196,18 +1197,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   if (!mounted || conversation == null) return;
   final title = await showTextInputDialog(
     context,
-    title: 'Renomear conversa',
+    title: tr('Renomear nota'),
     initialText: conversation.titulo,
-    hint: 'Nome da conversa',
+    hint: tr('Nome da nota'),
   );
   // Bug 5: confirmar sem mudar o título não pode limpar a flag de
-  // título automático — a conversa vazia continuaria sem ser descartada.
+  // título automático — a nota vazia continuaria sem ser descartada.
   if (title == null || title.isEmpty || title == conversation.titulo) return;
   if (!mounted) return;
   await _repo.renameAndRemoveAutomaticTitle(widget.conversationId, title);
   if (!mounted) return;
   // O título da AppBar vem de um FutureProvider: sem invalidar, ele
-  // continuaria mostrando o título antigo até reabrir a conversa.
+  // continuaria mostrando o título antigo até reabrir a nota.
   ref.invalidate(conversationByIdProvider(widget.conversationId));
   setState(() => _automaticTitle = false);
 }
@@ -1234,8 +1235,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// Sprint 21 (RF25) — modo de visualização desta conversa:
-  /// Seguir global · Padrão · Caderno. Resolução: conversa > global >
+  /// Sprint 21 (RF25) — modo de visualização desta nota:
+  /// Seguir global · Padrão · Caderno. Resolução: nota > global >
   /// Padrão (ver `lib/utils/conversation_view.dart`).
   Future<void> _chooseViewMode() async {
     final conversation = await _repo.getById(widget.conversationId);
@@ -1245,7 +1246,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Modo de visualização'),
+          title: Text(tr('Modo de visualização')),
           content: RadioGroup<int?>(
             groupValue: selected,
             onChanged: (value) =>
@@ -1257,31 +1258,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 // rádio (o controle continua à esquerda, como antes).
                 RadioListTile<int?>(
                   value: null,
-                  title: const Row(
+                  title: Row(
                     children: [
                       Icon(Icons.public),
                       SizedBox(width: 12),
-                      Text('Seguir global'),
+                      Text(tr('Seguir global')),
                     ],
                   ),
                 ),
                 RadioListTile<int?>(
                   value: conversationViewStandardValue,
-                  title: const Row(
+                  title: Row(
                     children: [
                       Icon(Icons.chat_bubble_outline),
                       SizedBox(width: 12),
-                      Text('Padrão'),
+                      Text(tr('Padrão')),
                     ],
                   ),
                 ),
                 RadioListTile<int?>(
                   value: conversationViewNotebookValue,
-                  title: const Row(
+                  title: Row(
                     children: [
                       Icon(Icons.book_outlined),
                       SizedBox(width: 12),
-                      Text('Caderno'),
+                      Text(tr('Caderno')),
                     ],
                   ),
                 ),
@@ -1294,14 +1295,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 context,
                 (confirmed: false, value: null),
               ),
-              child: const Text('Cancelar'),
+              child: Text(tr('Cancelar')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(
                 context,
                 (confirmed: true, value: selected),
               ),
-              child: const Text('Salvar'),
+              child: Text(tr('Salvar')),
             ),
           ],
         ),
@@ -1312,7 +1313,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     ref.invalidate(conversationByIdProvider(widget.conversationId));
   }
 
-  /// Sprint 21 (RF25) — ocultar nome de foto, vídeo, folha e áudio nesta conversa:
+  /// Sprint 21 (RF25) — ocultar nome de foto, vídeo, folha e áudio nesta nota:
   /// Seguir global · Mostrar · Ocultar.
   Future<void> _chooseHideMediaNames() async {
     final conversation = await _repo.getById(widget.conversationId);
@@ -1322,7 +1323,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Nome de foto, vídeo, folha e áudio'),
+          title: Text(tr('Nome de foto, vídeo, folha e áudio')),
           content: RadioGroup<int?>(
             groupValue: selected,
             onChanged: (value) =>
@@ -1334,31 +1335,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 // rádio (o controle continua à esquerda, como antes).
                 RadioListTile<int?>(
                   value: null,
-                  title: const Row(
+                  title: Row(
                     children: [
                       Icon(Icons.public),
                       SizedBox(width: 12),
-                      Text('Seguir global'),
+                      Text(tr('Seguir global')),
                     ],
                   ),
                 ),
                 RadioListTile<int?>(
                   value: hideMediaNamesShowValue,
-                  title: const Row(
+                  title: Row(
                     children: [
                       Icon(Icons.visibility_outlined),
                       SizedBox(width: 12),
-                      Text('Mostrar'),
+                      Text(tr('Mostrar')),
                     ],
                   ),
                 ),
                 RadioListTile<int?>(
                   value: hideMediaNamesHideValue,
-                  title: const Row(
+                  title: Row(
                     children: [
                       Icon(Icons.visibility_off_outlined),
                       SizedBox(width: 12),
-                      Text('Ocultar'),
+                      Text(tr('Ocultar')),
                     ],
                   ),
                 ),
@@ -1371,14 +1372,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 context,
                 (confirmed: false, value: null),
               ),
-              child: const Text('Cancelar'),
+              child: Text(tr('Cancelar')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(
                 context,
                 (confirmed: true, value: selected),
               ),
-              child: const Text('Salvar'),
+              child: Text(tr('Salvar')),
             ),
           ],
         ),
@@ -1394,21 +1395,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Novo envelope'),
+        title: Text(tr('Novo envelope')),
         content: TextField(
           autofocus: true,
           onChanged: (value) => enteredName = value,
-          decoration: const InputDecoration(labelText: 'Nome'),
+          decoration: InputDecoration(labelText: tr('Nome')),
           textCapitalization: TextCapitalization.sentences,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, enteredName.trim()),
-            child: const Text('Criar'),
+            child: Text(tr('Criar')),
           ),
         ],
       ),
@@ -1421,7 +1422,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _scrollToBottomOnNextFrame();
     } catch (e) {
       debugPrint('Erro ao criar envelope: $e');
-      _showSnack('Não foi possível criar o envelope.');
+      _showSnack(tr('Não foi possível criar o envelope.'));
     }
   }
 
@@ -1469,7 +1470,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       messages = await _loadAllMessages();
     } catch (error) {
       debugPrint('Erro ao preparar envio para envelope: $error');
-      if (mounted) _showSnack('Não foi possível enviar os itens.');
+      if (mounted) _showSnack(tr('Não foi possível enviar os itens.'));
       return;
     }
     if (!mounted) return;
@@ -1506,10 +1507,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     try {
       final locations = await _repo.moveToEnvelope(ids, targetId);
       if (!mounted || locations.isEmpty) return;
-      _showEnvelopeUndoSnack('Itens movidos para o envelope.', locations);
+      _showEnvelopeUndoSnack(tr('Itens movidos para o envelope.'), locations);
     } catch (error) {
       debugPrint('Erro ao mover itens para envelope: $error');
-      if (mounted) _showSnack('Não foi possível mover os itens.');
+      if (mounted) _showSnack(tr('Não foi possível mover os itens.'));
     }
   }
 
@@ -1518,20 +1519,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final moveToParent = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Retirar do envelope'),
-        content: const Text('Escolha onde colocar os itens retirados.'),
+        title: Text(tr('Retirar do envelope')),
+        content: Text(tr('Escolha onde colocar os itens retirados.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Voltar à origem'),
+            child: Text(tr('Voltar à origem')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Como próxima mensagem'),
+            child: Text(tr('Como próxima anotação')),
           ),
         ],
       ),
@@ -1546,10 +1547,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ? await _repo.moveToEnvelopeEnd(_selectedIds, destination)
           : await _repo.moveToEnvelope(_selectedIds, null);
       if (!mounted || locations.isEmpty) return;
-      _showEnvelopeUndoSnack('Itens retirados do envelope.', locations);
+      _showEnvelopeUndoSnack(tr('Itens retirados do envelope.'), locations);
     } catch (error) {
       debugPrint('Erro ao retirar itens do envelope: $error');
-      if (mounted) _showSnack('Não foi possível retirar os itens.');
+      if (mounted) _showSnack(tr('Não foi possível retirar os itens.'));
     }
   }
 
@@ -1561,7 +1562,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
       if (!mounted) return;
       if (childIds.isEmpty) {
-        _showSnack('Este envelope não contém itens para transferir.');
+        _showSnack(tr('Este envelope não contém itens para transferir.'));
         return;
       }
 
@@ -1569,10 +1570,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (targetId == null || !mounted) return;
       final locations = await _repo.moveToEnvelope(childIds, targetId);
       if (!mounted || locations.isEmpty) return;
-      _showEnvelopeUndoSnack('Conteúdo transferido.', locations);
+      _showEnvelopeUndoSnack(tr('Conteúdo transferido.'), locations);
     } catch (error) {
-      debugPrint('Erro ao transferir conteúdo do envelope: $error');
-      if (mounted) _showSnack('Não foi possível transferir o conteúdo.');
+      debugPrint(tr('Erro ao transferir conteúdo do envelope: $error'));
+      if (mounted) _showSnack(tr('Não foi possível transferir o conteúdo.'));
     }
   }
 
@@ -1584,31 +1585,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
       if (!mounted) return;
       if (childIds.isEmpty) {
-        _showSnack('Este envelope já está vazio.');
+        _showSnack(tr('Este envelope já está vazio.'));
         return;
       }
 
       final moveToParent = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Esvaziar envelope?'),
+          title: Text(tr('Esvaziar envelope?')),
           content: Text(
             '${childIds.length} '
-            '${childIds.length == 1 ? 'item será retirado' : 'itens serão retirados'}. '
-            'Escolha onde colocá-los.',
+            '${childIds.length == 1 ? tr('item será retirado') : tr('itens serão retirados')}. '
+            '${tr('Escolha onde colocá-los.')}',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
+              child: Text(tr('Cancelar')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Voltar à origem'),
+              child: Text(tr('Voltar à origem')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Como próximas mensagens'),
+              child: Text(tr('Como próximas anotações')),
             ),
           ],
         ),
@@ -1619,10 +1620,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ? await _repo.moveToEnvelopeEnd(childIds, envelope.envelopeId)
           : await _repo.moveToEnvelope(childIds, null);
       if (!mounted || locations.isEmpty) return;
-      _showEnvelopeUndoSnack('Envelope esvaziado.', locations);
+      _showEnvelopeUndoSnack(tr('Envelope esvaziado.'), locations);
     } catch (error) {
       debugPrint('Erro ao esvaziar o envelope: $error');
-      if (mounted) _showSnack('Não foi possível esvaziar o envelope.');
+      if (mounted) _showSnack(tr('Não foi possível esvaziar o envelope.'));
     }
   }
 
@@ -1639,7 +1640,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           .map((message) => message.id)
           .toList();
       if (copyableIds.isEmpty) {
-        _showSnack('Envelopes ainda não podem ser copiados.');
+        _showSnack(tr('Envelopes ainda não podem ser copiados.'));
         return;
       }
       final skippedEnvelopes = selected.length - copyableIds.length;
@@ -1657,15 +1658,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           : ' $skippedEnvelopes envelopes ignorados.';
       _showSnack(
         result.skippedCount == 0
-            ? '${result.forwardedCount} cópias adicionadas ao envelope.'
-                  '$skippedMessage'
-            : '${result.forwardedCount} cópias adicionadas; '
-                  '${result.skippedCount} arquivos indisponíveis.'
-                  '$skippedMessage',
+            ? '${tr('${result.forwardedCount} cópias adicionadas ao envelope.')}$skippedMessage'
+            : '${tr('${result.forwardedCount} cópias adicionadas; ')}'
+                  '${tr('${result.skippedCount} arquivos indisponíveis.')}$skippedMessage',
       );
     } catch (error) {
-      debugPrint('Erro ao adicionar cópias ao envelope: $error');
-      if (mounted) _showSnack('Não foi possível copiar os itens.');
+      debugPrint(tr('Erro ao adicionar cópias ao envelope: $error'));
+      if (mounted) _showSnack(tr('Não foi possível copiar os itens.'));
     }
   }
 
@@ -1679,7 +1678,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           .toList();
       if (!mounted) return;
       if (duplicateIds.isEmpty) {
-        _showSnack('Envelopes ainda não podem ser duplicados.');
+        _showSnack(tr('Envelopes ainda não podem ser duplicados.'));
         return;
       }
       final skippedEnvelopes = selected.length - duplicateIds.length;
@@ -1699,12 +1698,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         result.skippedCount == 0
             ? '${result.forwardedCount} itens duplicados.$skippedMessage'
             : '${result.forwardedCount} itens duplicados; '
-                  '${result.skippedCount} arquivos indisponíveis.'
-                  '$skippedMessage',
+                  '${tr('${result.skippedCount} arquivos indisponíveis.')}$skippedMessage',
       );
     } catch (error) {
       debugPrint('Erro ao duplicar itens: $error');
-      if (mounted) _showSnack('Não foi possível duplicar os itens.');
+      if (mounted) _showSnack(tr('Não foi possível duplicar os itens.'));
     }
   }
 
@@ -1721,17 +1719,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           duration: const Duration(seconds: 5),
           dismissDirection: DismissDirection.horizontal,
           action: SnackBarAction(
-            label: 'Desfazer',
+            label: tr('Desfazer'),
             onPressed: () async {
               final undo = _envelopeUndoLocations;
               _envelopeUndoLocations = null;
               if (!mounted || undo == null) return;
               try {
                 await _repo.restoreEnvelopeLocations(undo);
-                if (mounted) _showSnack('Operação desfeita.');
+                if (mounted) _showSnack(tr('Operação desfeita.'));
               } catch (error) {
-                debugPrint('Erro ao desfazer operação de envelope: $error');
-                if (mounted) _showSnack('Não foi possível desfazer.');
+                debugPrint(tr('Erro ao desfazer operação de envelope: $error'));
+                if (mounted) _showSnack(tr('Não foi possível desfazer.'));
               }
             },
           ),
@@ -1743,7 +1741,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Regras:
   /// - Ações em lote (Copiar/Compartilhar/Enviar para
   ///   envelope/Excluir/Data/Calendário) só fazem sentido com pelo
-  ///   menos 1 mensagem selecionada. Mover ou copiar para o envelope
+  ///   menos 1 anotação selecionada. Mover ou copiar para o envelope
   ///   é perguntado dentro da folha de seleção de envelope.
   /// - Ações individuais (Editar texto/Renomear) só com exatamente 1
   ///   selecionada, e conforme o tipo dela.
@@ -1757,22 +1755,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     return [
       // Sprint 7 (7.2b) — seleção ampla. Ambos habilitados só quando há
-      // âncora (para "até aqui") ou mensagens na conversa (para "tudo").
+      // âncora (para "até aqui") ou anotações na nota (para "tudo").
       PopupMenuItem(
         value: 'select_to_anchor',
         enabled: _anchorId != null,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.unfold_more),
-          title: Text('Selecionar até aqui'),
+          title: Text(tr('Selecionar até aqui')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
       PopupMenuItem(
         value: 'select_all',
         enabled: _ordered.isNotEmpty || _totalCount > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.select_all),
-          title: Text('Selecionar tudo'),
+          title: Text(tr('Selecionar tudo')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
@@ -1780,18 +1778,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       PopupMenuItem(
         value: 'copy',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.copy_outlined),
-          title: Text('Copiar'),
+          title: Text(tr('Copiar')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
       PopupMenuItem(
         value: 'share',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.share_outlined),
-          title: Text('Compartilhar'),
+          title: Text(tr('Compartilhar')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
@@ -1803,18 +1801,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       PopupMenuItem(
         value: 'forward',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.forward_outlined),
-          title: Text('Encaminhar…'),
+          title: Text(tr('Encaminhar…')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
       PopupMenuItem(
         value: 'duplicate',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.copy_all_outlined),
-          title: Text('Duplicar'),
+          title: Text(tr('Duplicar')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
@@ -1823,9 +1821,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       PopupMenuItem(
         value: 'send_to_envelope',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.outbox_outlined),
-          title: Text('Enviar para envelope…'),
+          title: Text(tr('Enviar para envelope…')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
@@ -1833,27 +1831,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         PopupMenuItem(
           value: 'remove_from_envelope',
           enabled: n > 0,
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.drive_file_move_outlined),
-            title: Text('Retirar do envelope…'),
+            title: Text(tr('Retirar do envelope…')),
             contentPadding: EdgeInsets.zero,
           ),
         ),
       PopupMenuItem(
         value: 'date',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.event_outlined),
-          title: Text('Editar data'),
+          title: Text(tr('Editar data')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
       PopupMenuItem(
         value: 'calendar_mark',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.event_available_outlined),
-          title: Text('Marcar no calendário'),
+          title: Text(tr('Marcar no calendário')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
@@ -1863,55 +1861,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         PopupMenuItem(
           value: 'tag',
           enabled: n > 0,
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.label_outline),
-            title: Text('Definir tag'),
+            title: Text(tr('Definir tag')),
             contentPadding: EdgeInsets.zero,
           ),
         ),
         if (onlyOne != null)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: 'details',
             child: ListTile(
               leading: Icon(Icons.info_outline),
-              title: Text('Detalhes'),
+              title: Text(tr('Detalhes')),
               contentPadding: EdgeInsets.zero,
             ),
           ),
       ],
       // Ações individuais: só com 1 selecionada.
       if (onlyOne?.tipo == MessageType.texto)
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'edit_text',
           child: ListTile(
             leading: Icon(Icons.edit_outlined),
-            title: Text('Editar texto'),
+            title: Text(tr('Editar texto')),
             contentPadding: EdgeInsets.zero,
           ),
         ),
       if (onlyOne?.tipo == MessageType.envelope)
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'rename_envelope',
           child: ListTile(
             leading: Icon(Icons.drive_file_rename_outline),
-            title: Text('Editar informações'),
+            title: Text(tr('Editar informações')),
             contentPadding: EdgeInsets.zero,
           ),
         ),
       if (onlyOne?.tipo == MessageType.envelope) ...[
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'transfer_envelope',
           child: ListTile(
             leading: Icon(Icons.drive_file_move_outline),
-            title: Text('Transferir conteúdo…'),
+            title: Text(tr('Transferir conteúdo…')),
             contentPadding: EdgeInsets.zero,
           ),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'empty_envelope',
           child: ListTile(
             leading: Icon(Icons.inbox_outlined),
-            title: Text('Esvaziar envelope…'),
+            title: Text(tr('Esvaziar envelope…')),
             contentPadding: EdgeInsets.zero,
           ),
         ),
@@ -1919,11 +1917,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (onlyOne != null &&
           onlyOne.tipo != MessageType.texto &&
           onlyOne.tipo != MessageType.envelope)
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'rename_file',
           child: ListTile(
             leading: Icon(Icons.drive_file_rename_outline),
-            title: Text('Renomear arquivo'),
+            title: Text(tr('Renomear arquivo')),
             contentPadding: EdgeInsets.zero,
           ),
         ),
@@ -1931,16 +1929,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       PopupMenuItem(
         value: 'delete',
         enabled: n > 0,
-        child: const ListTile(
+        child: ListTile(
           leading: Icon(Icons.delete_outline),
-          title: Text('Excluir'),
+          title: Text(tr('Excluir')),
           contentPadding: EdgeInsets.zero,
         ),
       ),
     ];
   }
 
-  /// Mensagem única da seleção (se houver exatamente 1).
+  /// Anotação única da seleção (se houver exatamente 1).
   Message? _selectedSingleMessage() {
     if (_selectedIds.length != 1) return null;
     final id = _selectedIds.first;
@@ -2016,7 +2014,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (mounted) _exitSelection();
   }
 
-  /// Copia o **texto** das mensagens de texto selecionadas, em ordem de
+  /// Copia o **texto** das anotações de texto selecionadas, em ordem de
   /// `position`, separadas por linha em branco. Mídia é ignorada com
   /// aviso (S7-6: copiar binário não é confiável no Flutter).
   ///
@@ -2030,8 +2028,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     try {
       messages = await repo.getMessagesByIds(_selectedIds);
     } catch (e) {
-      debugPrint('Erro ao buscar mensagens para copiar: $e');
-      _showSnack('Não foi possível copiar.');
+      debugPrint(tr('Erro ao buscar anotações para copiar: $e'));
+      _showSnack(tr('Não foi possível copiar.'));
       return;
     }
     if (!mounted) return;
@@ -2053,8 +2051,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (texts.isEmpty) {
       _showSnack(
         mediaCount > 0 || envelopeCount > 0
-            ? 'Nenhum texto para copiar (mídia e envelopes não são copiados).'
-            : 'Nada para copiar.',
+            ? tr('Nenhum texto para copiar (mídia e envelopes não são copiados).')
+            : tr('Nada para copiar.'),
       );
       return;
     }
@@ -2064,33 +2062,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final n = texts.length;
     final base =
-        '$n ${n == 1 ? 'mensagem de texto copiada' : 'mensagens de texto copiadas'}';
+        '$n ${n == 1 ? tr('anotação de texto copiada') : tr('anotações de texto copiadas')}';
     final skipped = <String>[
       if (mediaCount > 0)
-        '$mediaCount ${mediaCount == 1 ? 'arquivo não copiado' : 'arquivos não copiados'}',
+        '$mediaCount ${mediaCount == 1 ? tr('arquivo não copiado') : tr('arquivos não copiados')}',
       if (envelopeCount > 0)
-        '$envelopeCount ${envelopeCount == 1 ? 'envelope não copiado' : 'envelopes não copiados'}',
+        '$envelopeCount ${envelopeCount == 1 ? tr('envelope não copiado') : tr('envelopes não copiados')}',
     ];
     _showSnack(skipped.isEmpty ? '$base.' : '$base. ${skipped.join('. ')}.');
   }
 
-  /// Marca, na janela carregada, todas as mensagens entre `_anchorId` e a
+  /// Marca, na janela carregada, todas as anotações entre `_anchorId` e a
   /// **última selecionada** (inclusive). Se `_anchorId` não estiver na
-  /// janela (mensagem muito antiga, ainda não paginada), avisa.
+  /// janela (anotação muito antiga, ainda não paginada), avisa.
   ///
   /// Não busca no banco: opera só sobre `_ordered` (a janela). Para
   /// alcançar fora da janela, use "Selecionar tudo".
   void _selectRangeToAnchor() {
     final anchor = _anchorId;
     if (anchor == null) {
-      _showSnack('Sem âncora: selecione uma mensagem primeiro.');
+      _showSnack(tr('Sem âncora: selecione uma anotação primeiro.'));
       return;
     }
 
     final anchorIdx = _ordered.indexWhere((m) => m.id == anchor);
     if (anchorIdx < 0) {
       _showSnack(
-        'A âncora não está na janela atual. Role a lista ou use '
+        '${tr('A âncora não está na janela atual. Role a lista ou use ')}'
         '"Selecionar tudo".',
       );
       return;
@@ -2129,22 +2127,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _batchCancelled = true;
   }
 
-  /// Sprint 7 (7.5) — compartilha as mensagens selecionadas via share
+  /// Sprint 7 (7.5) — compartilha as anotações selecionadas via share
   /// sheet do sistema. Aviso S7-8 quando a origem é protegida (os
   /// metadados vão para fora em claro). Roda dentro do `AppLockShield`
-  /// para o Z1 não fechar a conversa no meio do share.
+  /// para o Z1 não fechar a nota no meio do share.
   Future<void> _shareSelected() async {
     if (_selectedIds.isEmpty) return;
 
     final repo = ref.read(conversationRepositoryProvider);
 
-    // Busca as mensagens (decifradas, em ordem de position).
+    // Busca as anotações (decifradas, em ordem de position).
     List<Message> messages;
     try {
       messages = await repo.getMessagesByIds(_selectedIds);
     } catch (e) {
-      debugPrint('Erro ao buscar mensagens para compartilhar: $e');
-      _showSnack('Não foi possível compartilhar.');
+      debugPrint(tr('Erro ao buscar anotações para compartilhar: $e'));
+      _showSnack(tr('Não foi possível compartilhar.'));
       return;
     }
     if (messages.isEmpty || !mounted) return;
@@ -2156,7 +2154,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .toList();
     if (envelopeCount > 0) {
       _showSnack(
-        'Envelopes ainda não podem ser encaminhados nem compartilhados.',
+        tr('Envelopes ainda não podem ser encaminhados nem compartilhados.'),
       );
     }
     if (messages.isEmpty) return;
@@ -2168,19 +2166,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Compartilhar de conversa protegida?'),
-          content: const Text(
-            'Os textos e nomes dos arquivos serão enviados para outro '
-            'aplicativo, fora da criptografia desta conversa.',
+          title: Text(tr('Compartilhar de nota protegida?')),
+          content: Text(
+            '${tr('Os textos e nomes dos arquivos serão enviados para outro ')}'
+            'aplicativo, fora da criptografia desta nota.',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancelar'),
+              child: Text(tr('Cancelar')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Compartilhar'),
+              child: Text(tr('Compartilhar')),
             ),
           ],
         ),
@@ -2197,7 +2195,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       result = await shield.run(() => shareService.shareMessages(messages));
     } catch (e) {
       debugPrint('Erro ao compartilhar: $e');
-      if (mounted) _showSnack('Não foi possível compartilhar.');
+      if (mounted) _showSnack(tr('Não foi possível compartilhar.'));
       return;
     }
     if (!mounted) return;
@@ -2206,16 +2204,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // Feedback opcional: só informa em caso de erro do plugin.
     if (result != null && result.status == ShareResultStatus.unavailable) {
-      _showSnack('Nenhum aplicativo disponível para receber o conteúdo.');
+      _showSnack(tr('Nenhum aplicativo disponível para receber o conteúdo.'));
     }
   }
 
-  /// Sprint 7 (7.4) — encaminha as mensagens selecionadas para outra
-  /// conversa. Passos:
+  /// Sprint 7 (7.4) — encaminha as anotações selecionadas para outra
+  /// nota. Passos:
   /// 1. `DestinationPickerScreen` (com a origem desabilitada).
   /// 2. `showForwardOptionsDialog` (data/tag + aviso S7-8).
   /// 3. `forwardMessages` no destino (repositório).
-  /// 4. Snack com resumo + "Abrir conversa".
+  /// 4. Snack com resumo + "Abrir nota".
   Future<void> _forwardSelected() async {
     if (_selectedIds.isEmpty) return;
     final repo = ref.read(conversationRepositoryProvider);
@@ -2223,8 +2221,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     try {
       selectedMessages = await repo.getMessagesByIds(_selectedIds);
     } catch (e) {
-      debugPrint('Erro ao buscar mensagens para encaminhar: $e');
-      _showSnack('Não foi possível encaminhar.');
+      debugPrint(tr('Erro ao buscar anotações para encaminhar: $e'));
+      _showSnack(tr('Não foi possível encaminhar.'));
       return;
     }
     if (!mounted) return;
@@ -2236,7 +2234,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .map((message) => message.id)
         .toList();
     if (envelopeCount > 0) {
-      _showSnack('Envelopes ainda não podem ser encaminhados.');
+      _showSnack(tr('Envelopes ainda não podem ser encaminhados.'));
     }
     if (messageIds.isEmpty) return;
 
@@ -2247,7 +2245,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         builder: (_) => DestinationPickerScreen(
           disabledConversationId: widget.conversationId,
           subtitle:
-              '${messageIds.length} ${messageIds.length == 1 ? "mensagem selecionada" : "mensagens selecionadas"}',
+              tr('${messageIds.length} ${messageIds.length == 1 ? "anotação selecionada" : "anotações selecionadas"}'),
         ),
       ),
     );
@@ -2258,7 +2256,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .read(conversationRepositoryProvider)
         .getById(destinationId);
     if (destConv == null || !mounted) {
-      _showSnack('Conversa de destino indisponível.');
+      _showSnack(tr('Nota de destino indisponível.'));
       return;
     }
     final sourceConv = await ref
@@ -2285,7 +2283,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
     } catch (e) {
       debugPrint('Erro ao encaminhar: $e');
-      _showSnack('Não foi possível encaminhar.');
+      _showSnack(tr('Não foi possível encaminhar.'));
       return;
     }
     if (!mounted) return;
@@ -2296,9 +2294,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final forwarded = result.forwardedCount;
     final skipped = result.skippedCount;
     final base =
-        '$forwarded ${forwarded == 1 ? "mensagem encaminhada" : "mensagens encaminhadas"}';
+        tr('$forwarded ${forwarded == 1 ? "anotação encaminhada" : "anotações encaminhadas"}');
     final skipMsg = skipped > 0
-        ? ' ($skipped ${skipped == 1 ? "ignorada" : "ignoradas"}: arquivo indisponível)'
+        ? tr(' ($skipped ${skipped == 1 ? "ignorada" : "ignoradas"}: arquivo indisponível)')
         : '';
 
     if (!mounted) return;
@@ -2308,7 +2306,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         SnackBar(
           content: Text('$base$skipMsg em "${destConv.titulo}".'),
           action: SnackBarAction(
-            label: 'Abrir',
+            label: tr('Abrir'),
             onPressed: () {
               if (!mounted) return;
               Navigator.push(
@@ -2325,10 +2323,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
   }
 
-  /// Marca todas as mensagens reais da conversa, inclusive as fora da
+  /// Marca todas as anotações reais da nota, inclusive as fora da
   /// janela. Usa `getMessageIds` (7.1b) — só ids, sem conteúdo.
   ///
-  /// Em conversa protegida, também funciona: `getMessageIds` não decifra
+  /// Em nota protegida, também funciona: `getMessageIds` não decifra
   /// nada, só lê `id`s ordenados por `position`.
   Future<void> _selectAll() async {
     final repo = ref.read(conversationRepositoryProvider);
@@ -2339,7 +2337,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
       if (!mounted) return;
       if (ids.isEmpty) {
-        _showSnack('Nenhuma mensagem nesta conversa.');
+        _showSnack(tr('Nenhuma anotação nesta nota.'));
         return;
       }
       setState(() {
@@ -2347,15 +2345,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ..clear()
           ..addAll(ids);
         // Em "selecionar tudo" a âncora perde sentido: qualquer "até
-        // aqui" posterior seria a mensagem inteira de novo.
+        // aqui" posterior seria a anotação inteira de novo.
         _anchorId = null;
       });
       _showSnack(
-        '${ids.length} ${ids.length == 1 ? 'mensagem selecionada' : 'mensagens selecionadas'}.',
+        '${ids.length} ${ids.length == 1 ? tr('anotação selecionada') : tr('anotações selecionadas')}.',
       );
     } catch (e) {
       debugPrint('Erro ao selecionar tudo: $e');
-      _showSnack('Não foi possível selecionar tudo.');
+      _showSnack(tr('Não foi possível selecionar tudo.'));
     }
   }
 
@@ -2376,16 +2374,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!mounted) return;
       _showSnack(
         choice.clear
-            ? 'Tag removida de ${_selectedIds.length} mensagens.'
-            : 'Tag aplicada a ${_selectedIds.length} mensagens.',
+            ? tr('Tag removida de ${_selectedIds.length} anotações.')
+            : tr('Tag aplicada a ${_selectedIds.length} anotações.'),
       );
     } catch (e) {
       debugPrint('Erro ao aplicar tag em lote: $e');
-      _showSnack('Não foi possível aplicar a tag.');
+      _showSnack(tr('Não foi possível aplicar a tag.'));
     }
   }
 
-  /// Edita a data de várias mensagens de uma vez (`setMessageDateMany`).
+  /// Edita a data de várias anotações de uma vez (`setMessageDateMany`).
   Future<void> _editDateMany() async {
     if (_selectedIds.isEmpty) return;
     final picked = await showDatePicker(
@@ -2393,7 +2391,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       initialDate: DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime.now().add(const Duration(days: 365)),
-      helpText: 'Nova data para as mensagens',
+      helpText: tr('Nova data para as anotações'),
     );
     if (picked == null || !mounted) return;
 
@@ -2402,15 +2400,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           .read(conversationRepositoryProvider)
           .setMessageDateMany(_selectedIds, picked);
       if (!mounted) return;
-      _showSnack('Data alterada em ${_selectedIds.length} mensagens.');
+      _showSnack(tr('Data alterada em ${_selectedIds.length} anotações.'));
     } catch (e) {
       debugPrint('Erro ao alterar data em lote: $e');
-      _showSnack('Não foi possível alterar a data.');
+      _showSnack(tr('Não foi possível alterar a data.'));
     }
   }
 
-  /// Exclui várias mensagens (`deleteMessagesMany`, com blocagem de 500
-  /// ids internamente — 7.1c). Confirmação conta mensagens.
+  /// Exclui várias anotações (`deleteMessagesMany`, com blocagem de 500
+  /// ids internamente — 7.1c). Confirmação conta anotações.
   Future<void> _deleteMany() async {
     if (_selectedIds.isEmpty) return;
     final repo = ref.read(conversationRepositoryProvider);
@@ -2424,21 +2422,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Excluir $count ${count == 1 ? 'mensagem' : 'mensagens'}?'),
+        title: Text('${tr('Excluir')} $count ${count == 1 ? tr('anotação') : tr('anotações')}?'),
         content: Text(
           containsEnvelope
-              ? 'Os itens dentro dos envelopes selecionados também serão '
-                    'excluídos. Essa ação não pode ser desfeita.'
-              : 'Essa ação não pode ser desfeita.',
+              ? tr('Os itens dentro dos envelopes selecionados também serão ') +
+                    tr('excluídos. Essa ação não pode ser desfeita.')
+              : tr('Essa ação não pode ser desfeita.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
+            child: Text(tr('Excluir')),
           ),
         ],
       ),
@@ -2449,11 +2447,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       await repo.deleteMessagesMany(_selectedIds);
       if (!mounted) return;
       _showSnack(
-        '$count ${count == 1 ? 'mensagem excluída' : 'mensagens excluídas'}.',
+        '$count ${count == 1 ? tr('anotação excluída') : tr('anotações excluídas')}.',
       );
     } catch (e) {
       debugPrint('Erro ao excluir em lote: $e');
-      _showSnack('Não foi possível excluir.');
+      _showSnack(tr('Não foi possível excluir.'));
     }
   }
 
@@ -2481,18 +2479,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// RF05 — data simples: vai para a primeira mensagem do dia escolhido.
+  /// RF05 — data simples: vai para a primeira anotação do dia escolhido.
   Future<void> _searchByDate() async {
     final messages = await _loadAllMessages();
     if (!mounted) return;
     if (messages.isEmpty) {
-      _showSnack('Esta conversa ainda não tem mensagens.');
+      _showSnack(tr('Esta nota ainda não tem anotações.'));
       return;
     }
 
     DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-    // Período coberto pela conversa (as datas podem ter sido editadas
+    // Período coberto pela nota (as datas podem ter sido editadas
     // manualmente, então não dá para assumir que a lista está em ordem).
     var first = dateOnly(messages.first.data);
     var last = first;
@@ -2507,7 +2505,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       initialDate: last,
       firstDate: first,
       lastDate: last,
-      helpText: 'Ir para o dia',
+      helpText: tr('Ir para o dia'),
     );
     if (picked == null || !mounted) return;
 
@@ -2517,7 +2515,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         messages;
     final index = firstIndexOnDate(current, picked);
     if (index == null) {
-      _showSnack('Nenhuma mensagem em ${formatDate(picked)}.');
+      _showSnack(tr('Nenhuma anotação em ${formatDate(picked)}.'));
       return;
     }
 
@@ -2535,14 +2533,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final messages = await _loadAllMessages();
     if (!mounted) return;
     if (messages.isEmpty) {
-      _showSnack('Esta conversa ainda não tem mensagens.');
+      _showSnack(tr('Esta nota ainda não tem anotações.'));
       return;
     }
 
     final filter = MessageFilter(text: trimmed);
     final hits = searchMessages(messages, filter);
     if (hits.isEmpty) {
-      _showSnack('Nenhuma mensagem com "$trimmed".');
+      _showSnack(tr('Nenhuma anotação com "$trimmed".'));
       return;
     }
 
@@ -2579,7 +2577,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _goToCurrentOccurrence();
   }
 
-  /// Destaque de busca para uma mensagem (da sessão compartilhada).
+  /// Destaque de busca para uma anotação (da sessão compartilhada).
   SearchHighlight? _highlightFor(Message message) =>
       _searchSession.highlightFor(message);
 
@@ -2587,7 +2585,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final messages = await _loadAllMessages();
     if (!mounted) return;
     if (messages.isEmpty) {
-      _showSnack('Esta conversa ainda não tem mensagens.');
+      _showSnack(tr('Esta nota ainda não tem anotações.'));
       return;
     }
 
@@ -2596,7 +2594,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (filter.hasText) {
       final preview = searchMessages(messages, filter);
       if (preview.isEmpty) {
-        _showSnack('Nenhuma mensagem com "${filter.text}".');
+        _showSnack(tr('Nenhuma anotação com "${filter.text}".'));
         return;
       }
     }
@@ -2655,7 +2653,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// RF02.4 / RF03 — reescreve o conteúdo sem alterar a data original.
   ///
   /// Envelope: diálogo de renomear (como antes). Texto: edição inline
-  /// no próprio balão/linha — só marca a mensagem como em edição; o
+  /// no próprio balão/linha — só marca a anotação como em edição; o
   /// balão vira o campo editável e o salvar persiste via
   /// [_saveInlineEdit]. Não abre mais outra tela nem pop-up.
   Future<void> _editMessage(Message message) async {
@@ -2667,16 +2665,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final newContent = await showDialog<String>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Renomear envelope'),
+          title: Text(tr('Renomear envelope')),
           content: TextField(controller: controller, autofocus: true),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
+              child: Text(tr('Cancelar')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, controller.text.trim()),
-              child: const Text('Salvar'),
+              child: Text(tr('Salvar')),
             ),
           ],
         ),
@@ -2693,11 +2691,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   /// Começa a edição inline: o balão/linha vira o campo editável e,
-  /// no lugar do campo de nova mensagem (composer), entra a barra de
+  /// no lugar do campo de nova anotação (composer), entra a barra de
   /// edição com Cancelar/Salvar — os dois campos na tela ao mesmo
-  /// tempo confundiam o usuário. O rascunho de nova mensagem
+  /// tempo confundiam o usuário. O rascunho de nova anotação
   /// ([_controller]) não é tocado: ao sair da edição ele volta como
-  /// estava. Tocar noutra mensagem enquanto edita troca a edição
+  /// estava. Tocar noutra anotação enquanto edita troca a edição
   /// para ela, descartando o texto em andamento (comportamento de
   /// antes).
   void _startInlineEdit(Message message) {
@@ -2753,9 +2751,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           .read(conversationRepositoryProvider)
           .updateMessageContent(messageId, controller.text.trim());
     } catch (e) {
-      debugPrint('Erro ao salvar mensagem: $e');
+      debugPrint('Erro ao salvar anotação: $e');
       if (!mounted) return;
-      _showSnack('Não foi possível salvar a mensagem.');
+      _showSnack(tr('Não foi possível salvar a anotação.'));
       setState(() => _savingEdit = false);
       return;
     }
@@ -2773,7 +2771,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// RF02.6 / RF03 — sobrescrita manual da data, independente do fluxo
   /// automático.
 
-  /// RF04 — abre o sheet de tag da mensagem.
+  /// RF04 — abre o sheet de tag da anotação.
   void _openTagPicker(Message message) {
     if (!mounted) return;
     showTagPickerSheet(
@@ -2835,7 +2833,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // Total real; nunca menor que o que já está carregado (o contador
     // pode chegar um instante depois da página).
     final total = _totalCount < _ordered.length ? _ordered.length : _totalCount;
-    final hiddenOlder = total - _ordered.length; // mensagens fora da janela
+    final hiddenOlder = total - _ordered.length; // anotações fora da janela
     final position = hiddenOlder + windowIndex + 1;
 
     showMessageDetailsSheet(
@@ -2845,7 +2843,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       position: position,
       total: total,
       containerLabel: _envelopePath.isEmpty
-          ? 'Conversa'
+          ? tr('Nota')
           : _envelopePath.last.conteudoTexto ?? 'Envelope',
       onMarkInCalendar: () =>
           createCalendarMarksForMessages(context, ref, [message]),
@@ -2858,8 +2856,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!mounted || messages.isEmpty) return;
       await createCalendarMarksForMessages(context, ref, messages);
     } catch (error) {
-      debugPrint('Erro ao carregar mensagens para o calendário: $error');
-      if (mounted) _showSnack('Não foi possível marcar as mensagens.');
+      debugPrint(tr('Erro ao carregar anotações para o calendário: $error'));
+      if (mounted) _showSnack(tr('Não foi possível marcar as anotações.'));
     }
   }
 
@@ -2913,12 +2911,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           selecting: _selecting,
           selectedCount: _selectedIds.length,
           // Menu normal
-          normalItems: const [
+          normalItems: [
             PopupMenuItem(
               value: 'search',
               child: ListTile(
                 leading: Icon(Icons.search),
-                title: Text('Pesquisar'),
+                title: Text(tr('Pesquisar')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -2926,7 +2924,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               value: 'tags',
               child: ListTile(
                 leading: Icon(Icons.label_outline),
-                title: Text('Gerenciar tags'),
+                title: Text(tr('Gerenciar tags')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -2934,7 +2932,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               value: 'new_envelope',
               child: ListTile(
                 leading: Icon(Icons.mail_outline),
-                title: Text('Novo envelope'),
+                title: Text(tr('Novo envelope')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -2942,18 +2940,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               value: 'rename_conversation',
               child: ListTile(
                 leading: Icon(Icons.edit_outlined),
-                title: Text('Renomear conversa'),
+                title: Text(tr('Renomear nota')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
             // Sprint 21 (RF25) — modo de visualização e nome de mídia
-            // desta conversa (Seguir global · Padrão/Caderno e
+            // desta nota (Seguir global · Padrão/Caderno e
             // Seguir global · Mostrar/Ocultar).
             PopupMenuItem(
               value: 'view_mode',
               child: ListTile(
                 leading: Icon(Icons.visibility_outlined),
-                title: Text('Modo de visualização…'),
+                title: Text(tr('Modo de visualização…')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -2961,7 +2959,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               value: 'hide_media_names',
               child: ListTile(
                 leading: Icon(Icons.image_outlined),
-                title: Text('Nome de foto, vídeo, folha e áudio…'),
+                title: Text(tr('Nome de foto, vídeo, folha e áudio…')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -2980,14 +2978,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.close),
-        tooltip: 'Cancelar seleção',
+        tooltip: tr('Cancelar seleção'),
         onPressed: _exitSelection,
       ),
-      title: Text('$count selecionada${count == 1 ? '' : 's'}'),
+      title: Text(tr('$count selecionada${count == 1 ? '' : 's'}')),
       actions: [
         PopupMenuButton<String>(
           icon: const Icon(Icons.checklist),
-          tooltip: 'Ações ($count)',
+          tooltip: tr('Ações ($count)'),
           itemBuilder: (_) => _buildSelectionMenuItems(notebook: notebook),
           onSelected: _onSelectionMenuSelected,
         ),
@@ -3022,7 +3020,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
-        tooltip: 'Fechar busca',
+        tooltip: tr('Fechar busca'),
         onPressed: _closeWordSearch,
       ),
       title: Text(
@@ -3034,19 +3032,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Text(
-              total == 0 ? '0' : '$current de $total',
+              total == 0 ? '0' : '$current ${tr('de')} $total',
               style: Theme.of(context).textTheme.labelLarge,
             ),
           ),
         ),
         IconButton(
           icon: const Icon(Icons.keyboard_arrow_up),
-          tooltip: 'Ocorrência anterior',
+          tooltip: tr('Ocorrência anterior'),
           onPressed: total == 0 ? null : _previousOccurrence,
         ),
         IconButton(
           icon: const Icon(Icons.keyboard_arrow_down),
-          tooltip: 'Próxima ocorrência',
+          tooltip: tr('Próxima ocorrência'),
           onPressed: total == 0 ? null : _nextOccurrence,
         ),
       ],
@@ -3059,7 +3057,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       conversationByIdProvider(widget.conversationId),
     );
     // Sprint 21 (RF25) — resolução do modo de visualização e de ocultar
-    // nome de mídia: conversa > global > Padrão/mostrar.
+    // nome de mídia: nota > global > Padrão/mostrar.
     final (conversationView, hideMediaNames, mediaThumbnail) = ref.watch(
       settingsProvider.select(
         (s) => (s.conversationView, s.hideMediaNames, s.mediaThumbnail),
@@ -3125,13 +3123,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           children: [
             if (_automaticTitle)
               MaterialBanner(
-                content: const Text(
-                  'Esta conversa está sem título. Toque no título para nomear.',
+                content: Text(
+                  tr('Esta nota está sem título. Toque no título para nomear.'),
                 ),
                 actions: [
                   TextButton(
                     onPressed: _renameConversation,
-                    child: const Text('Nomear'),
+                    child: Text(tr('Nomear')),
                   ),
                 ],
               ),
@@ -3139,8 +3137,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               child: _loadError && !_paginationReady
                   ? AppStateView(
                       icon: Icons.cloud_off_outlined,
-                      title: 'Não foi possível carregar as mensagens',
-                      message: 'Tente novamente.',
+                      title: tr('Não foi possível carregar as anotações'),
+                      message: tr('Tente novamente.'),
                       isError: true,
                       action: FilledButton.tonalIcon(
                         onPressed: () {
@@ -3148,16 +3146,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           _subscribe();
                         },
                         icon: const Icon(Icons.refresh),
-                        label: const Text('Tentar novamente'),
+                        label: Text(tr('Tentar novamente')),
                       ),
                     )
                   : !_paginationReady
                   ? const Center(child: CircularProgressIndicator())
                   : _ordered.isEmpty
-                  ? const AppStateView(
+                  ? AppStateView(
                       icon: Icons.chat_bubble_outline,
-                      title: 'Ainda não há mensagens',
-                      message: 'Escreva abaixo para iniciar a conversa.',
+                      title: tr('Ainda não há anotações'),
+                      message: tr('Escreva abaixo para iniciar a nota.'),
                     )
                   : Stack(
                       key: _listAreaKey,
@@ -3256,7 +3254,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             bottom: 16,
                             child: FloatingActionButton.small(
                               heroTag: 'scroll_to_latest',
-                              tooltip: 'Ir para a última mensagem',
+                              tooltip: tr('Ir para a última anotação'),
                               onPressed: _scrollToLatest,
                               child: const Icon(Icons.arrow_downward),
                             ),
@@ -3270,11 +3268,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 total: _batchTotal,
                 onCancel: _batchTotal > 0 ? _cancelBatch : null,
               ),
-            // Editando uma mensagem, o campo de nova mensagem sai de
+            // Editando uma anotação, o campo de nova anotação sai de
             // cena e as opções de edição ocupam o lugar dele (os dois
             // campos na tela ao mesmo tempo confundiam o usuário).
             // Troca com animação simples e rápida: fade + altura,
-            // ancorada embaixo. O rascunho de nova mensagem vive em
+            // ancorada embaixo. O rascunho de nova anotação vive em
             // [_controller] e volta intacto ao sair da edição.
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
@@ -3344,14 +3342,14 @@ class _BatchProgressBar extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    '$sent de $total',
+                    '$sent ${tr('de')} $total',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
                 if (onCancel != null)
                   TextButton(
                     onPressed: onCancel,
-                    child: const Text('Cancelar'),
+                    child: Text(tr('Cancelar')),
                   ),
               ],
             ),
@@ -3395,7 +3393,7 @@ class _ComposerState extends State<_Composer> {
             IconButton(
               onPressed: widget.enabled ? widget.onAttach : null,
               icon: const Icon(Icons.attach_file),
-              tooltip: 'Anexar',
+              tooltip: tr('Anexar'),
             ),
             Expanded(
               child: TextField(
@@ -3406,8 +3404,8 @@ class _ComposerState extends State<_Composer> {
                 maxLines: 6,
                 textInputAction: TextInputAction.newline,
                 inputFormatters: [ListContinuationFormatter()],
-                decoration: const InputDecoration(
-                  hintText: 'Escreva algo...',
+                decoration: InputDecoration(
+                  hintText: tr('Escreva algo...'),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.all(Radius.circular(20)),
                   ),
@@ -3431,12 +3429,12 @@ class _ComposerState extends State<_Composer> {
   }
 }
 
-/// Barra de edição inline: ocupa o lugar do campo de nova mensagem
-/// ([_Composer]) enquanto uma mensagem está sendo editada no
+/// Barra de edição inline: ocupa o lugar do campo de nova anotação
+/// ([_Composer]) enquanto uma anotação está sendo editada no
 /// balão/linha, para os dois campos não ficarem na tela ao mesmo
 /// tempo confundindo o usuário.
 ///
-/// - Indicador "Editando mensagem" (ícone + texto) à esquerda;
+/// - Indicador "Editando anotação" (ícone + texto) à esquerda;
 /// - Cancelar e Salvar (ícone + texto) à direita;
 /// - Salvar só fica ativo quando o texto mudou ([initialText]) —
 ///   escuta o [controller] para reagir a cada tecla sem reconstruir
@@ -3471,7 +3469,7 @@ class _EditBar extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Editando mensagem',
+                tr('Editando anotação'),
                 style: Theme.of(context).textTheme.titleSmall,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -3480,7 +3478,7 @@ class _EditBar extends StatelessWidget {
             TextButton.icon(
               onPressed: saving ? null : onCancel,
               icon: const Icon(Icons.close),
-              label: const Text('Cancelar'),
+              label: Text(tr('Cancelar')),
             ),
             const SizedBox(width: 8),
             ValueListenableBuilder<TextEditingValue>(
@@ -3496,7 +3494,7 @@ class _EditBar extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.check),
-                  label: const Text('Salvar'),
+                  label: Text(tr('Salvar')),
                 );
               },
             ),
@@ -3531,7 +3529,7 @@ class _MoveVisual {
 }
 
 /// Registra a posição na tela de cada linha montada da lista, para o modo
-/// mover descobrir onde a mensagem cairia. Com [keepAlive], a linha não é
+/// mover descobrir onde a anotação cairia. Com [keepAlive], a linha não é
 /// descartada ao sair da tela (a linha segurada precisa sobreviver à
 /// rolagem automática, senão o gesto é cancelado).
 class _ItemProbe extends StatefulWidget {
@@ -3617,12 +3615,12 @@ class _MovePreview extends StatelessWidget {
   String get _label {
     if (message.tipo == MessageType.texto) {
       final firstLine = (message.conteudoTexto ?? '').trim().split('\n').first;
-      return firstLine.isEmpty ? 'Mensagem' : firstLine;
+      return firstLine.isEmpty ? tr('Anotação') : firstLine;
     }
     if (message.tipo == MessageType.envelope) {
       return message.conteudoTexto ?? 'Envelope';
     }
-    return message.arquivoNomeExibicao ?? 'Arquivo';
+    return message.arquivoNomeExibicao ?? tr('Arquivo');
   }
 
   @override
@@ -3722,7 +3720,7 @@ class _AnimatedMoreMenuState extends State<_AnimatedMoreMenu>
           isSelection ? Icons.checklist : Icons.more_vert,
           color: isSelection ? scheme.primary : null,
         ),
-        tooltip: isSelection ? 'Ações (${widget.selectedCount})' : 'Mais',
+        tooltip: isSelection ? tr('Ações (${widget.selectedCount})') : tr('Mais'),
         onSelected: isSelection
             ? widget.onSelectionSelected
             : widget.onNormalSelected,

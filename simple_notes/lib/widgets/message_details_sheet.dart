@@ -8,9 +8,10 @@ import '../models/tag.dart';
 import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
 import 'tag_chip.dart';
+import '../l10n/translations.dart';
 
-/// Folha com todas as informações de uma Mensagem. [position] é a posição
-/// (1-based) na conversa e [total] o número de mensagens.
+/// Folha com todas as informações de uma Anotação. [position] é a posição
+/// (1-based) na nota e [total] o número de anotações.
 Future<void> showMessageDetailsSheet(
   BuildContext context, {
   required Message message,
@@ -55,19 +56,19 @@ class _MessageDetailsSheet extends ConsumerWidget {
   static String _typeLabel(MessageType t) {
     switch (t) {
       case MessageType.texto:
-        return 'Texto';
+        return tr('Texto');
       case MessageType.imagem:
-        return 'Imagem';
+        return tr('Imagem');
       case MessageType.video:
-        return 'Vídeo';
+        return tr('Vídeo');
       case MessageType.audio:
-        return 'Áudio';
+        return tr('Áudio');
       case MessageType.documento:
-        return 'Documento';
+        return tr('Documento');
       case MessageType.envelope:
-        return 'Envelope';
+        return tr('Envelope');
       case MessageType.folha:
-        return 'Folha';
+        return tr('Folha');
     }
   }
 
@@ -110,46 +111,46 @@ class _MessageDetailsSheet extends ConsumerWidget {
         .length;
 
     final rows = <Widget>[
-      _InfoRow('Tipo', Text(_typeLabel(message.tipo))),
+      _InfoRow(tr('Tipo'), Text(_typeLabel(message.tipo))),
       _InfoRow(
-        'Data',
+        tr('Data'),
         Text(
           message.dataEditadaManualmente
-              ? '${formatDate(message.data)} (editada manualmente)'
+              ? tr('${formatDate(message.data)} (editada manualmente)')
               : formatDate(message.data),
         ),
       ),
       _InfoRow(
-        'Tag',
+        tr('Tag'),
         tag == null
-            ? const Text('Sem tag')
+            ? Text(tr('Sem tag'))
             : Align(
                 alignment: Alignment.centerLeft,
                 child: TagChip(tag: tag!, maxWidth: 200),
               ),
       ),
-      _InfoRow('Posição', Text('Mensagem $position de $total')),
-      _InfoRow('Contêiner', Text(containerLabel ?? 'Conversa')),
+      _InfoRow(tr('Posição'), Text('${tr('Anotação')} $position ${tr('de')} $total')),
+      _InfoRow(tr('Contêiner'), Text(containerLabel ?? tr('Nota'))),
       if (isText) ...[
-        _InfoRow('Caracteres', Text('${text.length}')),
-        _InfoRow('Palavras', Text('$words')),
+        _InfoRow(tr('Caracteres'), Text('${text.length}')),
+        _InfoRow(tr('Palavras'), Text('$words')),
       ] else if (isEnvelope) ...[
         _InfoRow(
-          'Itens',
+          tr('Itens'),
           Text(
             envelopeCount!.when(
               data: (count) => '$count',
-              loading: () => 'Carregando...',
-              error: (_, _) => 'Erro ao carregar',
+              loading: () => tr('Carregando...'),
+              error: (_, _) => tr('Erro ao carregar'),
             ),
           ),
         ),
       ] else ...[
-        _InfoRow('Nome', Text(message.arquivoNomeExibicao ?? '—')),
-        _InfoRow('Nome original', Text(message.arquivoNomeOriginal ?? '—')),
-        _InfoRow('Formato', Text(message.arquivoMimeType ?? '—')),
+        _InfoRow(tr('Nome'), Text(message.arquivoNomeExibicao ?? '—')),
+        _InfoRow(tr('Nome original'), Text(message.arquivoNomeOriginal ?? '—')),
+        _InfoRow(tr('Formato'), Text(message.arquivoMimeType ?? '—')),
         _InfoRow(
-          'Tamanho',
+          tr('Tamanho'),
           Text(
             message.arquivoTamanhoBytes == null
                 ? '—'
@@ -171,7 +172,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Detalhes da mensagem',
+                tr('Detalhes da anotação'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 12),
@@ -184,7 +185,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
                     onMarkInCalendar?.call();
                   },
                   icon: const Icon(Icons.event_available_outlined),
-                  label: const Text('Marcar no calendário'),
+                  label: Text(tr('Marcar no calendário')),
                 ),
               ],
               if (!isText && !isEnvelope && message.arquivoPath != null) ...[
@@ -192,7 +193,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
                 FilledButton.tonalIcon(
                   onPressed: () => _openFile(context),
                   icon: const Icon(Icons.open_in_new),
-                  label: const Text('Abrir arquivo'),
+                  label: Text(tr('Abrir arquivo')),
                 ),
               ],
             ],

@@ -25,24 +25,24 @@ void main() {
         home: Scaffold(
           body: AppStateView(
             icon: Icons.forum_outlined,
-            title: 'Ainda não há conversas',
-            message: 'Crie uma conversa para começar.',
+            title: 'Ainda não há notas',
+            message: 'Crie uma nota para começar.',
             action: FilledButton(
               onPressed: () => actionPressed = true,
-              child: const Text('Criar conversa'),
+              child: const Text('Criar nota'),
             ),
           ),
         ),
       ),
     );
 
-    expect(find.text('Ainda não há conversas'), findsOneWidget);
-    expect(find.text('Crie uma conversa para começar.'), findsOneWidget);
-    expect(find.text('Criar conversa'), findsOneWidget);
+    expect(find.text('Ainda não há notas'), findsOneWidget);
+    expect(find.text('Crie uma nota para começar.'), findsOneWidget);
+    expect(find.text('Criar nota'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.ensureVisible(find.text('Criar conversa'));
-    await tester.tap(find.text('Criar conversa'));
+    await tester.ensureVisible(find.text('Criar nota'));
+    await tester.tap(find.text('Criar nota'));
     expect(actionPressed, isTrue);
   });
 }

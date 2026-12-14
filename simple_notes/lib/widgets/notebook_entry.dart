@@ -15,6 +15,7 @@ import '../utils/text_normalize.dart';
 import 'audio_message_player.dart';
 import 'highlighted_text.dart';
 import 'inline_text_editor.dart';
+import '../l10n/translations.dart';
 
 /// Linha do modo Caderno (Sprint 21 — RF25): texto corrido ocupando a
 /// tela toda, alinhado à esquerda, sem balão, sem data e sem tag.
@@ -60,11 +61,11 @@ class NotebookEntry extends ConsumerWidget {
   /// abrir o anexo. `null` em seleção (o toque é tratado por fora).
   final VoidCallback? onTap;
 
-  /// Edição inline: quando não é `null` e a mensagem é de texto, a
+  /// Edição inline: quando não é `null` e a anotação é de texto, a
   /// linha vira um campo editável no lugar (ver [InlineTextEditor])
   /// em vez de abrir outra tela. O controller é do `ChatScreen`; as
   /// opções Cancelar/Salvar ficam na barra de edição, no lugar do
-  /// campo de nova mensagem — não aqui dentro.
+  /// campo de nova anotação — não aqui dentro.
   final TextEditingController? editController;
 
   /// Salvamento da edição em andamento: trava o campo da linha.
@@ -106,7 +107,7 @@ class NotebookEntry extends ConsumerWidget {
                 Padding(
                   padding: const EdgeInsets.only(right: 4, top: 2),
                   child: Semantics(
-                    label: 'Marcada no calendário',
+                    label: tr('Marcada no calendário'),
                     child: Transform.rotate(
                       angle: -0.45,
                       child: Icon(
@@ -146,7 +147,7 @@ class NotebookEntry extends ConsumerWidget {
       case MessageType.texto:
         // Edição inline: a linha vira o campo editável no lugar; as
         // opções Cancelar/Salvar ficam na barra de edição (no lugar
-        // do campo de nova mensagem), não aqui dentro.
+        // do campo de nova anotação), não aqui dentro.
         if (editController != null) {
           return InlineTextEditor(
             controller: editController!,
@@ -172,7 +173,7 @@ class NotebookEntry extends ConsumerWidget {
         return _MediaLine(
           message: message,
           icon: Icons.videocam_outlined,
-          fallbackLabel: 'Vídeo',
+          fallbackLabel: tr('Vídeo'),
           hideName: hideMediaName,
           showThumbnail: mediaThumbnail,
           highlight: highlight,
@@ -285,7 +286,7 @@ class _FolhaLine extends StatelessWidget {
       );
     }
     final name = message.arquivoNomeExibicao;
-    final label = (name == null || name.isEmpty) ? 'Folha' : name;
+    final label = (name == null || name.isEmpty) ? tr('Folha') : name;
     final size = formatBytes(message.arquivoTamanhoBytes);
     final caption = size.isEmpty ? label : '$label  ·  $size';
     if (!showThumbnail) {
@@ -782,7 +783,7 @@ class _FileLine extends StatelessWidget {
       caption = _genericFileLabel(message, 'documento');
       captionHighlight = _genericHighlight(caption, highlight);
     } else {
-      final name = message.arquivoNomeExibicao ?? 'Arquivo';
+      final name = message.arquivoNomeExibicao ?? tr('Arquivo');
       final size = formatBytes(message.arquivoTamanhoBytes);
       caption = size.isEmpty ? name : '$name  ·  $size';
       captionHighlight = highlight;

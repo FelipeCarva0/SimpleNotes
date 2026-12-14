@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../l10n/translations.dart';
 
 /// Converte uma [Color] opaca em hex `'#RRGGBB'` (maiúsculas), o mesmo
 /// formato gravado em `Tags.cor` (ver `lib/utils/tag_colors.dart`).
@@ -158,7 +159,7 @@ class _ColorWheelState extends State<ColorWheel> {
                   value: _hsv.value,
                   min: 0,
                   max: 1,
-                  label: 'Brilho ${(_hsv.value * 100).round()}%',
+                  label: tr('Brilho ${(_hsv.value * 100).round()}%'),
                   onChanged: (v) => _update(_hsv.withValue(v)),
                   onChangeEnd: (_) => _finishSelection(),
                 ),
@@ -330,11 +331,11 @@ class _ColorWheelDialogState extends State<_ColorWheelDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _color),
-          child: const Text('Escolher'),
+          child: Text(tr('Escolher')),
         ),
       ],
     );

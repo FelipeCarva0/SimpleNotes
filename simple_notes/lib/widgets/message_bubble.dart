@@ -16,8 +16,9 @@ import 'tag_ribbon.dart';
 import 'highlighted_text.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
+import '../l10n/translations.dart';
 
-/// Balão de uma Mensagem (RF01/RF02). Ramifica por tipo (Sprint 2).
+/// Balão de uma Anotação (RF01/RF02). Ramifica por tipo (Sprint 2).
 ///
 /// Sprint 4 (RF05): recebe [highlight] para destacar ocorrências da busca
 /// por palavra. Sprint 3 (RF04): o gesto de arrastar envolve este widget
@@ -36,7 +37,7 @@ class MessageBubble extends ConsumerWidget {
   /// `onTap` externo, que será sobrescrito lá). Ver bloco 7.2.
   final bool selectionMode;
 
-  /// Sprint 7 (7.2a) — se a mensagem está marcada no modo seleção.
+  /// Sprint 7 (7.2a) — se a anotação está marcada no modo seleção.
   /// Pinta o balão e desenha um ícone de check no canto.
   final bool selected;
   final bool moveTarget;
@@ -56,11 +57,11 @@ class MessageBubble extends ConsumerWidget {
   /// conteúdo do desenho.
   final bool mediaThumbnail;
 
-  /// Edição inline: quando não é `null` e a mensagem é de texto, o
+  /// Edição inline: quando não é `null` e a anotação é de texto, o
   /// balão vira um campo editável no lugar (ver [InlineTextEditor])
   /// em vez de abrir outra tela. O controller é do `ChatScreen`; as
   /// opções Cancelar/Salvar ficam na barra de edição, no lugar do
-  /// campo de nova mensagem — não aqui dentro.
+  /// campo de nova anotação — não aqui dentro.
   final TextEditingController? editController;
 
   /// Salvamento da edição em andamento: trava o campo do balão.
@@ -172,7 +173,7 @@ class MessageBubble extends ConsumerWidget {
                                   right: isMedia ? 6 : 0,
                                 ),
                                 child: Tooltip(
-                                  message: 'Data editada manualmente',
+                                  message: tr('Data editada manualmente'),
                                   child: Icon(
                                     Icons.edit_calendar_outlined,
                                     size: 13,
@@ -190,7 +191,7 @@ class MessageBubble extends ConsumerWidget {
                           top: -(bubblePadding.top + 10),
                           left: -(bubblePadding.left + 2),
                           child: Semantics(
-                            label: 'Marcada no calendário',
+                            label: tr('Marcada no calendário'),
                             child: Transform.rotate(
                               angle: -0.45,
                               child: Icon(
@@ -236,7 +237,7 @@ class MessageBubble extends ConsumerWidget {
       case MessageType.texto:
         // Edição inline: o balão vira o campo editável no lugar; as
         // opções Cancelar/Salvar ficam na barra de edição (no lugar
-        // do campo de nova mensagem), não aqui dentro.
+        // do campo de nova anotação), não aqui dentro.
         if (editController != null) {
           return InlineTextEditor(
             controller: editController!,
@@ -258,7 +259,7 @@ class MessageBubble extends ConsumerWidget {
             icon: Icons.image_outlined,
             highlight: highlight,
             hideName: hideMediaName,
-            fallbackLabel: 'Foto',
+            fallbackLabel: tr('Foto'),
           );
         }
         return _ImageContent(
@@ -273,7 +274,7 @@ class MessageBubble extends ConsumerWidget {
             icon: Icons.videocam_outlined,
             highlight: highlight,
             hideName: hideMediaName,
-            fallbackLabel: 'Vídeo',
+            fallbackLabel: tr('Vídeo'),
           );
         }
         return _VideoContent(
@@ -393,7 +394,7 @@ class _MissingFile extends StatelessWidget {
         children: [
           Icon(Icons.broken_image_outlined, color: color),
           const SizedBox(width: 8),
-          Text('Arquivo indisponível', style: TextStyle(color: color)),
+          Text(tr('Arquivo indisponível'), style: TextStyle(color: color)),
         ],
       ),
     );
@@ -437,7 +438,7 @@ class _FolhaContentState extends ConsumerState<_FolhaContent> {
   /// era o mesmo, o future era o mesmo e o cache de imagens é por
   /// caminho — o desenho novo persistia na folha, mas a capa mostrava
   /// o desenho antigo. (Compartilhar da galeria atualizava por acaso,
-  /// porque aquele caminho recriava a lista de mensagens.)
+  /// porque aquele caminho recriava a lista de anotações.)
   int _thumbVersion = 0;
 
   @override
@@ -838,14 +839,14 @@ class _FileCard extends ConsumerStatefulWidget {
   final IconData icon;
   final SearchHighlight? highlight;
   final bool hideName;
-  final String fallbackLabel;
+  final String? fallbackLabel;
 
   const _FileCard({
     required this.message,
     required this.icon,
     this.highlight,
     this.hideName = false,
-    this.fallbackLabel = 'Arquivo',
+    this.fallbackLabel,
   });
 
   @override
@@ -882,7 +883,7 @@ class _FileCardState extends ConsumerState<_FileCard> {
     final rawName =
         widget.hideName ? null : widget.message.arquivoNomeExibicao;
     final name = (rawName == null || rawName.isEmpty)
-        ? widget.fallbackLabel
+        ? tr((widget.fallbackLabel ?? tr('Arquivo')))
         : rawName;
     final size = formatBytes(widget.message.arquivoTamanhoBytes);
 

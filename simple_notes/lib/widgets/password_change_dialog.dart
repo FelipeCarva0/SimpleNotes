@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import '../security/password_crypto.dart';
+import '../l10n/translations.dart';
 
-/// RF08 — troca a senha de uma conversa protegida.
+/// RF08 — troca a senha de uma nota protegida.
 /// Devolve `(oldPassword, newPassword)` se confirmar, ou null se cancelar.
 /// O chamador é quem chama `changeConversationPassword` no repositório.
 Future<({String oldPassword, String newPassword})?> showPasswordChangeDialog(
@@ -45,15 +46,15 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
     final conf = _confirm.text;
 
     if (oldP.isEmpty) {
-      setState(() => _error = 'Informe a senha atual.');
+      setState(() => _error = tr('Informe a senha atual.'));
       return;
     }
     if (newP.length < PasswordCrypto.minPasswordLength) {
-      setState(() => _error = 'Nova senha: pelo menos ${PasswordCrypto.minPasswordLength} caracteres.');
+      setState(() => _error = tr('Nova senha: pelo menos ${PasswordCrypto.minPasswordLength} caracteres.'));
       return;
     }
     if (newP != conf) {
-      setState(() => _error = 'As senhas novas não coincidem.');
+      setState(() => _error = tr('As senhas novas não coincidem.'));
       return;
     }
 
@@ -66,20 +67,20 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Trocar senha'),
+      title: Text(tr('Trocar senha')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Conversa: "${widget.conversationTitle}"'),
+            Text(tr('Nota: "${widget.conversationTitle}"')),
             const SizedBox(height: 12),
             TextField(
               controller: _oldPwd,
               autofocus: true,
               obscureText: _obscure,
-              decoration: const InputDecoration(
-                labelText: 'Senha atual',
+              decoration: InputDecoration(
+                labelText: tr('Senha atual'),
                 border: OutlineInputBorder(),
               ),
             ),
@@ -87,8 +88,8 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
             TextField(
               controller: _newPwd,
               obscureText: _obscure,
-              decoration: const InputDecoration(
-                labelText: 'Nova senha',
+              decoration: InputDecoration(
+                labelText: tr('Nova senha'),
                 border: OutlineInputBorder(),
                 suffixIcon: Icon(Icons.lock_outline),
               ),
@@ -98,7 +99,7 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
               controller: _confirm,
               obscureText: _obscure,
               decoration: InputDecoration(
-                labelText: 'Confirmar nova senha',
+                labelText: tr('Confirmar nova senha'),
                 border: const OutlineInputBorder(),
                 errorText: _error,
                 suffixIcon: IconButton(
@@ -115,11 +116,11 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Trocar'),
+          child: Text(tr('Trocar')),
         ),
       ],
     );

@@ -3,15 +3,15 @@ import '../models/message.dart';
 import '../utils/text_normalize.dart';
 import 'message_filter.dart';
 
-/// Uma mensagem que casa com o filtro.
+/// Uma anotação que casa com o filtro.
 class SearchHit {
-  /// Posição na lista COMPLETA da conversa (usada para navegar até ela).
+  /// Posição na lista COMPLETA da nota (usada para navegar até ela).
   final int index;
   final Message message;
 
-  /// Ocorrências da palavra no texto EXIBIDO no balão (conteúdo da mensagem
+  /// Ocorrências da palavra no texto EXIBIDO no balão (conteúdo da anotação
   /// de texto, ou nome de exibição do anexo). Pode ser vazia quando a
-  /// mensagem casou apenas pelo nome original do arquivo.
+  /// anotação casou apenas pelo nome original do arquivo.
   final List<MatchRange> matches;
 
   const SearchHit({
@@ -20,23 +20,23 @@ class SearchHit {
     required this.matches,
   });
 
-  /// Quantos "saltos" esta mensagem ocupa na navegação por ocorrência.
+  /// Quantos "saltos" esta anotação ocupa na navegação por ocorrência.
   int get steps => matches.isEmpty ? 1 : matches.length;
 }
 
 DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-/// Texto que o balão realmente mostra para a mensagem.
+/// Texto que o balão realmente mostra para a anotação.
 String shownText(Message m) => m.tipo == MessageType.texto
     ? (m.conteudoTexto ?? '')
     : m.tipo == MessageType.envelope
     ? (m.conteudoTexto ?? '')
     : (m.arquivoNomeExibicao ?? '');
 
-/// RF05 — aplica [filter] sobre a lista completa de mensagens da conversa,
+/// RF05 — aplica [filter] sobre a lista completa de anotações da nota,
 /// mantendo a ordem original (`position`).
 ///
-/// Com filtro vazio devolve todas as mensagens; quem chama decide se isso
+/// Com filtro vazio devolve todas as anotações; quem chama decide se isso
 /// deve ser tratado como "sem busca".
 List<SearchHit> searchMessages(List<Message> messages, MessageFilter filter) {
   var from = filter.from == null ? null : _dateOnly(filter.from!);
@@ -81,7 +81,7 @@ List<SearchHit> searchMessages(List<Message> messages, MessageFilter filter) {
   return hits;
 }
 
-/// Data simples: índice da primeira mensagem (na ordem da conversa) cuja
+/// Data simples: índice da primeira anotação (na ordem da nota) cuja
 /// data é [date], ou null se não houver nenhuma.
 int? firstIndexOnDate(List<Message> messages, DateTime date) {
   final target = _dateOnly(date);

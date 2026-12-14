@@ -6,12 +6,12 @@ import 'package:flutter/material.dart';
 /// Substitui a antiga `MessageEditorScreen` (tela cheia): ao editar, o
 /// balão/linha vira este campo editável no lugar, com autofocus e
 /// teclado. As opções Cancelar/Salvar NÃO ficam aqui: elas moram na
-/// barra de edição que ocupa o lugar do campo de nova mensagem
+/// barra de edição que ocupa o lugar do campo de nova anotação
 /// (composer) enquanto a edição está aberta — manter os dois campos
 /// na tela confundia o usuário.
 ///
 /// O [controller] é do `ChatScreen` (criado ao começar a editar com o
-/// texto atual da mensagem, descartado ao salvar/cancelar): é ele que
+/// texto atual da anotação, descartado ao salvar/cancelar): é ele que
 /// liga este campo à barra de edição (texto, "mudou ou não" e
 /// salvamento são o mesmo estado nos dois lugares).
 class InlineTextEditor extends StatelessWidget {

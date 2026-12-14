@@ -163,15 +163,71 @@ abstract final class AppTheme {
     AppStyle style = AppStyle.padrao,
     Color palette = const Color(0xFF6750A4),
     Color? customPalette,
+    CustomStyle? customStyle,
   }) {
     switch (style) {
       case AppStyle.carvoak:
         return carvoakLight();
       case AppStyle.personalizado:
-        return lightWithPalette(customPalette ?? palette);
+        return _customTheme(
+          brightness: Brightness.light,
+          palette: palette,
+          customPalette: customPalette,
+          customStyle: customStyle,
+        );
       case AppStyle.padrao:
         return lightWithPalette(palette);
     }
+  }
+
+  /// Tema do estilo Personalizado: a base nasce da cor do botão
+  /// (ou da antiga cor personalizada, ou da paleta) e cada
+  /// elemento colorido pelo usuário sobrescreve só o seu papel —
+  /// fundo, texto, botão, balão e destaque.
+  static ThemeData _customTheme({
+    required Brightness brightness,
+    required Color palette,
+    Color? customPalette,
+    CustomStyle? customStyle,
+    bool amoled = false,
+  }) {
+    Color? element(CustomStyleElement e) {
+      final value = customStyle?.colors[e];
+      return value == null ? null : Color(value);
+    }
+
+    final seed = element(CustomStyleElement.botao) ?? customPalette ?? palette;
+    var scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+    final fundo = element(CustomStyleElement.fundo);
+    final texto = element(CustomStyleElement.texto);
+    final botao = element(CustomStyleElement.botao);
+    final balao = element(CustomStyleElement.balao);
+    final destaque = element(CustomStyleElement.destaque);
+    scheme = scheme.copyWith(
+      surface: amoled ? const Color(0xFF000000) : fundo,
+      onSurface: texto,
+      primary: botao,
+      onPrimary: botao == null ? null : _contrastOn(botao),
+      primaryContainer: balao,
+      onPrimaryContainer: balao == null
+          ? null
+          : (texto ?? _contrastOn(balao)),
+      secondary: destaque,
+      onSecondary: destaque == null ? null : _contrastOn(destaque),
+    );
+    final theme = _build(scheme);
+    return theme.copyWith(
+      canvasColor: scheme.surface,
+      dialogTheme: theme.dialogTheme.copyWith(
+        backgroundColor: scheme.surfaceContainerHigh,
+      ),
+    );
+  }
+
+  static Color _contrastOn(Color color) {
+    return color.computeLuminance() > 0.35
+        ? const Color(0xFF1A1A1A)
+        : const Color(0xFFFFFFFF);
   }
 
   /// Tema escuro conforme o estilo escolhido (mesma regra de
@@ -180,13 +236,20 @@ abstract final class AppTheme {
     AppStyle style = AppStyle.padrao,
     Color palette = const Color(0xFF6750A4),
     Color? customPalette,
+    CustomStyle? customStyle,
     bool amoled = false,
   }) {
     switch (style) {
       case AppStyle.carvoak:
         return carvoakDark(amoled: amoled);
       case AppStyle.personalizado:
-        return dark(palette: customPalette ?? palette, amoled: amoled);
+        return _customTheme(
+          brightness: Brightness.dark,
+          palette: palette,
+          customPalette: customPalette,
+          customStyle: customStyle,
+          amoled: amoled,
+        );
       case AppStyle.padrao:
         return dark(palette: palette, amoled: amoled);
     }

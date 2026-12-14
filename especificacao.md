@@ -1,31 +1,31 @@
-# Especificação da Aplicação — Simple Notes
+# Especificação da Aplicação — Envelo Notes
 
 **Versão:** 7.0
 **Plataforma:** Mobile (Flutter)
 
 > **Nota de versão (5.0 → 5.1) — decisões confirmadas:** (1) cada Mensagem
 > possui **no máximo uma Tag** (não múltiplas); (2) a criptografia protege
-> apenas o **acesso à Conversa** (tela de bloqueio/desbloqueio), sem
+> apenas o **acesso à Nota** (tela de bloqueio/desbloqueio), sem
 > distinção de cifragem por tipo de conteúdo; (3) a busca é **restrita ao
-> interior de uma Conversa** — a única busca que atravessa Conversas é por
-> **nome/título da Conversa**, na tela inicial; (4) todo o conteúdo herdado
+> interior de uma Nota** — a única busca que atravessa Notas é por
+> **nome/título da Nota**, na tela inicial; (4) todo o conteúdo herdado
 > da v4.0 é **confirmado como requisito definitivo**. As seções abaixo já
 > refletem essas decisões.
 >
 > **Nota de versão (5.1 → 5.2) — Sprint 7 entregue:** (1) anexação de
 > arquivos passa a aceitar **vários arquivos por ação** (galeria e seletor
 > de arquivos; câmera e gravador continuam unitários) — RF02.3 alterado;
-> (2) **seleção múltipla de mensagens na própria Conversa** com ações em
+> (2) **seleção múltipla de mensagens na própria Nota** com ações em
 > lote — RF09 novo; (3) **importação em lote** — RF10 novo; (4) **encaminhar
-> para outra Conversa** e **compartilhar para outros aplicativos** — RF11
+> para outra Nota** e **compartilhar para outros aplicativos** — RF11
 > novo; (5) **receber compartilhamento** de outros apps via share sheet do
 > Android — RF12 novo; (6) RF08 acrescenta que **encaminhar/compartilhar a
-> partir de conversa protegida expõe o conteúdo em claro no destino**
+> partir de nota protegida expõe o conteúdo em claro no destino**
 > (com aviso prévio); (7) RNF01 acrescenta que **o app de release não declara
 > INTERNET**. O modelo de dados **não muda**: schema continua v4; nenhuma
 > coluna/tabela nova. Foram acrescentados invariantes 15–28 (ver seção
 > "Modelo de dados"). Toda a infraestrutura de segurança da v5.1 é mantida
-> (cifra por Conversa, PBKDF2 em isolate, cache LRU de plaintext, re-bloqueio
+> (cifra por Nota, PBKDF2 em isolate, cache LRU de plaintext, re-bloqueio
 > em background). É introduzido o **AppLockShield** — um escudo com janela de
 > graça que impede o re-bloqueio automático de disparar no meio de um picker
 > de mídia ou de uma share sheet, mantendo o re-bloqueio normal quando o app
@@ -33,8 +33,8 @@
 
 
 > **Nota de versão (5.2 → 5.3) — Sprint 8 entregue:** a proteção por senha
-> de uma Conversa (RF08) ganha uma **segunda porta**: biometria do
-> aparelho. A Conversa passa a poder ser protegida por senha **e/ou**
+> de uma Nota (RF08) ganha uma **segunda porta**: biometria do
+> aparelho. A Nota passa a poder ser protegida por senha **e/ou**
 > biometria, bastando **uma** correta para liberar o acesso. Ativar a
 > biometria exige a senha (a chave derivada é guardada em
 > `flutter_secure_storage`, protegida pelo Keystore). A senha continua
@@ -50,7 +50,7 @@
 > delegar a um app externo. Suporta imagem (incluindo GIF animado), SVG,
 > vídeo, áudio, PDF, Markdown renderizado, CSV/TSV em tabela, texto puro e
 > arquivos de código com destaque de sintaxe (somente leitura). Há **swipe
-> entre mídias** da conversa. PPT/PPTX/ODP e formatos sem suporte interno
+> entre mídias** da nota. PPT/PPTX/ODP e formatos sem suporte interno
 > (HEIC, TIFF etc.) caem em "Abrir em outro app". **Nenhuma alteração de
 > schema** (continua v4) e nenhuma permissão nova; `INTERNET` continua
 > ausente no release. Foram acrescentados os invariantes 32–37.
@@ -59,7 +59,7 @@
 > **Nota de versão (5.4 → 5.5) — "Abrir com" e recebimento nativo:** o
 > Arquivo passa a aparecer na lista **"Abrir com"** do Android para
 > qualquer arquivo (RF14): o conteúdo é aberto direto no visualizador
-> interno, **sem salvar**, com opção de salvar em uma Conversa. O
+> interno, **sem salvar**, com opção de salvar em uma Nota. O
 > **recebimento de compartilhamento** (RF12) deixa de usar o plugin
 > `receive_sharing_intent` e passa a ser feito pelo `MainActivity`, que
 > copia cada `content://` via `ContentResolver`. Isso corrige o erro de
@@ -74,22 +74,22 @@
 > cobrem edição de arquivos de texto, backup/restauração, envelopes e
 > calendário com lembretes locais. O schema evoluiu de v4 para v6: v5
 > adiciona `Messages.envelopeId`; v6 cria `CalendarMarks` e
-> `MarkReminders`. Conversas podem conter envelopes aninhados e marcações
-> recorrentes. Backups de conversa estão no formato 3; incluem marcações e
+> `MarkReminders`. Notas podem conter envelopes aninhados e marcações
+> recorrentes. Backups de nota estão no formato 3; incluem marcações e
 > lembretes vinculados, mas não marcações avulsas nem o vínculo biométrico
 > do aparelho. Foram acrescentados os invariantes 44–61.
 
 > **Nota de versão (6.0 → 7.0) — Sprints 18–26 entregues:** RF20 a RF28
 > cobrem a barra inferior de navegação (Calendário · Notas · Eu) e a tela
-> de Configurações (RF21, RF22), a lista de conversas com fixar, ordenação,
-> lista/grade/detalhes e prévia, e a conversa sem título (RF23, RF24), os
+> de Configurações (RF21, RF22), a lista de notas com fixar, ordenação,
+> lista/grade/detalhes e prévia, e a nota sem título (RF23, RF24), os
 > modos de visualização Padrão/Caderno e ocultar nome de mídia (RF25), o
 > pop-up universal de mensagem no calendário (RF26), a Folha — desenho,
 > texto e imagens num arquivo `.folha` (RF27) — e os estilos de tema com
 > as cores CARVOAK e a roda de cores (RF28). O schema evolui de v6 para
 > v7: `Conversations` ganha `fixadaEm`, `modoVisualizacao`,
 > `ocultarNomesMidia` e `tituloAutomatico`. `MessageType` ganha `folha`
-> (índice 6). Backups de conversa passam ao formato 4 (modo de
+> (índice 6). Backups de nota passam ao formato 4 (modo de
 > visualização e ocultar nome de mídia, opcionais; restauração aceita
 > v1–v3; `fixadaEm` não entra no backup). A edição de mensagem de texto
 > passa a ser **inline, no próprio balão/linha**, e a tela cheia de
@@ -102,36 +102,36 @@
 ## Visão geral
 
 Aplicativo mobile para arquivar texto e mídia de forma organizada, com a
-interface de uma conversa de chat. O usuário digita texto ou anexa um
-arquivo (foto, vídeo, áudio ou documento) e ele aparece na conversa como uma
+interface de uma nota de chat. O usuário digita texto ou anexa um
+arquivo (foto, vídeo, áudio ou documento) e ele aparece na nota como uma
 mensagem/bloco de mídia, com data de inclusão ao lado. Cada mensagem ou
 arquivo pode receber uma **tag** (etiqueta colorida) por meio de um gesto de
 arrastar, usada para agrupar e localizar conteúdo depois. O aplicativo
-organiza o conteúdo em **Conversas** (equivalente à antiga Página), permite
-o CRUD completo de cada componente do sistema (Conversa, Mensagem, Tag) e
+organiza o conteúdo em **Notas** (equivalente à antiga Página), permite
+o CRUD completo de cada componente do sistema (Nota, Mensagem, Tag) e
 funciona inteiramente offline.
 
 A partir da v5.2, o app também permite: **selecionar várias mensagens** na
-própria conversa (ou na tela de resultados de busca) e agir em lote (copiar,
+própria nota (ou na tela de resultados de busca) e agir em lote (copiar,
 excluir, definir tag, editar data, encaminhar, compartilhar); **importar
 múltiplos arquivos de uma vez** (galeria com fotos+vídeos, documentos,
-áudio); **encaminhar** mensagens para outra Conversa (com opção de manter
+áudio); **encaminhar** mensagens para outra Nota (com opção de manter
 data original e/ou levar a tag, e com aviso de rebaixamento de segurança se
 a origem for protegida e o destino não); **compartilhar para outros apps**
 via share sheet do Android; e **receber compartilhamento** de outros apps,
-escolhendo a Conversa de destino.
+escolhendo a Nota de destino.
 
 Nas versões 6.0, o usuário também pode editar arquivos de texto compatíveis,
-criar e restaurar backups ZIP de conversas, organizar mensagens em envelopes
+criar e restaurar backups ZIP de notas, organizar mensagens em envelopes
 aninhados e marcar mensagens ou datas no calendário com recorrência e
 lembretes locais. O aplicativo continua funcionando offline.
 
-Na versão 7.0, o usuário também pode fixar conversas no topo da lista,
+Na versão 7.0, o usuário também pode fixar notas no topo da lista,
 ordená-las e vê-las em lista, grade ou detalhes com prévia da última
-mensagem; criar conversas sem título pelo "+" e nomeá-las tocando no título;
-ver a conversa como caderno de texto corrido ou esconder o nome de
+mensagem; criar notas sem título pelo "+" e nomeá-las tocando no título;
+ver a nota como caderno de texto corrido ou esconder o nome de
 foto/vídeo/folha; abrir qualquer mensagem num pop-up a partir do calendário;
-criar Folhas — páginas de desenho, texto e imagens — dentro da conversa; e
+criar Folhas — páginas de desenho, texto e imagens — dentro da nota; e
 escolher o estilo visual do app (Padrão, CARVOAK ou Personalizado, com roda
 de cores).
 
@@ -139,19 +139,19 @@ de cores).
 
 ## Requisitos funcionais
 
-### RF01 — CRUD de Conversa
-O usuário pode criar, listar, renomear e excluir uma **Conversa** — um
+### RF01 — CRUD de Nota
+O usuário pode criar, listar, renomear e excluir uma **Nota** — um
 espaço de conteúdo estruturado como uma sequência de **Mensagens** (texto
 ou arquivo), exibidas como uma linha do tempo de balões, como em um app de
 mensagens.
 
 ### RF02 — CRUD de Mensagem
-Cada Mensagem pertence a exatamente uma Conversa e é de um dos tipos:
+Cada Mensagem pertence a exatamente uma Nota e é de um dos tipos:
 `texto`, `imagem`, `vídeo`, `áudio`, `documento`, `envelope` ou `folha`.
 
 **RF02.1 — Rascunho persistente** *(herdado da v4.0)*: o texto ainda em
 composição no campo de digitação é salvo automaticamente, em um campo de
-rascunho próprio da Conversa, para não se perder ao fechar o app ou sair da
+rascunho próprio da Nota, para não se perder ao fechar o app ou sair da
 tela antes do envio.
 
 **RF02.2 — Envio de mensagem de texto:** ao confirmar o envio, o conteúdo do
@@ -161,7 +161,7 @@ esvaziado. A data nunca é atribuída durante a digitação — apenas na
 confirmação do envio.
 
 **RF02.3 — Anexação de arquivo/mídia** *(alterado em 5.2)*: o usuário
-seleciona um tipo de arquivo e o anexo é adicionado à conversa como uma nova
+seleciona um tipo de arquivo e o anexo é adicionado à nota como uma nova
 Mensagem, recebendo a data do momento da inclusão.
 
 - **Anexos unitários**: câmera (tirar foto / gravar vídeo) e gravador de
@@ -226,16 +226,16 @@ ação de **definir a tag** dessa mensagem.
   (`ColorWheel`, construída só com Flutter, sem dependência nova), que
   grava a cor como hex `#RRGGBB` em maiúsculas, o mesmo formato de
   `Tags.cor`.
-- **Escopo por Conversa:** cada Tag pertence a **uma Conversa** e só é
-  visível e selecionável para as Mensagens dessa Conversa. O nome é único
-  dentro da Conversa (normalizado em maiúsculas); o mesmo nome pode existir
-  em Conversas diferentes como Tags independentes. Excluir uma Conversa
+- **Escopo por Nota:** cada Tag pertence a **uma Nota** e só é
+  visível e selecionável para as Mensagens dessa Nota. O nome é único
+  dentro da Nota (normalizado em maiúsculas); o mesmo nome pode existir
+  em Notas diferentes como Tags independentes. Excluir uma Nota
   exclui suas Tags.
 - **Aplicação em lote (v5.2)**: o usuário pode definir (ou remover) a tag de
   várias Mensagens selecionadas de uma vez, via RF09.
 
-### RF05 — Busca e filtragem dentro da Conversa
-Dentro de uma Conversa aberta, o usuário pode localizar Mensagens por:
+### RF05 — Busca e filtragem dentro da Nota
+Dentro de uma Nota aberta, o usuário pode localizar Mensagens por:
 - **Texto**: palavra ou frase no conteúdo da mensagem de texto, ou no nome
   do arquivo (original ou de exibição).
 - **Data**: data exata ou intervalo de datas.
@@ -245,26 +245,26 @@ Dentro de uma Conversa aberta, o usuário pode localizar Mensagens por:
 Os filtros são combináveis (ex.: "arquivos do tipo imagem, com a tag
 'Recibos', entre duas datas"). **Este é o único nível em que a busca por
 conteúdo (texto/data/tipo/tag) existe** — não há busca de conteúdo que
-atravesse várias Conversas.
+atravesse várias Notas.
 
 Na tela de resultados (4.5/4.6), o usuário pode **selecionar múltiplas
 mensagens** e agir em lote (definir tag, editar data, excluir) — já
 existente desde a Sprint 4. A v5.2 acrescenta a **mesma capacidade em lote
 dentro da `ChatScreen`** (ver RF09).
 
-### RF06 — Tela inicial e busca de Conversa
-Ao abrir o aplicativo, a primeira tela exibe a lista de todas as Conversas
+### RF06 — Tela inicial e busca de Nota
+Ao abrir o aplicativo, a primeira tela exibe a lista de todas as Notas
 existentes, cada uma identificada por título.
 
-**RF06.1 — Busca por nome da Conversa:** nesta tela, o usuário pode buscar
-Conversas pelo título. Essa é a **única forma de busca que atravessa
-Conversas** — ela filtra apenas quais Conversas aparecem na lista, e não dá
+**RF06.1 — Busca por nome da Nota:** nesta tela, o usuário pode buscar
+Notas pelo título. Essa é a **única forma de busca que atravessa
+Notas** — ela filtra apenas quais Notas aparecem na lista, e não dá
 acesso a conteúdo (mensagens/arquivos) de dentro delas sem antes abri-las.
 
 **RF06.2 — Prévia, fixar, ordenação e modos de exibição** *(novo em 7.0,
-ver RF23)*: a lista mostra a prévia da última mensagem de cada Conversa
-(conversa protegida mostra "Conteúdo protegido" e nunca decifra para montar
-a prévia), permite fixar conversas no topo, ordenar por atividade, título
+ver RF23)*: a lista mostra a prévia da última mensagem de cada Nota
+(nota protegida mostra "Conteúdo protegido" e nunca decifra para montar
+a prévia), permite fixar notas no topo, ordenar por atividade, título
 ou criação, e exibir a lista como lista, grade ou detalhes. Isso fecha a
 pendência de prévia da v6.0.
 
@@ -276,7 +276,7 @@ ao primeiro.
 
 ### RF07 — Armazenamento interno
 O conteúdo é armazenado em um **banco de dados local próprio** (metadados de
-Conversa, Mensagem, Tag, associações e rascunho), enquanto os **arquivos
+Nota, Mensagem, Tag, associações e rascunho), enquanto os **arquivos
 binários** (fotos, vídeos, áudios, documentos) ficam no sistema de arquivos
 do dispositivo, referenciados por caminho/URI no banco — evitando duplicar
 bytes de mídia dentro do banco de dados.
@@ -285,27 +285,27 @@ Temporários de compartilhamento (saída) ficam em `share_tmp/` (subpasta do
 diretório de documentos) e são **apagados ao fim de cada fluxo** e **varridos
 na abertura do app** (invariante 19).
 
-### RF08 — Criptografia de acesso à Conversa *(herdado da v4.0; alterado em 5.2)*
-O usuário pode ativar uma senha para uma Conversa. A criptografia protege
-**apenas o acesso a essa Conversa como um todo** — funciona como uma tela
+### RF08 — Criptografia de acesso à Nota *(herdado da v4.0; alterado em 5.2)*
+O usuário pode ativar uma senha para uma Nota. A criptografia protege
+**apenas o acesso a essa Nota como um todo** — funciona como uma tela
 de bloqueio/desbloqueio: sem a senha correta, nem as Mensagens de texto nem
-os arquivos anexados daquela Conversa ficam visíveis ou acessíveis, na
-lista de Conversas ou dentro dela. Não há distinção de cifragem por tipo de
-conteúdo (texto vs. mídia) — a senha é um portão único para a Conversa
+os arquivos anexados daquela Nota ficam visíveis ou acessíveis, na
+lista de Notas ou dentro dela. Não há distinção de cifragem por tipo de
+conteúdo (texto vs. mídia) — a senha é um portão único para a Nota
 inteira, e não um mecanismo de cifragem seletiva por Mensagem.
 
 **Novo em 5.2 — Exportação de conteúdo protegido:** encaminhar mensagens de
-uma Conversa protegida para uma Conversa **não protegida**, ou compartilhar
-mensagens de uma Conversa protegida para **outro aplicativo** (RF11),
+uma Nota protegida para uma Nota **não protegida**, ou compartilhar
+mensagens de uma Nota protegida para **outro aplicativo** (RF11),
 expõe os textos e nomes de arquivo em claro fora do controle de cifra do
 Arquivo. O app **avisa explicitamente o usuário** antes de prosseguir
 (rebaixamento de segurança). As mídias continuam em claro no filesystem
 (D7); o aviso cobre o rebaixamento de metadados que estavam cifrados.
-**Novo em 5.3 — Biometria:** além da senha, a Conversa pode ser liberada
+**Novo em 5.3 — Biometria:** além da senha, a Nota pode ser liberada
 pela biometria do aparelho. Ativar a biometria exige a senha na sessão
 (prova de posse) e grava a chave derivada em armazenamento seguro do
 sistema, protegido pelo Keystore. A biometria **não substitui** a senha:
-é uma porta **adicional**. Abrir a Conversa protegida com biometria ativa
+é uma porta **adicional**. Abrir a Nota protegida com biometria ativa
 dispara o sensor nativo **automaticamente** (sem tela intermediária de
 escolha); o usuário pode optar por "Usar senha" a qualquer momento.
 Desativar a biometria só remove o cofre paralelo; não toca em
@@ -313,7 +313,7 @@ Desativar a biometria só remove o cofre paralelo; não toca em
 o enrolamento biométrico (a chave perde sentido).
 
 ### RF09 (novo em 5.2) — Seleção de mensagens
-O usuário pode entrar em **modo de seleção** dentro de uma Conversa:
+O usuário pode entrar em **modo de seleção** dentro de uma Nota:
 
 - **Entrada pelo gesto**: pressionar e segurar uma mensagem (long-press
   **sem arrastar**) entra em seleção com aquela mensagem marcada. Se o
@@ -321,7 +321,7 @@ O usuário pode entrar em **modo de seleção** dentro de uma Conversa:
   **reordenar** (não é seleção) — os dois gestos convivem.
 - **Em seleção**: toque numa mensagem alterna a marcação; desmarcar a
   última mensagem selecionada sai do modo.
-- **Ações disponíveis** ficam no **botão `⋮` do AppBar da Conversa**, que
+- **Ações disponíveis** ficam no **botão `⋮` do AppBar da Nota**, que
   muda de ícone (`more_vert` → `checklist`, com pulso visual) e de menu
   durante a seleção:
   - **Copiar** — copia o **texto** das mensagens de texto selecionadas para
@@ -332,19 +332,27 @@ O usuário pode entrar em **modo de seleção** dentro de uma Conversa:
   - **Definir tag** — aplica em lote via `TagRepository` (RF04).
   - **Editar data** — aplica em lote via `setMessageDateMany`.
   - **Excluir** — exclui em lote via `deleteMessagesMany`.
+  - **Enviar para envelope…** — entrada única para mover ou copiar: a
+    folha de seleção de envelope pergunta **Mover/Copiar** no topo
+    (segmentado com ícones, padrão **Mover**). Mover exclui o envelope
+    atual e os envelopes selecionados (com as subárvores); Copiar aceita
+    qualquer envelope, inclusive o atual. Não há mais os itens separados
+    "Adicionar como cópia…" nem "Substituir arquivo" (removidos na v7.0).
   - Com **exatamente 1** mensagem selecionada: **Editar texto** (se tipo
-    texto), **Renomear arquivo**, **Substituir arquivo** (se anexo).
+    texto), **Renomear arquivo** (se anexo), e para envelope **Editar
+    informações**, **Transferir conteúdo…** (sem pergunta Mover/Copiar) e
+    **Esvaziar envelope…**.
   - **Selecionar até aqui** — marca o intervalo entre a mensagem "âncora"
     (a primeira que entrou em seleção) e a última marcada na janela visível.
     Se a âncora não está na janela carregada, o app avisa e sugere "Selecionar
     tudo".
-  - **Selecionar tudo** — marca **todas** as mensagens reais da Conversa,
+  - **Selecionar tudo** — marca **todas** as mensagens reais da Nota,
     inclusive fora da janela paginada.
 - **Em seleção**, gestos conflitantes são desativados: swipe (tag/detalhes),
   reordenar, tap em mídia (não abre) e tap em texto (não edita).
 - **Sair da seleção**: botão voltar do Android, ação de conteúdo (copiar,
   compartilhar, encaminhar, tag, data, excluir), ou desmarcar tudo. A
-  seleção **também é descartada automaticamente** quando a Conversa é
+  seleção **também é descartada automaticamente** quando a Nota é
   bloqueada (re-bloqueio em background — invariante 17).
 
 ### RF10 (novo em 5.2) — Importação em lote
@@ -361,10 +369,10 @@ do picker.
   tentado, com aviso.
 
 ### RF11 (novo em 5.2) — Encaminhar e compartilhar
-**11a — Encaminhar para outra Conversa do próprio app:**
+**11a — Encaminhar para outra Nota do próprio app:**
 - O usuário escolhe o destino numa tela de seleção com busca por título
-  (mesmo padrão da Home); a Conversa de origem aparece desabilitada; pode
-  criar uma Conversa nova na hora.
+  (mesmo padrão da Home); a Nota de origem aparece desabilitada; pode
+  criar uma Nota nova na hora.
 - Se o destino for protegido e ainda não desbloqueado, o app pede a senha
   antes de prosseguir.
 - Opções por encaminhamento:
@@ -372,12 +380,12 @@ do picker.
   - **Levar tag** (desligado por padrão; recria a tag no destino por nome
     normalizado + cor).
 - Cada mensagem encaminhada recebe **novo `id`** e **novo arquivo físico**
-  no destino — excluir a Conversa de origem depois **não afeta** as cópias
+  no destino — excluir a Nota de origem depois **não afeta** as cópias
   encaminhadas (invariante 15).
 - Mensagens cujo arquivo físico esteja ausente são **puladas** e contadas
   separadamente ("N ignoradas: arquivo indisponível"). O restante é
   encaminhado.
-- Ao final, o app mostra um resumo e oferece **"Abrir"** para a Conversa de
+- Ao final, o app mostra um resumo e oferece **"Abrir"** para a Nota de
   destino.
 
 **11b — Compartilhar para outros aplicativos:**
@@ -408,12 +416,12 @@ O Arquivo aparece na **share sheet do Android** de outros apps
     viram anexos **depois**. **Exceção:** se houver arquivos e o texto for
     apenas o nome de um deles (legenda automática, como no WhatsApp), o
     texto é descartado. Qualquer outro texto é mantido.
-  - O app pede a **Conversa de destino** (mesmo picker do RF11a, com busca
-    e "Nova conversa"). Se o destino for protegido e não desbloqueado, pede
+  - O app pede a **Nota de destino** (mesmo picker do RF11a, com busca
+    e "Nova nota"). Se o destino for protegido e não desbloqueado, pede
     a senha.
   - As mensagens entram pela mesma primitiva de inserção em lote
     (`appendMessages`), com progresso e cancelamento análogos ao RF10.
-  - Ao final, o app **abre a Conversa de destino**.
+  - Ao final, o app **abre a Nota de destino**.
 - **Morte do processo** com payload pendente: aceita-se a perda; o usuário
   refaz o compartilhamento.
 - Nenhuma permissão nova de runtime é exigida. O app de release **não**
@@ -421,7 +429,7 @@ O Arquivo aparece na **share sheet do Android** de outros apps
 - **Fila:** um compartilhamento que chega enquanto outro está sendo tratado
   é enfileirado e processado em seguida (nunca descartado). A `ChatScreen`
   de destino é aberta **sem** segurar o gate, então um novo compartilhamento
-  é aceito mesmo com a conversa anterior ainda aberta.
+  é aceito mesmo com a nota anterior ainda aberta.
 - **Segundo plano com o seletor aberto:** o payload **não** é mais
   descartado (revisão da regra anterior). As cópias ficam no cache privado
   do app e são apagadas ao fim do fluxo (salvar ou cancelar) e varridas na
@@ -438,7 +446,7 @@ detalhes) abre o **visualizador interno**:
   tocar ao abrir. A reprodução **pausa** quando o app vai para segundo
   plano.
 - **Swipe entre mídias**: imagem, SVG, vídeo e áudio formam uma "playlist"
-  com todas as mídias da conversa, em ordem de `position`; o título mostra
+  com todas as mídias da nota, em ordem de `position`; o título mostra
   "N de M". O swipe é desativado enquanto a imagem está ampliada. PDF,
   texto, código, Markdown e CSV abrem sozinhos (têm rolagem própria).
 - **PDF**: páginas roláveis, com zoom.
@@ -461,7 +469,7 @@ detalhes) abre o **visualizador interno**:
   codecs não suportados e demais formatos. Roda dentro do `AppLockShield`.
 - O tipo de visualizador é decidido pela **extensão do arquivo físico**
   (`arquivoPath`), não pelo nome de exibição (editável) nem pelo MIME
-  (cifrado em conversa protegida).
+  (cifrado em nota protegida).
 
 
 ### RF14 (novo em 5.5) — "Abrir com"
@@ -474,9 +482,9 @@ outros apps (gerenciador de arquivos, e-mail, mensageiros).
   Se o app de origem não informar extensão, ela é deduzida do MIME.
 - O arquivo abre no **visualizador interno** (`ExternalViewerScreen`),
   reaproveitando os mesmos viewers do RF13, **sem ser gravado**. Não há
-  swipe entre mídias (não pertence a nenhuma Conversa).
-- Ações: **Salvar em uma Conversa** (escolhe o destino com
-  `DestinationPickerScreen`, grava via `appendMessages` e abre a Conversa)
+  swipe entre mídias (não pertence a nenhuma Nota).
+- Ações: **Salvar em uma Nota** (escolhe o destino com
+  `DestinationPickerScreen`, grava via `appendMessages` e abre a Nota)
   e **Abrir em outro app**.
 - A cópia temporária é apagada ao fechar o visualizador e varrida na
   abertura do app.
@@ -492,23 +500,23 @@ visualização; arquivos de código são editados em texto monoespaçado.
 - Arquivos acima de 1 MB, com UTF-8 inválido ou identificados como binários
   não são editados; o usuário recebe um aviso e pode abrir o arquivo em outro
   aplicativo.
-- Rascunhos são salvos automaticamente e recuperáveis; bloquear uma conversa
+- Rascunhos são salvos automaticamente e recuperáveis; bloquear uma nota
   protegida salva o rascunho e fecha o editor sem alterar o arquivo original.
 - Salvar substitui atomicamente os bytes do anexo e atualiza seu tamanho,
-  sem alterar data, posição, tag ou atividade da conversa.
+  sem alterar data, posição, tag ou atividade da nota.
 - Edição de RTF, CSV/TSV, PDF e mídia não faz parte deste requisito.
 
-### RF16 (novo em 6.0) — Backup e restauração de conversas
-O usuário pode exportar uma conversa para ZIP e restaurá-la como uma nova
-conversa. O backup preserva mensagens, anexos, tags, envelopes e marcações
+### RF16 (novo em 6.0) — Backup e restauração de notas
+O usuário pode exportar uma nota para ZIP e restaurá-la como uma nova
+nota. O backup preserva mensagens, anexos, tags, envelopes e marcações
 ligadas, com ids remapeados na restauração.
 
-- Conversas protegidas precisam ser desbloqueadas para exportação. Os campos
+- Notas protegidas precisam ser desbloqueadas para exportação. Os campos
   cifrados são preservados como estão no banco; a mídia incluída no ZIP fica
   em claro e isso é avisado antes da exportação. A biometria do aparelho não
   é restaurada.
 - O formato 3 registra o schema de origem, marcações e lembretes vinculados.
-  Marcações avulsas não pertencem ao backup de uma conversa.
+  Marcações avulsas não pertencem ao backup de uma nota.
 - A restauração valida formato e schema, rejeita entradas inseguras (zip-slip)
   e backups de schema mais novo, verifica espaço disponível e grava os dados
   atomicamente. Arquivos ausentes são restaurados como indisponíveis.
@@ -517,7 +525,7 @@ ligadas, com ids remapeados na restauração.
 
 ### RF17 (novo em 6.0) — Envelopes
 O usuário pode organizar mensagens e anexos dentro de envelopes aninhados,
-navegar pela árvore, pesquisar na conversa inteira e mover itens entre
+navegar pela árvore, pesquisar na nota inteira e mover itens entre
 contêineres.
 
 - Envelopes são mensagens do tipo `envelope`; `envelopeId` identifica o
@@ -526,6 +534,9 @@ contêineres.
 - Mover, retirar, transferir, esvaziar, copiar/duplicar e excluir seguem as
   opções de origem e posição da Sprint 14. Exclusões removem a subárvore e
   seus arquivos físicos.
+- Na seleção, mover/copiar é a entrada única **"Enviar para envelope…"**,
+  com a pergunta Mover/Copiar dentro da folha (padrão Mover; ver RF09).
+  **"Transferir conteúdo…"** (1 envelope selecionado) não faz essa pergunta.
 - Backup e restauração preservam a árvore e remapeiam os vínculos.
 - Encaminhar ou compartilhar uma subárvore de envelope ainda não é suportado.
 
@@ -535,16 +546,16 @@ data/hora e navegar do calendário até a mensagem original. Marcações podem
 ser diárias, semanais, mensais ou anuais, com término e exceções.
 
 - A lista e os detalhes usam a prévia da mensagem ou o nome do arquivo. O
-  conteúdo de conversas protegidas só aparece após desbloqueio.
+  conteúdo de notas protegidas só aparece após desbloqueio.
 - Lembretes são locais; marcações sem horário usam o horário padrão
   configurável. O aplicativo solicita as permissões necessárias e usa
   agendamento inexato quando alarmes exatos não estão disponíveis.
-- Notificações de conversas protegidas são genéricas e privadas. Alterações
+- Notificações de notas protegidas são genéricas e privadas. Alterações
   e exclusões de marcações atualizam ou cancelam os lembretes.
-- Backup de conversa inclui as marcações e lembretes vinculados.
+- Backup de nota inclui as marcações e lembretes vinculados.
 
-### RF19 — Criação de documentos na conversa
-Na folha de anexos, o usuário pode criar um documento sem sair da conversa,
+### RF19 — Criação de documentos na nota
+Na folha de anexos, o usuário pode criar um documento sem sair da nota,
 informando nome, extensão livre e conteúdo inicial opcional.
 
 - O documento é criado como arquivo de texto UTF-8 no armazenamento local e
@@ -572,7 +583,7 @@ permanece no código e nos testes, mas **nenhuma tela o usa**. O
 desfazer/refazer do **compositor** (campo de digitação) continua existindo.
 A contagem de seleção ("N selecionada(s)") continua na AppBar de seleção.
 
-Em conversa protegida, o editor antigo não gravava rascunho em disco
+Em nota protegida, o editor antigo não gravava rascunho em disco
 (`EditDraftStore` guarda texto puro) e, ao bloquear em segundo plano,
 fechava sem gravar; a edição inline atual também não persiste rascunho —
 sair da edição descarta o texto digitado.
@@ -586,7 +597,7 @@ por cima do shell e a cobrem. `CalendarScreen` vira aba (sem botão voltar);
 o ícone do calendário sai da AppBar da Home e **Restaurar backup** continua
 na AppBar de Notas. `popUntil((r) => r.isFirst)` passa a voltar ao shell
 (aba atual preservada). O bloqueio em segundo plano não expõe conteúdo de
-conversa protegida na aba Calendário.
+nota protegida na aba Calendário.
 
 ### RF22 (novo em 7.0) — Configurações (tela Eu)
 A aba **Eu** é a tela de Configurações (`SettingsScreen`), com
@@ -597,18 +608,18 @@ A aba **Eu** é a tela de Configurações (`SettingsScreen`), com
 - **Estilo:** Padrão · CARVOAK · Personalizado (ver RF28);
 - **Tamanho da fonte:** controle deslizante (0,85×–1,5×), aplicado via
   `textScaler` no `MaterialApp.builder`;
-- **Visualização padrão das conversas:** Padrão (default) ou Caderno;
+- **Visualização padrão das notas:** Padrão (default) ou Caderno;
 - **Ocultar nome de foto, vídeo e folha** (global);
 - acesso a **Lembretes do calendário** (tela existente).
 
 As preferências são locais; nenhuma abre conexão de rede (invariante 69).
 
-### RF23 (novo em 7.0) — Lista de conversas: fixar, ordenação, lista/grade/detalhes, prévia
-- **Fixar:** "Fixar/Desafixar" no menu da conversa (e no menu de contexto);
+### RF23 (novo em 7.0) — Lista de notas: fixar, ordenação, lista/grade/detalhes, prévia
+- **Fixar:** "Fixar/Desafixar" no menu da nota (e no menu de contexto);
   fixadas sempre no topo, **em qualquer ordenação**, com ícone de pin;
   entre si, as fixadas ordenam pela data de fixação (mais recente primeiro).
   Fixar, ordenar e trocar o modo de exibição **não alteram** dados de
-  conversa nem `atualizadoEm` (invariante 62).
+  nota nem `atualizadoEm` (invariante 62).
 - **Ordenar:** atividade (padrão), título A–Z, criação. Preferência global
   (`ConversationSort`, em `AppSettings`). Ordem manual por arrasto fica no
   backlog.
@@ -616,33 +627,33 @@ As preferências são locais; nenhuma abre conexão de rede (invariante 69).
   `ConversationListMode`).
   - Detalhes: prévia da última mensagem, quantidade de mensagens, ícones
     de pin/cadeado.
-  - Conversa protegida mostra **"Conteúdo protegido"** e **nunca decifra**
+  - Nota protegida mostra **"Conteúdo protegido"** e **nunca decifra**
     para montar a prévia (invariante 63).
   - Consulta única de resumo (contagem + última mensagem do nível raiz),
     em stream, sem N+1.
 - **Prévia:** a última mensagem do nível raiz (fora de envelopes) aparece
   na lista; para folha, a prévia é "Folha: \<nome\>". A busca por nome de
-  conversa (RF06.1) continua sendo a única busca que atravessa Conversas.
+  nota (RF06.1) continua sendo a única busca que atravessa Notas.
 
-### RF24 (novo em 7.0) — Conversa sem título
-- "+" cria a conversa com título padrão (**"Sem título"**) e
+### RF24 (novo em 7.0) — Nota sem título
+- "+" cria a nota com título padrão (**"Sem título"**) e
   `tituloAutomatico = true`, e abre o chat direto.
-- Ao abrir, um **`MaterialBanner`** informa que a conversa está sem título,
+- Ao abrir, um **`MaterialBanner`** informa que a nota está sem título,
   com ação **"Nomear"**. O banner fica visível enquanto o título for
   automático (não tem botão de dispensar); tocar no título da AppBar
   também abre o diálogo de renomear.
   - Dentro de um envelope, o primeiro item do breadcrumb navega para a
-    raiz; por isso o menu `⋮` ganha **"Renomear conversa"** em qualquer
+    raiz; por isso o menu `⋮` ganha **"Renomear nota"** em qualquer
     nível.
   - Ao renomear, `tituloAutomatico = false`. Confirmar o diálogo **sem
     mudar o título não limpa a flag** nem toca em `atualizadoEm`.
-- **Descarte:** conversa com `tituloAutomatico = true`, **0 mensagens e
+- **Descarte:** nota com `tituloAutomatico = true`, **0 mensagens e
   rascunho vazio** é excluída (`discardIfEmptyAutoTitled`, chamado pela
   Home após o `await Navigator.push`). O descarte vale **só** para
-  conversas criadas por "+" que continuam com o título automático; se o
-  usuário renomear, a conversa nunca é descartada automaticamente.
+  notas criadas por "+" que continuam com o título automático; se o
+  usuário renomear, a nota nunca é descartada automaticamente.
   "Totalmente vazia" = zero mensagens (em qualquer envelope) **e**
-  `rascunho` vazio. Com rascunho, a conversa persiste (mesmo sem
+  `rascunho` vazio. Com rascunho, a nota persiste (mesmo sem
   mensagens). Qualquer rascunho, mensagem ou renomeação impede o descarte
   (invariante 64).
   - Corrida evitada: o `ChatScreen` **aguarda `saveDraft` ao sair**
@@ -651,7 +662,7 @@ As preferências são locais; nenhuma abre conexão de rede (invariante 69).
     de `LostCaptureGate`) cobre a morte do processo com uma "Sem título"
     aberta.
 
-### RF25 (novo em 7.0) — Modos de visualização da conversa e ocultar nome de mídia
+### RF25 (novo em 7.0) — Modos de visualização da nota e ocultar nome de mídia
 - **Refatoração preparatória:** o item da lista do `ChatScreen` foi
   extraído para widgets próprios (`ChatMessageRow`, `NotebookEntry`), sem
   mudança de comportamento.
@@ -661,12 +672,12 @@ As preferências são locais; nenhuma abre conexão de rede (invariante 69).
   mover, reordenar, detalhes, busca/destaque e calendário (pin) continuam
   funcionando. O swipe de tag/detalhes fica **só no modo Padrão**; no
   Caderno, tag e detalhes pelo menu de seleção (`⋮`).
-- **Escolha do modo:** `⋮` da conversa → "Modo de visualização" (Seguir
-  global · Padrão · Caderno). Resolução: conversa > global > Padrão.
+- **Escolha do modo:** `⋮` da nota → "Modo de visualização" (Seguir
+  global · Padrão · Caderno). Resolução: nota > global > Padrão.
   O modo é renderização apenas: **não altera** dados de mensagem
   (invariante 66).
-- **Ocultar nome de foto, vídeo e folha** (global e por conversa; a
-  conversa pode herdar, forçar ocultar ou forçar mostrar): oculta a
+- **Ocultar nome de foto, vídeo e folha** (global e por nota; a
+  nota pode herdar, forçar ocultar ou forçar mostrar): oculta a
   legenda no balão; a **busca continua achando pelo nome** e os
   **detalhes continuam mostrando o nome**. No Caderno, a linha mostra o
   rótulo genérico ("Foto", "Vídeo", "Folha") + tamanho quando ocultar está
@@ -691,7 +702,7 @@ O desbloqueio antes de exibir e a guarda `_protectedDetailsConversationId`
 são preservados (invariantes 56–59).
 
 ### RF27 (novo em 7.0) — Folha (desenho, texto, imagens, canvas infinito)
-A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
+A Folha é uma **Mensagem dentro da nota** (`MessageType.folha`,
 índice 6), com canvas infinito.
 
 **Modelo**
@@ -699,9 +710,16 @@ A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
   `manifest.json` (traços, caixas de texto, imagens) e `images/`
   (arquivos embutidos, copiados — nunca referenciados). Caminho relativo,
   salvo via `MediaStorage`; sobrescrita atômica com `overwrite`.
-- Miniatura em `media_thumbs` (fundo branco), reaproveitando
-  `thumbnailFileFor`; `overwrite` já invalida a miniatura.
-- Mensagem criada via `appendMessages` (cifra metadados em conversa
+- Miniatura em `media_thumbs`, reaproveitando `thumbnailFileFor`;
+  `overwrite` já invalida a miniatura. A miniatura, a moldura de papel e o
+  PNG compartilhado respeitam a **cor de fundo do papel** (abaixo).
+- **Cor de fundo do papel**: botão **Fundo** (com amostra da cor atual) na
+  linha das cores abre a roda de cores; gravada no `manifest.json` como
+  campo opcional `backgroundColor`, **só quando não é branco** — formato
+  continua v1, folha antiga sem o campo (ou com campo malformado) abre com
+  fundo branco e leitores antigos ignoram o campo. Desfazer/refazer cobre
+  a troca de cor.
+- Mensagem criada via `appendMessages` (cifra metadados em nota
   protegida; bytes em claro, como no D7).
 
 **Editor (`FolhaEditorScreen`)**
@@ -709,6 +727,18 @@ A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
   cor e espessura; **desfazer/refazer** (pilha limitada). Guarda só pontos
   simplificados por traço, `RepaintBoundary` e culling do que está fora da
   área visível.
+- **Espessura analógica**: linha **Espessura** com slider contínuo de
+  **1 a 24**, círculo de prévia no tamanho e cor atuais e valor numérico.
+  A borracha usa o mesmo tamanho: em "Só a parte" o raio é exatamente
+  metade da espessura; em "Tudo" vale o mínimo de toque.
+- **Locomoção com dois dedos em qualquer ferramenta**: dois dedos
+  deslizando movem a vista (pinch dá zoom); o traço em curso é descartado
+  quando o segundo dedo pousa e o dedo restante não retoma o traço.
+- Com item(ns) selecionado(s), a barra de seleção mostra **OK** (✓), que
+  libera a seleção sem apagar nem mover nada. Adicionar texto/imagem troca
+  para a ferramenta de seleção já com o item selecionado.
+- Em nota protegida não há faixa de aviso no editor; o rascunho
+  continua só em memória (invariante 67).
 - **Caixas de texto** posicionáveis (mover, redimensionar, editar,
   remover), com tamanho de fonte e cor; **imagens** da galeria (mover,
   redimensionar, girar, remover), com o lado maior reduzido ao inserir
@@ -720,7 +750,7 @@ A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
   inteiro). A borracha só apaga traços de caneta; texto e imagens são
   excluídos via seleção.
 - Entrada: **"Criar folha"** na folha de anexos.
-- Rascunho recuperável (`FolhaDraftStore`); em conversa protegida o
+- Rascunho recuperável (`FolhaDraftStore`); em nota protegida o
   rascunho fica **só em memória** e se perde com a morte do processo
   (invariante 67). O bloqueio em segundo plano **fecha o editor**.
 - **Colar imagem da área de transferência NÃO está implementado**: o
@@ -728,13 +758,14 @@ A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
   foi aprovado (ver "Pendências").
 
 **Integração**
-- **Balão** com miniatura em moldura de papel (`FolhaPaperFrame`: fundo
-  branco, borda fina, sombra suave, canto superior direito dobrado e
+- **Balão** com miniatura em moldura de papel (`FolhaPaperFrame`: fundo na
+  cor do papel, borda fina, sombra suave, canto superior direito dobrado e
   selo "Folha" com ícone de desenho nos tamanhos grandes), em retrato
-  200×240 com o desenho inteiro (contain) sobre branco, para não ser
-  confundido com foto. Toque abre o editor (a folha é editável, diferente
-  do visualizador somente leitura — invariante 47). O Caderno mostra a
-  mesma moldura em 36×36; o pop-up do calendário também.
+  200×240 com o desenho inteiro (contain), para não ser confundido com
+  foto. Toque abre o editor (a folha é editável, diferente do visualizador
+  somente leitura — invariante 47). No Caderno com mídia em miniatura a
+  moldura é grande (200×240) no fluxo do texto; compacta, 36×36; o pop-up
+  do calendário também usa a moldura.
 - A **miniatura atualiza após edição e salvamento**: `evictFolhaThumbnail`
   + `FileImage.evict` após gravar a miniatura (salvamento no editor e
   `ensureFolhaThumbnail`), o widget re-executa quando
@@ -750,7 +781,7 @@ A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
   2048 px (`folhaExportMaxDimension`); se a exportação falhar, compartilha
   o próprio `.folha`. **Não há exportação em PDF** (ver "Pendências").
 - **Backup/restauração:** o `.folha` viaja como mídia; restaurar e validar.
-- **Conversa protegida:** bloqueio em segundo plano fecha o editor
+- **Nota protegida:** bloqueio em segundo plano fecha o editor
   (rascunho só em memória), `shield.run` em exportação.
 
 ### RF28 (novo em 7.0) — Estilos de tema, cores CARVOAK e roda de cores
@@ -781,8 +812,28 @@ A Folha é uma **Mensagem dentro da conversa** (`MessageType.folha`,
   `HSVColor`, sem dependência nova): disco matiz/saturação + slider de
   brilho, amostra e hex da cor selecionada. Usada na cor personalizada de
   **tag**, na **paleta do tema** (Personalizado) e na **caneta da Folha**.
+- **Galeria pelo Android Photo Picker**: `useAndroidPhotoPicker = true` em
+  `main.dart` (desligado por padrão no `image_picker`), para a folha de
+  galeria ser a mesma ao anexar foto/vídeo e ao inserir imagem na Folha,
+  com **seleção múltipla**; `image_picker_android` e
+  `image_picker_platform_interface` são dependências diretas no
+  `pubspec.yaml` (exige `flutter pub get`).
+- **Mídia em miniatura** (`AppSettings.mediaThumbnail`, global, padrão
+  **ligado**): ligado, foto/vídeo/folha têm prévia na nota (no Caderno,
+  prévia grande no fluxo do texto); desligado, foto/vídeo viram cartão de
+  ícone e a folha fica na miniatura pequena (36×36, nunca só ícone).
+- **Ocultar nomes de mídia** (`hideMediaNames`, padrão **ligado** em
+  instalação nova; valor salvo é mantido): oculta nome de foto, vídeo,
+  folha e áudio — no Caderno compacto (miniatura desligada) restam só
+  rótulos genéricos (`foto.png`, `video.mp4`, `audio.mp3`,
+  `documento.pdf`, `folha.folha`); áudio toca inline com faixa de
+  barrinhas desenhada + duração no lugar do nome.
+- **Padrões de instalação nova**: tema do sistema, estilo Padrão, paleta 0
+  (roxo `#6750A4`), AMOLED desligado, fonte 100%, visualização Padrão,
+  mídia em miniatura ligada, ocultar nomes ligado, lista da Home por
+  atividade, lembrete padrão às 09:00.
 - **Ícone em todo item de escolha/opção** (ícone + opção sempre): menu
-  ⋮ da Home em dois níveis, menu da conversa, diálogos de
+  ⋮ da Home em dois níveis, menu da nota, diálogos de
   `RadioListTile`, Configurações, folhas de tag, filtro de busca, editor
   de marcação do calendário e outros. Exceções deliberadas: botões de ação
   de diálogos de confirmação e chips de dia da semana.
@@ -814,7 +865,7 @@ balão.
 ### RNF03 — Performance com mídia
 Atenção especial ao volume e peso de arquivos de mídia:
 - Carregamento assíncrono e lazy de miniaturas (thumbnails) de imagem/vídeo.
-- Scroll da conversa não deve travar durante carregamento de mídia nem
+- Scroll da nota não deve travar durante carregamento de mídia nem
   durante digitação no campo de composição.
 - Arquivos grandes nunca trafegam pelo banco de dados relacional — apenas
   seus metadados e caminho local.
@@ -830,7 +881,7 @@ janela (Sprint 6), então seleções grandes independem da janela carregada.
 ## Modelo de dados
 
 ```
-Conversa (antiga Página)
+Nota (antiga Página)
 - id
 - titulo
 - criado_em
@@ -848,7 +899,7 @@ Mensagem (antiga Linha, generalizada)
 - conversa_id
 - envelope_id (nullable — FK para a Mensagem que representa o envelope pai)
 - tag_id (nullable — no máximo uma Tag por Mensagem)
-- position (posição de envio dentro da conversa; ESPARSA — gaps de 1000)
+- position (posição de envio dentro da nota; ESPARSA — gaps de 1000)
 - tipo (enum: texto | imagem | video | audio | documento | envelope | folha — `folha` é o índice 6, adicionado ao final do enum na v7; persistido por índice)
 - conteudo_texto (nullable — usado quando tipo = texto)
 - arquivo_path (nullable — caminho local RELATIVO do arquivo físico)
@@ -861,14 +912,14 @@ Mensagem (antiga Linha, generalizada)
 
 Tag
 - id
-- conversa_id (FK — a Tag pertence a uma Conversa)
+- conversa_id (FK — a Tag pertence a uma Nota)
 - nome
 - cor (hex)
 
 CalendarMark
 - id
 - titulo / descricao (nullable — não persistidos em marcações ligadas a
-  conversas protegidas)
+  notas protegidas)
 - data / hora_minutos?
 - conversation_id? / message_id? (nulos em marcações avulsas)
 - recurrencia_tipo / recurrencia_intervalo / recurrencia_dias
@@ -885,7 +936,7 @@ MarkReminder
 Mensagens, mas cada Mensagem aponta para no máximo uma Tag), o que dispensa
 tabela associativa.
 
-O conteúdo de uma Conversa é reconstruído ordenando as Mensagens por
+O conteúdo de uma Nota é reconstruído ordenando as Mensagens por
 `position`. Cada Mensagem é criada, editada ou excluída por operação direta
 sobre seu `id`. O rascunho continua persistido separadamente, sem afetar as
 Mensagens já enviadas.
@@ -899,9 +950,9 @@ blocos `if (from < N)` e preservam os dados anteriores; a restauração
 continua aceitando backups de formatos anteriores.
 
 **Backup formato 4** (novo em 7.0, Sprint 21): o manifest v4 acrescenta
-`modoVisualizacao` e `ocultarNomesMidia` (opcionais) à conversa. A
+`modoVisualizacao` e `ocultarNomesMidia` (opcionais) à nota. A
 restauração continua aceitando formatos 1–3 (os campos ausentes caem em
-`null` = seguir global) e grava `tituloAutomatico = false` na conversa
+`null` = seguir global) e grava `tituloAutomatico = false` na nota
 restaurada. `fixadaEm` **não** entra no backup (organização do aparelho).
 
 ### Invariantes (v7.0)
@@ -914,7 +965,7 @@ e os itens 62–77 na versão 7.0.
     nenhum arquivo é referenciado por mais de uma Mensagem.
 16. Ações em lote seguem a ordem de `position`, nunca a ordem de seleção
     (exceção: importação em lote, que segue a ordem de seleção do picker).
-17. A seleção é descartada quando a Conversa bloqueia.
+17. A seleção é descartada quando a Nota bloqueia.
 18. `appendMessages` é atômico por chamada: ou todas as mensagens entram, ou
     nenhuma e nenhum arquivo órfão fica em disco.
 19. Nenhum temporário de compartilhamento (saída ou entrada) sobrevive ao
@@ -932,10 +983,10 @@ e os itens 62–77 na versão 7.0.
 23. Toda mensagem (de texto ou anexo) criada por `appendMessages` (seja por
     importação em lote, encaminhamento ou recepção de compartilhamento)
     passa pelo **mesmo caminho de cifragem** de uma mensagem enviada
-    individualmente: em Conversa protegida, os metadados cifráveis são
+    individualmente: em Nota protegida, os metadados cifráveis são
     cifrados via `_encodeForStorage`; bytes de mídia continuam em claro
     (D7).
-24. O **`⋮` do AppBar** é o ponto único de ações em lote na Conversa: em
+24. O **`⋮` do AppBar** é o ponto único de ações em lote na Nota: em
     seleção, ele sobrepõe o menu normal (Pesquisar/Gerenciar tags). Fora da
     seleção, o menu normal é restaurado.
 25. Receber compartilhamento de outro app **não** cria registro
@@ -945,8 +996,8 @@ e os itens 62–77 na versão 7.0.
     Todos os bytes (entrada e saída) circulam apenas no filesystem local.
 27. O **manifest de release** não declara `INTERNET`. Compartilhar com
     outros apps é comunicação entre apps do aparelho via `Intent`.
-28. Excluir uma Conversa **não afeta** mensagens encaminhadas para outras
-    Conversas (cópia física independente, invariante 15).
+28. Excluir uma Nota **não afeta** mensagens encaminhadas para outras
+    Notas (cópia física independente, invariante 15).
 
 29. Ativar biometria exige a chave na sessão (`unlockedKeyOrNull`);
     nunca guarda a chave sem que o usuário tenha provado a senha nesta
@@ -961,14 +1012,14 @@ e os itens 62–77 na versão 7.0.
     A única exceção é o `ExternalViewerScreen` (RF14), que usa uma cópia em
     `cache/open_with`; esse arquivo nunca é referenciado pelo banco.
 33. O `FileViewerScreen` observa o ciclo de vida: ao `resumed`, se a
-    Conversa é protegida e não está mais desbloqueada, fecha até a Home
+    Nota é protegida e não está mais desbloqueada, fecha até a Home
     (`popUntil(isFirst)`).
 34. Reprodução de vídeo/áudio **nunca continua em segundo plano**
     (`paused` → `pause()`).
 35. O visualizador é somente leitura: não altera mensagem, arquivo, `data`,
     `position` nem `atualizadoEm`. Abrir app externo usa `shield.run`.
 36. A "playlist" do swipe contém apenas mensagens de anexo da própria
-    Conversa, decifradas via `getAttachmentMessages`, em ordem de
+    Nota, decifradas via `getAttachmentMessages`, em ordem de
     `position`. Se a montagem falhar, abre só a mensagem tocada.
 37. O visualizador não abre conexão de rede: links de Markdown não são
     abertos e imagens remotas não são baixadas.
@@ -1002,30 +1053,30 @@ e os itens 62–77 na versão 7.0.
     inicialização.
 52. Backup e restauração não abrem conexão de rede.
 53. Um envelope nunca é descendente de si mesmo.
-54. Excluir envelope, mensagem ou conversa exclui toda a subárvore e seus
+54. Excluir envelope, mensagem ou nota exclui toda a subárvore e seus
     arquivos físicos.
 55. Mover item para envelope não altera `position`, `data`, `tagId` nem
     `atualizadoEm`.
-56. Conteúdo de conversa protegida nunca é persistido em `CalendarMarks`.
-57. Excluir mensagem, envelope ou conversa exclui marcações vinculadas na
+56. Conteúdo de nota protegida nunca é persistido em `CalendarMarks`.
+57. Excluir mensagem, envelope ou nota exclui marcações vinculadas na
     mesma transação.
-58. Prévia de marcação vinculada a conversa protegida só é revelada após
+58. Prévia de marcação vinculada a nota protegida só é revelada após
     desbloqueio.
-59. Notificação de conversa protegida nunca contém título ou prévia sensível.
+59. Notificação de nota protegida nunca contém título ou prévia sensível.
 60. Alterações e exclusões de marcações reagendam ou cancelam lembretes.
 61. O APK de release não declara a permissão `INTERNET`.
 62. Fixar, ordenar e trocar o modo de exibição da lista **não alteram**
-    dados de conversa nem `atualizadoEm`.
-63. A prévia de conversa protegida na lista **nunca decifra** conteúdo.
-64. Conversa com título automático, sem mensagens e sem rascunho é
+    dados de nota nem `atualizadoEm`.
+63. A prévia de nota protegida na lista **nunca decifra** conteúdo.
+64. Nota com título automático, sem mensagens e sem rascunho é
     descartada; **qualquer rascunho, mensagem ou renomeação impede o
-    descarte**. O descarte vale só para conversas criadas por "+" que
+    descarte**. O descarte vale só para notas criadas por "+" que
     continuam com o título automático.
 65. A home bar existe **apenas nas telas raiz** das abas; telas empilhadas
     a cobrem.
 66. Modo de visualização e ocultar nome de mídia **não alteram** dados de
     mensagem; só afetam a renderização.
-67. Em conversa protegida, rascunhos de editores (mensagem e folha)
+67. Em nota protegida, rascunhos de editores (mensagem e folha)
     **não são gravados em disco** (o rascunho da Folha fica só em memória).
 68. O arquivo da folha usa caminho relativo, passa por `MediaStorage` e
     `appendMessages`, e é substituído de forma atômica.
@@ -1042,7 +1093,7 @@ e os itens 62–77 na versão 7.0.
     recriam a miniatura quando o editor retorna salvo.
 73. A Folha segue o padrão de ocultar nome de foto/vídeo: balão com
     padding de mídia, legenda só com o nome, oculta quando
-    `ocultarNomesMidia` está ativo (global ou por conversa); a busca
+    `ocultarNomesMidia` está ativo (global ou por nota); a busca
     continua achando pelo nome e os detalhes continuam mostrando o nome.
 74. Os temas escuros são montados **do zero a partir do esquema escuro**
     (`_build(scheme)`): nenhum texto padrão herda cor do tema claro.
@@ -1062,14 +1113,14 @@ e os itens 62–77 na versão 7.0.
 
 | Sprint | Entrega |
 |---|---|
-| 0 — Fundação | Migração de schema (Linha → Mensagem), tela inicial de Conversas, CRUD de Conversa |
+| 0 — Fundação | Migração de schema (Linha → Mensagem), tela inicial de Notas, CRUD de Nota |
 | 1 — Chat de texto | Editor estilo mensageria, rascunho persistente, envio de mensagem de texto como unidade única, datação automática, edição de conteúdo sem alterar data, edição manual de data |
 | 2 — Anexos de mídia | Seleção/captura de imagem, vídeo, áudio e documento; armazenamento de arquivo no filesystem + metadados no banco; renderização de miniaturas |
 | 3 — Tags | Gesto de arrastar (swipe) para definir/substituir a tag da mensagem; CRUD de Tag; exibição da seta colorida na mensagem |
-| 4 — Busca e filtros | Busca de Conversa por nome (tela inicial); busca por texto, data, tipo de arquivo e tag dentro da Conversa, combináveis |
-| 5 — Criptografia | Senha de acesso por Conversa (bloqueio/desbloqueio da Conversa inteira) |
+| 4 — Busca e filtros | Busca de Nota por nome (tela inicial); busca por texto, data, tipo de arquivo e tag dentro da Nota, combináveis |
+| 5 — Criptografia | Senha de acesso por Nota (bloqueio/desbloqueio da Nota inteira) |
 | 6 — Polimento | Performance com mídia pesada, robustez offline, paginação, `position` esparsa, cache de plaintext, re-bloqueio em background (Z1) |
-| 7 — Seleção, múltiplas mídias e compartilhamento | Seleção de mensagens na Conversa com ações em lote; importação de múltiplas mídias; encaminhar; compartilhar para outros apps; receber compartilhamento; `AppLockShield` |
+| 7 — Seleção, múltiplas mídias e compartilhamento | Seleção de mensagens na Nota com ações em lote; importação de múltiplas mídias; encaminhar; compartilhar para outros apps; receber compartilhamento; `AppLockShield` |
 | 8 — Biometria | Segunda porta de desbloqueio: biometria do aparelho
   como alternativa à senha, com `runUnlockFlow` unificando os fluxos
   (biometria primeiro quando há enrolamento); diálogos devolvem
@@ -1079,7 +1130,7 @@ e os itens 62–77 na versão 7.0.
 | 9 — Visualizador de anexos | Visualização interna de imagens, mídia, PDF, texto, Markdown, CSV e código, com fallback externo e navegação entre mídias |
 | 10 — Integração Android | Recebimento de compartilhamento e "Abrir com" por canais nativos; cópia de `content://` em segundo plano |
 | 11 — Edição de arquivos | Editor textual com preservação de encoding/line endings, rascunhos recuperáveis e gravação atômica |
-| 12 — Backup e restauração | Backup ZIP por conversa, validação segura, progresso e restauração atômica com ids remapeados |
+| 12 — Backup e restauração | Backup ZIP por nota, validação segura, progresso e restauração atômica com ids remapeados |
 | 13 — Envelopes I | Envelopes aninhados, navegação, filtros por contêiner e exclusão da subárvore |
 | 14 — Envelopes II | Mover, retirar, transferir, esvaziar, copiar/duplicar e desfazer operações de envelope |
 | 15 — Calendário I | Marcações ligadas a mensagens e marcações avulsas, editor e abertura da mensagem marcada |
@@ -1087,12 +1138,12 @@ e os itens 62–77 na versão 7.0.
 | 17 — Consolidação | Especificação v6.0, mapa e bússola atualizados, revisão Android e validação da suíte |
 | 18 — Editor de mensagem e seleção | Editor de texto em tela cheia com desfazer/refazer e listas em texto puro; contagem de seleção na AppBar *(editor substituído pela edição inline na v7.0 — ver RF20)* |
 | 19 — Home bar e Configurações | `MainShell` (Calendário · Notas · Eu), tela Eu com tema, paleta, AMOLED, fonte e padrões de visualização |
-| 20 — Lista de conversas e conversa sem título | Schema v7 (4 colunas em `Conversations`); fixar, ordenação, lista/grade/detalhes, prévia; título automático, banner e descarte de vazia |
-| 21 — Visualização da conversa | Modo Caderno, ocultar nome de foto/vídeo/folha, backup formato 4 |
+| 20 — Lista de notas e nota sem título | Schema v7 (4 colunas em `Conversations`); fixar, ordenação, lista/grade/detalhes, prévia; título automático, banner e descarte de vazia |
+| 21 — Visualização da nota | Modo Caderno, ocultar nome de foto/vídeo/folha, backup formato 4 |
 | 22 — Pop-up universal no calendário | `MessageContentView` reutilizável por tipo de mensagem |
 | 23 — Folha I | Modelo `.folha` (ZIP), editor com desenho e canvas infinito |
 | 24 — Folha II | Caixas de texto e imagens; colar da área de transferência **não** implementado (plugin não aprovado) |
-| 25 — Folha III | Balão com miniatura, encaminhar/compartilhar PNG, backup, conversa protegida |
+| 25 — Folha III | Balão com miniatura, encaminhar/compartilhar PNG, backup, nota protegida |
 | 26 — Consolidação | Especificação v7.0, mapa e bússola atualizados; suíte completa verde; smoke test de upgrade v6→v7; APK de release sem `INTERNET` |
 
 ---
@@ -1128,7 +1179,7 @@ e os itens 62–77 na versão 7.0.
   `super_clipboard` (colar imagem na Folha) **não** foi adicionado.
 - **Folha (novo em 7.0):** pacote `archive` (já presente) para o ZIP
   `.folha`; `InteractiveViewer` para pan/zoom do canvas infinito;
-  `FolhaDraftStore` para rascunhos (só em memória em conversa protegida).
+  `FolhaDraftStore` para rascunhos (só em memória em nota protegida).
 - **Recebimento de compartilhamento e "Abrir com" (5.5):** código nativo
   próprio no `MainActivity` (Kotlin), com dois `MethodChannel`
   (`arquivo/share_in`, `arquivo/open_with`); `ContentResolver` para copiar
@@ -1200,7 +1251,7 @@ lib/
 │   └── tag.dart
 │
 ├── repositories/
-│   ├── conversation_repository.dart   # Conversa + Mensagem + appendMessages +
+│   ├── conversation_repository.dart   # Nota + Mensagem + appendMessages +
 │   │                                  # forwardMessages + getMessagesByIds +
 │   │                                  # getMessageIds + *Many com blocagem
 │   ├── calendar_repository.dart       # marcações, recorrência e lembretes
@@ -1240,8 +1291,8 @@ lib/
 ├── screens/
 │   ├── main_shell.dart           # novo em 7.0 — NavigationBar
 │   │                             # (Calendário · Notas · Eu)
-│   ├── home_screen.dart          # lista de Conversas (aba Notas)
-│   ├── chat_screen.dart          # conversa (antiga editor_screen)
+│   ├── home_screen.dart          # lista de Notas (aba Notas)
+│   ├── chat_screen.dart          # nota (antiga editor_screen)
 │   ├── tags_screen.dart
 │   ├── settings_screen.dart      # novo em 7.0 — tela Eu (Configurações)
 │   ├── search_results_screen.dart
@@ -1258,7 +1309,7 @@ lib/
 │
 ├── widgets/
 │   ├── message_bubble.dart       # balão (com selectionMode a partir de 5.2)
-│   ├── chat_message_row.dart     # novo em 7.0 — linha da conversa
+│   ├── chat_message_row.dart     # novo em 7.0 — linha da nota
 │   │                             # (balão + gestos, modo Padrão)
 │   ├── notebook_entry.dart       # novo em 7.0 — linha do modo Caderno
 │   ├── inline_text_editor.dart   # novo em 7.0 — edição inline no balão/linha
@@ -1290,7 +1341,7 @@ lib/
 │
 ├── utils/
 │   ├── conversation_view.dart    # novo em 7.0 — resolução do modo
-│   │                             # (conversa > global > Padrão) e de
+│   │                             # (nota > global > Padrão) e de
 │   │                             # ocultar nomes
 │   ├── file_kind.dart            # novo em 5.4 — FileKind, fileKindOf(),
 │   │                             # codeLanguageOf(), isTsv()
@@ -1354,7 +1405,7 @@ android/app/src/main/kotlin/com/example/simple_notes/
 - **Recebimento**: arquivo que falhar na cópia é ignorado e só aparece no
   log; legenda com vários nomes concatenados não é reconhecida como nome de
   arquivo.
-- Backup de todas as conversas, restauração da biometria, encaminhamento de
+- Backup de todas as notas, restauração da biometria, encaminhamento de
   subárvores de envelope e edição de RTF/CSV/PDF/mídia não fazem parte do
   escopo atual.
 - Lembretes além da janela móvel de 90 dias só são agendados novamente
@@ -1364,8 +1415,8 @@ android/app/src/main/kotlin/com/example/simple_notes/
   automatizada e o APK, não substitui esse smoke test de dados do usuário.
 - Decisões em aberto: padronizar Âmbar/Brasa num único código entre os
   modos claro e escuro do CARVOAK (hoje cada modo tem seus valores
-  medidos); ordem manual de conversas por arrasto (backlog); inverter o
-  eixo da conversa (descartado por ora); renderização Markdown das listas.
-- `Conversations.rascunho` é gravado **em claro** mesmo em conversa
+  medidos); ordem manual de notas por arrasto (backlog); inverter o
+  eixo da nota (descartado por ora); renderização Markdown das listas.
+- `Conversations.rascunho` é gravado **em claro** mesmo em nota
   protegida (comportamento atual). Avaliar cifrar o rascunho numa sprint
   futura.

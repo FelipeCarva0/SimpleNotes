@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/translations.dart';
 
 /// Sprint 8 — diálogo de desbloqueio por biometria. Dispara o sensor
 /// nativo **automaticamente** ao abrir (via `initState` + postFrame) e
@@ -68,7 +69,7 @@ class _BiometricUnlockDialogState extends State<_BiometricUnlockDialog> {
     setState(() {
       _busy = false;
       _attempted = true;
-      _error = 'Não reconhecido. Tente novamente ou use a senha.';
+      _error = tr('Não reconhecido. Tente novamente ou use a senha.');
     });
   }
 
@@ -101,8 +102,8 @@ class _BiometricUnlockDialogState extends State<_BiometricUnlockDialog> {
           const SizedBox(height: 8),
           Text(
             _busy
-                ? 'Aguardando a digital…'
-                : 'Toque no sensor de digital para desbloquear.',
+                ? tr('Aguardando a digital…')
+                : tr('Toque no sensor de digital para desbloquear.'),
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium,
           ),
@@ -122,21 +123,21 @@ class _BiometricUnlockDialogState extends State<_BiometricUnlockDialog> {
               ? null
               : () =>
                   Navigator.pop(context, BiometricDialogResult.cancelled),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         TextButton(
           onPressed: _busy
               ? null
               : () =>
                   Navigator.pop(context, BiometricDialogResult.usePassword),
-          child: const Text('Usar senha'),
+          child: Text(tr('Usar senha')),
         ),
         FilledButton(
           // Antes da primeira tentativa, o botão "Tentar" fica escondido
           // (o sensor nativo já vai abrir sozinho). Depois de uma falha,
           // fica disponível.
           onPressed: (!_attempted || _busy) ? null : _try,
-          child: const Text('Tentar novamente'),
+          child: Text(tr('Tentar novamente')),
         ),
       ],
     );

@@ -3,7 +3,7 @@ import 'dart:convert';
 const backupFormat = 'arquivo-backup';
 
 // Sprint 21 — formato 4: acrescenta `modoVisualizacao` e
-// `ocultarNomesMidia` (opcionais) à conversa. A restauração continua
+// `ocultarNomesMidia` (opcionais) à nota. A restauração continua
 // aceitando formatos 1–3. `fixadaEm` NÃO entra no backup.
 const backupFormatVersion = 4;
 
@@ -63,7 +63,7 @@ Map<String, dynamic> validateBackupManifest(
 
 /// Validação campo a campo do conteúdo: sem ela, um manifest forjado ou
 /// corrompido estourava casts crus no restore (TypeError) ou criava uma
-/// conversa permanentemente trancada (protegida sem salt/hash válidos).
+/// nota permanentemente trancada (protegida sem salt/hash válidos).
 /// Só rejeita o que um backup gerado pelo app nunca contém.
 void _validateContents(Map<String, dynamic> map) {
   FormatException invalid(String what) =>
@@ -75,7 +75,7 @@ void _validateContents(Map<String, dynamic> map) {
       conversation['titulo'] is! String ||
       DateTime.tryParse('${conversation['criadoEm']}') == null ||
       DateTime.tryParse('${conversation['atualizadoEm']}') == null) {
-    throw invalid('conversa malformada');
+    throw invalid('nota malformada');
   }
   final protectedFlag = conversation['protegidoPorSenha'];
   if (protectedFlag != null && protectedFlag is! bool) {
@@ -93,7 +93,7 @@ void _validateContents(Map<String, dynamic> map) {
     final hashOk =
         hash is String && RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hash);
     if (!saltOk || !hashOk) {
-      throw invalid('conversa protegida sem salt/hash válidos');
+      throw invalid('nota protegida sem salt/hash válidos');
     }
   }
 
@@ -110,16 +110,16 @@ void _validateContents(Map<String, dynamic> map) {
 
   checkIds(map['tags'] as List, 'tags');
   final messages = map['messages'] as List;
-  checkIds(messages, 'mensagens');
+  checkIds(messages, 'anotações');
   for (final raw in messages) {
     final message = Map<String, dynamic>.from(raw as Map);
     final tipo = message['tipo'];
     if (tipo is! int || tipo < 0 || tipo > 6) {
-      throw invalid('tipo de mensagem fora da faixa');
+      throw invalid('tipo de anotação fora da faixa');
     }
     if (message['position'] is! int ||
         DateTime.tryParse('${message['data']}') == null) {
-      throw invalid('mensagem malformada');
+      throw invalid('anotação malformada');
     }
   }
   final marks = map['calendarMarks'] as List? ?? const [];

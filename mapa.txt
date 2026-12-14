@@ -10,18 +10,18 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 0. RESUMO DA APLICAÇÃO
 --------------------------------------------------------------------------------
 - App de chat-consigo-mesmo (offline) para arquivar texto e mídia.
-- Entidades: Conversa (Conversations), Mensagem (Messages), Tag (Tags),
+- Entidades: Nota (Conversations), Mensagem (Messages), Tag (Tags),
   CalendarMark e MarkReminder.
 - Mensagem: tipo {texto, imagem, video, audio, documento, envelope, folha};
   `envelopeId` aponta para o envelope pai; no máx. 1 Tag;
   `data` só dia (sem hora), imutável por edição; `position` define a ordem
   (esparsa — gaps de 1000). Folha (índice 6 do enum) é um arquivo `.folha`
   (ZIP: manifest.json + images/) editável no próprio app.
-- Tag pertence a UMA Conversa; nome normalizado MAIÚSCULAS, único por conversa.
-- Criptografia (Sprint 5): flag única `protegidoPorSenha` na Conversa. Senha
+- Tag pertence a UMA Nota; nome normalizado MAIÚSCULAS, único por nota.
+- Criptografia (Sprint 5): flag única `protegidoPorSenha` na Nota. Senha
   ativa gate de UI (Home only) E cifragem de metadados
   (`conteudoTexto`, `arquivoNomeOriginal`, `arquivoNomeExibicao`,
-  `arquivoMimeType`). Bytes de mídia e título da conversa ficam em claro.
+  `arquivoMimeType`). Bytes de mídia e título da nota ficam em claro.
   Chave (32 bytes) só em memória (`_unlockedKeys` no repositório).
   Sprint 6: PBKDF2 155k iterações; derivação em isolate; re-bloqueio em
   background ativo (LockOnBackground).
@@ -44,13 +44,13 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 - Sprint 7 (7.5): temporários de compartilhamento (saída) em
   <docs>/share_tmp/<uuid>/ — apagados no finally e varridos na abertura.
 - Sprint 9: visualizador interno (RF13) para imagem, SVG, vídeo, áudio, PDF,
-  Markdown, CSV, texto e código; swipe entre mídias da conversa; fallback
+  Markdown, CSV, texto e código; swipe entre mídias da nota; fallback
   para app externo via OpenFilex.
 - Sprint 10: recebimento via MethodChannels nativos (`arquivo/share_in` e
   `arquivo/open_with`). Temporários de ENTRADA em <cache>/share_in/<uuid>/ e
   de "Abrir com" em <cache>/open_with/<uuid>/ — apagados no fluxo e varridos
   na abertura, antes do payload inicial.
-- Sprint 12: backup/restauração de uma conversa em ZIP (formato 4 desde a
+- Sprint 12: backup/restauração de uma nota em ZIP (formato 4 desde a
   Sprint 21, schema v7, com marcações/lembretes vinculados). Temporários em
   <docs>/share_tmp/ e <cache>/restore_tmp/<uuid>/; varredura na abertura.
   Restaura formatos 1–3; `fixadaEm` não entra no backup.
@@ -69,7 +69,7 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 - Sprint 20: schema v7 (pin, ordenação, modos de lista, "Sem título" com
   descarte + varredura na abertura, prévia da última mensagem na Home).
 - Sprint 21: Modo Caderno, ocultar nome de foto/vídeo/folha (global e por
-  conversa), backup formato 4; item da lista extraído para `ChatMessageRow`
+  nota), backup formato 4; item da lista extraído para `ChatMessageRow`
   e `NotebookEntry`.
 - Sprint 22: `MessageContentView` reutilizável no pop-up do calendário
   (todos os tipos de mensagem, folha incluída a partir da Sprint 25).
@@ -116,7 +116,7 @@ lib/
 │   ├── message.dart
 │   └── tag.dart
 ├── repositories/
-│   ├── conversation_repository.dart   # Conversa + Mensagem (texto/anexo/tag/
+│   ├── conversation_repository.dart   # Nota + Mensagem (texto/anexo/tag/
 │   │                                  # ordem/paginação/cache/lote/forward)
 │   │                                  # + senha/cripto + pin/resumo/descarte
 │   │                                  #   (Sprint 20)
@@ -157,11 +157,11 @@ lib/
 │   └── message_search.dart        # searchMessages, firstIndexOnDate
 ├── screens/
 │   ├── main_shell.dart            # Sprint 19 — home bar (Calendário · Notas · Eu)
-│   ├── home_screen.dart           # lista de Conversas + busca por título + gate
+│   ├── home_screen.dart           # lista de Notas + busca por título + gate
 │   │                              #   (Sprint 20: pin, ordenação, modos de lista,
 │   │                              #   prévia; menu ⋮ em dois níveis)
 │   ├── chat_screen.dart           # chat (maior arquivo; ver seção 4)
-│   ├── tags_screen.dart           # gerenciar tags da conversa
+│   ├── tags_screen.dart           # gerenciar tags da nota
 │   ├── search_results_screen.dart # lista de resultados (Sprint 4, 4.5/4.6)
 │   ├── destination_picker_screen.dart  # Sprint 7 (7.4/7.6) — escolher destino
 │   ├── file_viewer_screen.dart    # Sprint 9 — visualizador interno (RF13)
@@ -184,7 +184,7 @@ lib/
 │   ├── message_bubble.dart        # balão (selectionMode/selected na 7.2a)
 │   │                              #   (Sprint 25: balão da folha 200x240 com
 │   │                              #   FolhaPaperFrame; folha tratada como mídia)
-│   ├── chat_message_row.dart      # Sprint 21 — linha da conversa (Padrão/
+│   ├── chat_message_row.dart      # Sprint 21 — linha da nota (Padrão/
 │   │                              #   Caderno, seleção, edição inline)
 │   ├── notebook_entry.dart        # Sprint 21 — linha do Modo Caderno
 │   ├── inline_text_editor.dart    # Melhorias — edição inline no balão/linha
@@ -216,7 +216,7 @@ lib/
 │   ├── envelope_picker_sheet.dart # destinos em árvore para movimentação
 │   ├── lost_capture_gate.dart     # +Sprint 7 (7.5): cleanupOrphans() em
 │   │                              #   share_tmp/ no início de _recover
-│   │                              #   (Sprint 20: + varredura de conversas
+│   │                              #   (Sprint 20: + varredura de notas
 │   │                              #   vazias com título automático)
 │   ├── share_receiver_gate.dart   # Sprint 7 -> revisto na Sprint 10
 │   │                              #   (fila, sem WidgetsBindingObserver)
@@ -300,11 +300,11 @@ pubspec.yaml; assets/icon/logo.png
       id | markId FK calendar_marks ON DELETE CASCADE | offsetMinutos
   OBS Sprint 5: `conteudoTexto`, `arquivoNomeOriginal`, `arquivoNomeExibicao`
   e `arquivoMimeType` guardam `base64(nonce||ciphertext||tag)` quando a
-  conversa tem `protegidoPorSenha = true`. Caso contrário, texto puro.
+  nota tem `protegidoPorSenha = true`. Caso contrário, texto puro.
   Colunas NÃO cifradas: id, conversationId, tagId, position, tipo, arquivoPath,
   arquivoTamanhoBytes, data, dataEditadaManualmente; e Conversations.titulo.
   `envelopeId`, `tagId`, posição, datas, caminho e tamanhos ficam em claro;
-  os metadados sensíveis das conversas protegidas são cifrados pelo repositório.
+  os metadados sensíveis das notas protegidas são cifrados pelo repositório.
   `position` é esparsa (gaps de 1000). Schema atual: v7.
   Sprint 20: `fixadaEm` (pin; não nulo = fixada), `modoVisualizacao`
   (null = seguir global; 0 = Padrão; 1 = Caderno), `ocultarNomesMidia`
@@ -320,7 +320,7 @@ pubspec.yaml; assets/icon/logo.png
     MigrationStrategy get migration
         onCreate: createAll
         onUpgrade: from<3 => DROP blocks/lines/pages + cria 3 tabelas (destrutivo)
-                   from>=3 && <4 => ADD COLUMN tags.conversation_id + clona tags por conversa
+                   from>=3 && <4 => ADD COLUMN tags.conversation_id + clona tags por nota
                    from<5 => ADD COLUMN messages.envelope_id (ON DELETE CASCADE)
                    from<6 => cria calendar_marks e mark_reminders
                    from<7 => ADD COLUMN conversations.fixada_em,
@@ -385,13 +385,13 @@ pubspec.yaml; assets/icon/logo.png
 [repositories/conversation_repository.dart]
 class ConversationRepository(AppDatabase db, MediaStorage storage)
   // Sessão de desbloqueio (Sprint 5)
-  final Map<String, List<int>> _unlockedKeys          // chave por conversa
+  final Map<String, List<int>> _unlockedKeys          // chave por nota
   bool isUnlocked(String conversationId)
   void lockConversation(String conversationId)        // invalida cache
   void lockAll()                                      // invalida cache
   Future<String?> _encodeForStorage(String conversationId, String? plaintext)
 
-  // Conversa
+  // Nota
   Stream<List<Conversation>> watchAll()
   Future<Conversation?> getById(String id)
   Future<Conversation> create({required String titulo, bool tituloAutomatico = false})
@@ -577,8 +577,8 @@ class OpenWithReceiver
   static Future<void> deleteCopy(File)         // só dentro de open_with
 
 [services/backup_service.dart]  (Sprint 12; formato 4 desde a Sprint 21)
-  exporta uma conversa com progresso e valida espaço; restaura ZIP validado
-  em nova conversa, remapeando ids e preservando envelopes/marcações/lembretes
+  exporta uma nota com progresso e valida espaço; restaura ZIP validado
+  em nova nota, remapeando ids e preservando envelopes/marcações/lembretes
   cleanupOrphans() varre cache/restore_tmp
   Formato 4: manifest leva `modoVisualizacao` e `ocultarNomesMidia`
   (opcionais); restaura v1–v3; `fixadaEm` NÃO entra no backup; restauração
@@ -631,14 +631,14 @@ class OpenWithReceiver
   const hideMediaNamesShowValue = 0, hideMediaNamesHideValue = 1
   ConversationViewMode resolveConversationView({conversationMode, globalMode})
   bool resolveHideMediaNames({conversationValue, globalValue})
-      // conversa > global > Padrão; null ou valor inválido => global
+      // nota > global > Padrão; null ou valor inválido => global
 
 [providers/settings_provider.dart]  (Sprint 19)
   settingsRepositoryProvider : Provider<SettingsRepository>
   settingsProvider : StateNotifierProvider<SettingsNotifier, AppSettings>
       // carrega na construção; update() persiste via repository.save
-  CRUD/watch das marcações; vínculo validado; cascata por mensagem/conversa
-  guarda reminders; conteúdo ligado a conversa protegida é redigido
+  CRUD/watch das marcações; vínculo validado; cascata por mensagem/nota
+  guarda reminders; conteúdo ligado a nota protegida é redigido
 
 [calendar/recurrence.dart]  (Sprint 16)
   occurrencesBetween(mark, from, to); diária/semanal/mensal/anual,
@@ -650,7 +650,7 @@ class OpenWithReceiver
   conversationRepositoryProvider : Provider<ConversationRepository>
   calendarRepositoryProvider     : Provider<CalendarRepository>
   calendarMarksProvider          : StreamProvider<List<CalendarMark>>
-  calendarMarksForConversationProvider : stream das marcações da conversa
+  calendarMarksForConversationProvider : stream das marcações da nota
   attachmentServiceProvider      : Provider<AttachmentService>   (dispose automático)
   conversationsStreamProvider    : StreamProvider<List<Conversation>>
   conversationByIdProvider       : FutureProvider.autoDispose.family<Conversation?, String>
@@ -743,9 +743,9 @@ class OpenWithReceiver
   mensagem no meio da edição descarta sem perguntar.
   Sprint 20: MaterialBanner dispensável enquanto o título for automático
   ("Sem título", ação "Nomear"); tocar no título da AppBar abre o diálogo
-  de renomear; menu ⋮ ganha "Renomear conversa" em qualquer nível; ao sair,
+  de renomear; menu ⋮ ganha "Renomear nota" em qualquer nível; ao sair,
   _openContainer aguarda saveDraft antes do pushReplacement, e a Home chama
-  discardIfEmptyAutoTitled; menu ⋮ da conversa: "Modo de visualização"
+  discardIfEmptyAutoTitled; menu ⋮ da nota: "Modo de visualização"
   (Seguir global · Padrão · Caderno) e "Nome de foto, vídeo e folha…"
   (Seguir global · Mostrar · Ocultar).
   Sprint 23: toque no balão de folha abre o editor (openFolhaEditor);
@@ -832,7 +832,7 @@ class OpenWithReceiver
 
 [screens/settings_screen.dart]  (Sprint 19 — RF22, tela Eu)
   SettingsScreen — tema (claro/escuro/sistema), paleta, preto AMOLED,
-  tamanho da fonte (0,85×–1,5×), visualização padrão das conversas,
+  tamanho da fonte (0,85×–1,5×), visualização padrão das notas,
   ocultar nome de foto/vídeo/folha, ordenação e modo de lista;
   melhorias: "Estilo" (Padrão/CARVOAK/Personalizado, com ícone por opção)
   e cor personalizada via showColorWheelDialog (AppSettings.customPaletteColor)
@@ -872,7 +872,7 @@ class OpenWithReceiver
   abre o editor (openFolhaEditor), não o visualizador.
 
 [widgets/chat_message_row.dart]  (Sprint 21 — RF25)
-  ChatMessageRow — linha da conversa no modo Padrão: balão, data, tag,
+  ChatMessageRow — linha da nota no modo Padrão: balão, data, tag,
   seleção, mover, edição inline (editing + onSaveEdit -> InlineTextEditor);
   resolve o modo (Padrão/Caderno) e ocultar nome de mídia; folha como mídia
 
@@ -1081,7 +1081,10 @@ Editar data (lote): _editDateMany -> showDatePicker -> repo.setMessageDateMany
 Excluir (lote):    _deleteMany -> confirmação -> repo.deleteMessagesMany
 Editar texto (1):  _onSelectionMenuSelected('edit_text') -> _editMessage
 Renomear (1):      _onSelectionMenuSelected('rename_file') -> _renameAttachment
-Substituir (1):    _onSelectionMenuSelected('replace_file') -> _replaceAttachment
+Enviar p/ envelope: _sendSelectionToEnvelope -> showEnvelopeSendSheet
+                   (pergunta Mover/Copiar na folha, padrão Mover;
+                   Mover exclui atual+selecionados, Copiar aceita todos)
+Transferir (1 env): _transferEnvelopeContents (sem pergunta Mover/Copiar)
 Encaminhar:        _forwardSelected -> DestinationPickerScreen
                    -> showForwardOptionsDialog (aviso S7-8)
                    -> repo.forwardMessages -> snack + "Abrir" -> ChatScreen
@@ -1093,7 +1096,7 @@ Pós-bloco:         _exitSelection (ação de conteúdo) ou mantém (ampliação
 Abrir anexo:       toque no balão / "Abrir arquivo" nos detalhes ->
                    openFileViewer -> FileViewerScreen -> _load (playlist)
                    -> _ViewerPage -> viewer por FileKind
-Swipe de mídias:   PageView entre imagem/svg/video/audio da conversa;
+Swipe de mídias:   PageView entre imagem/svg/video/audio da nota;
                    travado enquanto há zoom
 Abrir externo:     menu ⋮ do visualizador ou botão do fallback ->
                    shield.run(OpenFilex.open)
@@ -1128,8 +1131,9 @@ Restaurar:         Home -> FilePicker -> BackupService.restoreBackup ->
 
 --- Sprints 13/14 (novos) ---
 Envelope:          ChatScreen -> envelopeId -> navegar breadcrumb
-Mover/copiar:      seleção ou arrasto -> envelope picker/drop -> repo; undo
-Busca:             percorre a conversa inteira e abre o envelope de destino
+Mover/copiar:      seleção -> "Enviar para envelope…" (Mover/Copiar na
+                   folha) ou arrasto -> envelope picker/drop -> repo; undo
+Busca:             percorre a nota inteira e abre o envelope de destino
 
 --- Sprints 15/16 (novos) ---
 Marcar:            seleção/detalhes/balão -> editor -> CalendarRepository
@@ -1138,7 +1142,7 @@ Lembrete:          NotificationScheduler -> notificação genérica se protegida
                    -> CalendarNotificationGate -> unlock -> detalhes da marcação
 
 --- Sprint 20 (novos) ---
-Fixar:             Home ⋮ da conversa -> "Fixar/Desafixar" -> repo.togglePinned
+Fixar:             Home ⋮ da nota -> "Fixar/Desafixar" -> repo.togglePinned
                    -> fixadaEm; fixadas no topo em qualquer ordenação
 Ordenar/exibir:    Home ⋮ -> Ordenar (atividade/título/criação) ou Exibir
                    (lista/grade/detalhes) -> AppSettings (global, persistido)
@@ -1148,15 +1152,15 @@ Sem título:        Home "+" -> repo.create(titulo: 'Sem título',
                    renomear (tituloAutomatico=false); ao sair, _openContainer
                    aguarda saveDraft -> Home chama discardIfEmptyAutoTitled
 Varredura:         LostCaptureGate._recover -> repo.discardAllEmptyAutoTitled
-                   (cobre morte do processo com conversa vazia)
+                   (cobre morte do processo com nota vazia)
 Prévia:            Home -> repo.watchSummaries (consulta única, sem N+1);
                    protegida => "Conteúdo protegido", sem decifrar
 
 --- Sprint 21 (novos) ---
-Modo Caderno:      ChatScreen resolve o modo (conversa > global > Padrão)
+Modo Caderno:      ChatScreen resolve o modo (nota > global > Padrão)
                    via conversation_view.dart -> ChatMessageRow (Padrão) ou
-                   NotebookEntry (Caderno); troca no ⋮ da conversa
-Ocultar nome:      ⋮ da conversa ou Configurações -> resolveHideMediaNames
+                   NotebookEntry (Caderno); troca no ⋮ da nota
+Ocultar nome:      ⋮ da nota ou Configurações -> resolveHideMediaNames
                    -> balão mostra só o nome (ou nada); detalhes e busca
                    continuam mostrando o nome
 Backup v4:         exportação grava modoVisualizacao + ocultarNomesMidia;
@@ -1203,19 +1207,19 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 --------------------------------------------------------------------------------
 1. `data` nunca muda por edição de texto, rename/replace de anexo, tag ou reorder;
    só por setMessageDateManually / setMessageDateMany (flag true) ou excluir+reenviar.
-2. Operações de tag e reorder NÃO alteram `atualizadoEm` da Conversa.
+2. Operações de tag e reorder NÃO alteram `atualizadoEm` da Nota.
 3. saveDraft NÃO altera `atualizadoEm`; sendDraft/sendAttachment alteram.
-4. Ordem da conversa = `position` (não `data`). `watchMessages` devolve ordem
+4. Ordem da nota = `position` (não `data`). `watchMessages` devolve ordem
    CRONOLÓGICA. UI usa lista invertida (`reverse: true`).
 5. 1 envio de texto = 1 Mensagem.
-6. Tag: no máx. 1 por mensagem; tag da mesma conversa; nome normalizado;
+6. Tag: no máx. 1 por mensagem; tag da mesma nota; nome normalizado;
    excluir tag não exclui mensagens.
 7. BD guarda caminho RELATIVO; resolver sempre via MediaStorage.resolve.
-8. Excluir Conversa: mensagens -> tags -> conversa (FKs ligadas) + pasta
+8. Excluir Nota: mensagens -> tags -> nota (FKs ligadas) + pasta
    media/<id>.
 9. Alterou tables.dart => subir schemaVersion, migrar, rodar build_runner.
    (NÃO ocorreu nas Sprints 5, 6, 7, 9 e 10; schema continua v4.)
-10. (Sprint 5) Conversa protegida: `conteudoTexto`/`arquivoNomeOriginal`/
+10. (Sprint 5) Nota protegida: `conteudoTexto`/`arquivoNomeOriginal`/
     `arquivoNomeExibicao`/`arquivoMimeType` cifrados (base64). NÃO cifrados:
     id, conversationId, tagId, position, tipo, arquivoPath, arquivoTamanhoBytes,
     data, dataEditadaManualmente, Conversations.titulo.
@@ -1225,7 +1229,7 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
     "sem chave" é "protegida".
 13. (Sprint 5) protect/unprotect/changePassword NÃO alteram `position`, `data`,
     `dataEditadaManualmente`, `tagId` nem `atualizadoEm`.
-14. (Sprint 5) TODA escrita em conversa protegida cifra via `_encodeForStorage`.
+14. (Sprint 5) TODA escrita em nota protegida cifra via `_encodeForStorage`.
 15. (Sprint 6) `_plaintextCache` invalidado em TODA escrita que toque nos 4
     campos cifrados; nunca vai para disco; LRU 2000.
 16. (Sprint 6) `LockOnBackground` ativo: minimizar o app chama `lockAll()` —
@@ -1235,13 +1239,13 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 18. (Sprint 6) `ChatScreen` NÃO acumula páginas: usa UM stream de janela
     (watchMessagesPaginated com limit crescente, offset 0).
 19. (Sprint 6) `messagesStreamProvider` devolve ordem CRONOLÓGICA.
-20. (Sprint 6) Conversa protegida + app em background: ChatScreen descarta o
+20. (Sprint 6) Nota protegida + app em background: ChatScreen descarta o
     conteúdo decifrado e invalida o provider; ao voltar, fecha até a Home.
 21. (Sprint 7) **Encaminhar gera novo `id` e novo arquivo físico por mensagem**;
     nenhum arquivo é referenciado por mais de uma Mensagem.
 22. (Sprint 7) **Ações em lote seguem a ordem de `position`**, exceto
     importação em lote (segue a ordem do picker).
-23. (Sprint 7) **A seleção é descartada quando a conversa bloqueia**.
+23. (Sprint 7) **A seleção é descartada quando a nota bloqueia**.
 24. (Sprint 7) **`appendMessages` é atômico por chamada**.
 25. (Sprint 7) **Nenhum temporário de compartilhamento sobrevive ao fluxo**:
     share_tmp apagado no finally e varrido na abertura.
@@ -1252,13 +1256,13 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 28. (Sprint 7) **`AppLockShield.onGraceExpired`** dispara `lockAll()` se o app
     ficar em `paused` com o escudo armado além de `graceWindow` (2 min).
 29. (Sprint 9) **Visualizador resolve arquivo sempre via `MediaStorage.resolve`.**
-30. (Sprint 9) **`FileViewerScreen` fecha até a Home se a conversa protegida
+30. (Sprint 9) **`FileViewerScreen` fecha até a Home se a nota protegida
     estiver bloqueada ao voltar do background.**
 31. (Sprint 9) **Vídeo/áudio nunca tocam em segundo plano.**
 32. (Sprint 9/10) **Visualizador é somente leitura; abrir app externo usa
     `shield.run`.** Exceção Sprint 10: `ExternalViewerScreen` usa cópia em
     `cache/open_with`, nunca no banco.
-33. (Sprint 9) **Playlist do swipe = anexos da conversa via
+33. (Sprint 9) **Playlist do swipe = anexos da nota via
     `getAttachmentMessages`, em ordem de `position`; falha => só a mensagem
     tocada.**
 34. (Sprint 9) **Visualizador não abre rede (links/imagens de Markdown).**
@@ -1295,29 +1299,29 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
     varridos na abertura.
 52. (Sprint 12) Backup/restauração não abre conexão de rede.
 53. (Sprint 13) Envelope nunca é descendente de si mesmo.
-54. (Sprint 13) Excluir envelope/mensagem/conversa exclui subárvore e arquivos.
+54. (Sprint 13) Excluir envelope/mensagem/nota exclui subárvore e arquivos.
 55. (Sprint 14) Mover não altera `position`, `data`, `tagId` nem
     `atualizadoEm`.
-56. (Sprint 15) Conteúdo de conversa protegida não é persistido em
+56. (Sprint 15) Conteúdo de nota protegida não é persistido em
     `CalendarMarks`.
-57. (Sprint 15) Excluir mensagem/envelope/conversa exclui marcações ligadas na
+57. (Sprint 15) Excluir mensagem/envelope/nota exclui marcações ligadas na
     mesma transação.
 58. (Sprint 15) Prévia de marcação protegida só aparece após desbloqueio.
-59. (Sprint 16) Notificação de conversa protegida nunca contém conteúdo.
+59. (Sprint 16) Notificação de nota protegida nunca contém conteúdo.
 60. (Sprint 16) Alterar/excluir marcação reagenda ou cancela lembretes.
 61. (Sprint 16) APK release não declara INTERNET.
 62. (Sprint 20) Fixar, ordenar e trocar o modo de exibição da lista **não
-    alteram** dados de conversa nem `atualizadoEm`.
-63. (Sprint 20) A prévia de conversa protegida na lista **nunca decifra**
+    alteram** dados de nota nem `atualizadoEm`.
+63. (Sprint 20) A prévia de nota protegida na lista **nunca decifra**
     conteúdo.
-64. (Sprint 20) Conversa com título automático, sem mensagens e sem rascunho
+64. (Sprint 20) Nota com título automático, sem mensagens e sem rascunho
     é descartada; **qualquer rascunho, mensagem ou renomeação impede o
     descarte**.
 65. (Sprint 19) A home bar existe **apenas nas telas raiz** das abas; telas
     empilhadas a cobrem.
 66. (Sprint 21) Modo de visualização e ocultar nome de mídia **não alteram**
     dados de mensagem; só afetam a renderização.
-67. (Sprints 18/23) Em conversa protegida, rascunhos de editores (mensagem
+67. (Sprints 18/23) Em nota protegida, rascunhos de editores (mensagem
     e folha) **não são gravados em disco**.
 68. (Sprint 23) O arquivo da folha usa caminho relativo, passa por
     `MediaStorage` e `appendMessages`, e é substituído de forma atômica.
@@ -1329,19 +1333,19 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 --------------------------------------------------------------------------------
 - Sprint 5/6/7: sem "esqueci a senha" (offline). Sem reset mágico.
 - Sprint 5: bytes de mídia em CLARO no filesystem (D7 aceito).
-- Sprint 5: título da conversa em CLARO (necessário para RF06.1).
+- Sprint 5: título da nota em CLARO (necessário para RF06.1).
 - Sprint 6: feedback visual nas operações de senha na Home CANCELADO.
 - Sprint 6: busca por texto é O(n) em Dart. FTS5 descartado (viola RF08).
 - Sprint 4: modo "Reordenar" pelo ⋮ é plano B ignorado.
 - RF06: prévia da última mensagem na Home — NÃO implementado.
 - Sem "esqueci a senha" (offline); bytes de mídia e rascunhos do editor ficam
   em claro no filesystem conforme D7.
-- Encaminhar/compartilhar subárvores de envelope, backup de todas as conversas
+- Encaminhar/compartilhar subárvores de envelope, backup de todas as notas
   e restauração de biometria continuam fora do escopo.
 - Recorrências além da janela de 90 dias são estendidas na próxima abertura.
 
 --- Sprints 20–25 — pendências / alertas ---
-- Ordem manual de conversas por arrasto continua no backlog (Sprint 20).
+- Ordem manual de notas por arrasto continua no backlog (Sprint 20).
 - Folha: colar imagem da área de transferência NÃO implementado — exige o
   plugin super_clipboard, não aprovado. Exportação em PDF NÃO existe
   (compartilha PNG; sem dependência de geração de PDF).
@@ -1409,8 +1413,8 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
   - segundo compartilhamento ignorado vinha do `await` na ChatScreen preso no
     gate (corrigido com fila — invariante 40).
 - `_showMessageActions` removido (ações migraram para o ⋮ do AppBar em
-  seleção). `Editar texto` continua por tap no balão de texto; `Renomear` e
-  `Substituir` agora só via ⋮ em seleção.
+  seleção). `Editar texto` continua por tap no balão de texto; `Renomear` só via ⋮
+  em seleção (`Substituir arquivo` foi removido na v7.0).
 - `AttachmentAction.videoGallery` removido (absorvido por `gallery`).
 - `message_bubble.dart`: `selectionMode` e `selected` são o contrato; o
   `onMenuTap` proposto durante a 7.2a-fix **não** foi aplicado.
@@ -1425,9 +1429,21 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 Arquivo `.folha` = ZIP (pacote `archive`) com `manifest.json` (traços,
 caixas de texto, imagens, ordem z) e `images/` (arquivos embutidos, copiados
 — nunca referenciados). Caminho relativo, salvo via `MediaStorage`;
-mensagem criada via `appendMessages` (cifra metadados em conversa
+mensagem criada via `appendMessages` (cifra metadados em nota
 protegida; bytes em claro, como no D7). Sobrescrita atômica. Miniatura em
 `media_thumbs/` (mesma pasta dos thumbs de vídeo).
+Cor de fundo do papel: campo opcional `backgroundColor` no manifest, só
+quando não-branco (formato v1; ausente/malformado = branco); miniatura,
+moldura e PNG compartilhado respeitam a cor; undo/redo cobre a troca.
+Espessura: slider contínuo 1–24 (caneta e borracha; "Só a parte" raio =
+metade exata, "Tudo" com mínimo de toque). Dois dedos movem/dão zoom em
+qualquer ferramenta (traço em curso descartado). Botão OK libera seleção.
+Galeria (Android Photo Picker): `useAndroidPhotoPicker = true` em `main.dart` + deps diretas
+`image_picker_android`/`image_picker_platform_interface` (seleção
+múltipla; exige `flutter pub get`).
+Padrões (instalação nova): tema sistema, estilo Padrão, paleta 0
+#6750A4, AMOLED off, fonte 100%, vista Padrão, `mediaThumbnail` ON,
+`hideMediaNames` ON, Home por atividade, lembrete 09:00.
 
 [folha/folha_document.dart]  (Sprints 23–24)
   String defaultFolhaFileName(DateTime now)
@@ -1459,7 +1475,7 @@ protegida; bytes em claro, como no D7). Sobrescrita atômica. Miniatura em
     static Future<void> delete(String key)
     // Disco: <support>/folha_drafts/<chave>/manifest.json + images/<nome>
     // (legado <chave>.draft ainda é lido e apagado no delete).
-    // Invariante 67: em conversa protegida, persistToDisk=false — só
+    // Invariante 67: em nota protegida, persistToDisk=false — só
     // memória (mapas estáticos); perde-se com a morte do processo.
 
 [folha/folha_thumbnail.dart]  (Sprints 23–25)
@@ -1492,7 +1508,7 @@ protegida; bytes em claro, como no D7). Sobrescrita atômica. Miniatura em
     do InteractiveViewer cancelava o traço no meio. Segunda linha da
     barra (cores + espessura) rola na horizontal (SingleChildScrollView).
     Rascunho: autosave com debounce de 600 ms via FolhaDraftStore
-    (disco ou só memória, conforme conversa protegida).
+    (disco ou só memória, conforme nota protegida).
     Salvar: folha nova => appendMessages; existente => sobrescrita atômica
     + regera a miniatura (_saveThumbnail). Bloqueio em segundo plano
     fecha o editor (rascunho só em memória).

@@ -7,7 +7,7 @@ import '../providers/security_providers.dart';
 /// 6.11 (Z1) — re-bloqueio em background.
 ///
 /// Em `AppLifecycleState.paused`, limpa as chaves de sessão do repositório
-/// (`lockAll()`), forçando que conversas protegidas peçam senha de novo ao
+/// (`lockAll()`), forçando que notas protegidas peçam senha de novo ao
 /// voltar para o primeiro plano. Nenhum dado é apagado; apenas a chave
 /// derivada em memória deixa de existir.
 ///

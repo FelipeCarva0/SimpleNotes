@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../l10n/app_strings.dart';
 import '../providers/settings_provider.dart';
 import '../repositories/settings_repository.dart';
 import '../theme/app_theme.dart';
 import '../widgets/color_wheel.dart';
 import 'calendar_settings_screen.dart';
 import 'terms_about_screens.dart';
+import '../l10n/translations.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -14,23 +16,24 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
+    final strings = AppStrings.of(settings.language);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Eu')),
+      appBar: AppBar(title: Text(strings.settings)),
       body: ListView(
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
-              'Aparência',
+              tr('Aparência'),
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
           ListTile(
             // ITEM 5 — ícone em todo item de escolha.
             leading: const Icon(Icons.brightness_6_outlined),
-            title: const Text('Tema'),
-            subtitle: const Text('Claro, escuro ou sistema'),
+            title: Text(tr('Tema')),
+            subtitle: Text(tr('Claro, escuro ou sistema')),
             trailing: DropdownButton<AppThemeMode>(
               value: settings.themeMode,
               onChanged: (value) {
@@ -38,14 +41,14 @@ class SettingsScreen extends ConsumerWidget {
                   notifier.update(settings.copyWith(themeMode: value));
                 }
               },
-              items: const [
+              items: [
                 DropdownMenuItem(
                   value: AppThemeMode.light,
                   child: Row(
                     children: [
                       Icon(Icons.light_mode_outlined),
                       SizedBox(width: 12),
-                      Text('Claro'),
+                      Text(tr('Claro')),
                     ],
                   ),
                 ),
@@ -55,7 +58,7 @@ class SettingsScreen extends ConsumerWidget {
                     children: [
                       Icon(Icons.dark_mode_outlined),
                       SizedBox(width: 12),
-                      Text('Escuro'),
+                      Text(tr('Escuro')),
                     ],
                   ),
                 ),
@@ -65,30 +68,95 @@ class SettingsScreen extends ConsumerWidget {
                     children: [
                       Icon(Icons.settings_outlined),
                       SizedBox(width: 12),
-                      Text('Sistema'),
+                      Text(tr('Sistema')),
                     ],
                   ),
                 ),
               ],
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+          ListTile(
+            leading: const Icon(Icons.language_outlined),
+            title: Text(strings.language),
+            subtitle: Text(strings.languageSubtitle),
+            trailing: DropdownButton<AppLanguage>(
+              value: settings.language,
+              onChanged: (value) {
+                if (value != null) {
+                  notifier.update(settings.copyWith(language: value));
+                }
+              },
+              items: [
+                DropdownMenuItem(
+                  value: AppLanguage.system,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.settings_outlined),
+                      const SizedBox(width: 12),
+                      Text(strings.system),
+                    ],
+                  ),
+                ),
+                const DropdownMenuItem(
+                  value: AppLanguage.portugues,
+                  child: Row(
+                    children: [
+                      Icon(Icons.translate_outlined),
+                      SizedBox(width: 12),
+                      Text('Português'),
+                    ],
+                  ),
+                ),
+                const DropdownMenuItem(
+                  value: AppLanguage.english,
+                  child: Row(
+                    children: [
+                      Icon(Icons.translate_outlined),
+                      SizedBox(width: 12),
+                      Text('English'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
-              'Estilo',
+              tr('Estilo'),
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
           RadioGroup<AppStyle>(
             groupValue: settings.appStyle,
             onChanged: (value) {
-              if (value != null) {
+              if (value == null) return;
+              if (value == AppStyle.personalizado &&
+                  settings.customStyles.isEmpty) {
+                final created = CustomStyle(
+                  id: 'estilo-${DateTime.now().microsecondsSinceEpoch}',
+                  name: tr('Meu estilo'),
+                  colors: settings.customPaletteColor == null
+                      ? const {}
+                      : {
+                          CustomStyleElement.botao:
+                              settings.customPaletteColor!,
+                        },
+                );
+                notifier.update(
+                  settings.copyWith(
+                    appStyle: value,
+                    customStyles: [created],
+                    activeCustomStyleId: created.id,
+                  ),
+                );
+              } else {
                 notifier.update(settings.copyWith(appStyle: value));
               }
             },
             child: Column(
               children: [
-                for (final style in AppStyle.values)
+                for (final style in AppStyle.values) ...[
                   RadioListTile<AppStyle>(
                     controlAffinity: ListTileControlAffinity.trailing,
                     secondary: Icon(_styleIcon(style)),
@@ -96,120 +164,66 @@ class SettingsScreen extends ConsumerWidget {
                     subtitle: Text(_styleSubtitle(style)),
                     value: style,
                   ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Wrap(
-              spacing: 12,
-              children: [
-                for (var i = 0; i < AppTheme.palettes.length; i++)
-                  Semantics(
-                    label: 'Paleta ${i + 1}',
-                    selected: settings.paletteIndex == i,
-                    button: true,
-                    child: InkWell(
-                      onTap: () =>
-                          notifier.update(settings.copyWith(paletteIndex: i)),
-                      borderRadius: BorderRadius.circular(20),
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: AppTheme.palettes[i],
-                          shape: BoxShape.circle,
-                          border: settings.paletteIndex == i
-                              ? Border.all(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurface,
-                                  width: 3,
-                                )
-                              : null,
+                  // As cores do Padrão logo abaixo dele.
+                  if (style == AppStyle.padrao &&
+                      settings.appStyle == AppStyle.padrao)
+                    Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Wrap(
+                    spacing: 12,
+                    children: [
+                      for (var i = 0; i < AppTheme.palettes.length; i++)
+                        Semantics(
+                          label: tr('Paleta ${i + 1}'),
+                          selected: settings.paletteIndex == i,
+                          button: true,
+                          child: InkWell(
+                            onTap: () => notifier.update(
+                              settings.copyWith(paletteIndex: i),
+                            ),
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: AppTheme.palettes[i],
+                                shape: BoxShape.circle,
+                                border: settings.paletteIndex == i
+                                    ? Border.all(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurface,
+                                        width: 3,
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-                Semantics(
-                  label: settings.customPaletteColor == null
-                      ? 'Cor personalizada'
-                      : 'Cor personalizada ${colorToHex(Color(settings.customPaletteColor!))}',
-                  button: true,
-                  child: InkWell(
-                    key: const Key('custom_palette_color'),
-                    onTap: () async {
-                      final current = settings.customPaletteColor == null
-                          ? AppTheme.palettes[settings.paletteIndex.clamp(
-                              0,
-                              AppTheme.palettes.length - 1,
-                            )]
-                          : Color(settings.customPaletteColor!);
-                      final chosen = await showColorWheelDialog(
-                        context,
-                        initialColor: current,
-                        title: 'Cor personalizada do tema',
-                      );
-                      if (chosen != null) {
-                        await notifier.update(
-                          settings.copyWith(customPaletteColor: chosen.toARGB32()),
-                        );
-                      }
-                    },
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: settings.customPaletteColor == null
-                            ? null
-                            : Color(settings.customPaletteColor!),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                      ),
-                      child: settings.customPaletteColor == null
-                          ? const Icon(Icons.add)
-                          : null,
-                    ),
+                    ],
                   ),
                 ),
+                ],
               ],
             ),
           ),
-          if (settings.customPaletteColor != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Cor personalizada ${colorToHex(Color(settings.customPaletteColor!))} — usada como base do tema no estilo Personalizado.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => notifier.update(
-                      settings.copyWith(clearCustomPaletteColor: true),
-                    ),
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: const Text('Remover'),
-                  ),
-                ],
-              ),
+          if (settings.appStyle == AppStyle.personalizado)
+            _CustomStyleSection(
+              settings: settings,
+              strings: strings,
+              onChanged: notifier.update,
             ),
           SwitchListTile(
             secondary: const Icon(Icons.contrast_outlined),
-            title: const Text('Preto AMOLED'),
-            subtitle: const Text('Usar superfície preta no tema escuro'),
+            title: Text(tr('Preto AMOLED')),
+            subtitle: Text(tr('Usar superfície preta no tema escuro')),
             value: settings.amoled,
             onChanged: (value) =>
                 notifier.update(settings.copyWith(amoled: value)),
           ),
           ListTile(
             leading: const Icon(Icons.format_size),
-            title: const Text('Tamanho da fonte'),
+            title: Text(tr('Tamanho da fonte')),
             subtitle: Slider(
               value: settings.fontScale,
               min: 0.85,
@@ -221,18 +235,18 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const Divider(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
-              'Conversas',
+              tr('Notas'),
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
           ListTile(
             leading: const Icon(Icons.visibility_outlined),
-            title: const Text('Visualização padrão'),
-            subtitle: const Text(
-              'Usada quando a conversa está em "Seguir global"',
+            title: Text(tr('Visualização padrão')),
+            subtitle: Text(
+              tr('Usada quando a nota está em "Seguir global"'),
             ),
             trailing: DropdownButton<ConversationViewMode>(
               value: settings.conversationView,
@@ -241,14 +255,14 @@ class SettingsScreen extends ConsumerWidget {
                   notifier.update(settings.copyWith(conversationView: value));
                 }
               },
-              items: const [
+              items: [
                 DropdownMenuItem(
                   value: ConversationViewMode.standard,
                   child: Row(
                     children: [
                       Icon(Icons.chat_bubble_outline),
                       SizedBox(width: 12),
-                      Text('Padrão'),
+                      Text(tr('Padrão')),
                     ],
                   ),
                 ),
@@ -258,7 +272,7 @@ class SettingsScreen extends ConsumerWidget {
                     children: [
                       Icon(Icons.book_outlined),
                       SizedBox(width: 12),
-                      Text('Caderno'),
+                      Text(tr('Caderno')),
                     ],
                   ),
                 ),
@@ -267,10 +281,10 @@ class SettingsScreen extends ConsumerWidget {
           ),
           SwitchListTile(
             secondary: const Icon(Icons.visibility_off_outlined),
-            title: const Text('Ocultar nome de foto, vídeo, folha e áudio'),
-            subtitle: const Text(
-              'Vale para foto, vídeo, folha e áudio, salvo escolha '
-              'da conversa',
+            title: Text(tr('Ocultar nome de foto, vídeo, folha e áudio')),
+            subtitle: Text(
+              tr('Vale para foto, vídeo, folha e áudio, salvo escolha ') +
+              tr('da nota'),
             ),
             value: settings.hideMediaNames,
             onChanged: (value) =>
@@ -278,11 +292,11 @@ class SettingsScreen extends ConsumerWidget {
           ),
           SwitchListTile(
             secondary: const Icon(Icons.photo_size_select_small_outlined),
-            title: const Text('Mídia em miniatura'),
-            subtitle: const Text(
-              'Ligado: foto, vídeo e folha aparecem em prévia grande; '
-              'desligado: ícone do arquivo '
-              '(a folha, em miniatura pequena)',
+            title: Text(tr('Mídia em miniatura')),
+            subtitle: Text(
+              tr('Ligado: foto, vídeo e folha aparecem em prévia grande; ') +
+              tr('desligado: ícone do arquivo ') +
+              tr('(a folha, em miniatura pequena)'),
             ),
             value: settings.mediaThumbnail,
             onChanged: (value) =>
@@ -291,7 +305,7 @@ class SettingsScreen extends ConsumerWidget {
           const Divider(),
           ListTile(
             leading: const Icon(Icons.notifications_outlined),
-            title: const Text('Lembretes do calendário'),
+            title: Text(tr('Lembretes do calendário')),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const CalendarSettingsScreen()),
@@ -300,18 +314,18 @@ class SettingsScreen extends ConsumerWidget {
           const Divider(),
           ListTile(
             leading: const Icon(Icons.restart_alt),
-            title: const Text('Voltar configuração padrão'),
-            subtitle: const Text(
-              'Tema, cores, fonte e visualização voltam ao padrão; '
-              'suas conversas não são apagadas',
+            title: Text(tr('Voltar configuração padrão')),
+            subtitle: Text(
+              tr('Tema, cores, fonte e visualização voltam ao padrão; ') +
+              tr('suas notas não são apagadas'),
             ),
-            onTap: () => _confirmResetDefaults(context, notifier),
+            onTap: () => _confirmResetDefaults(context, notifier, settings),
           ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.description_outlined),
-            title: const Text('Termos de Uso'),
-            subtitle: const Text('Compromissos de uso e privacidade (LGPD)'),
+            title: Text(tr('Termos de Uso')),
+            subtitle: Text(tr('Compromissos de uso e privacidade (LGPD)')),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const TermsOfUseScreen()),
@@ -319,8 +333,8 @@ class SettingsScreen extends ConsumerWidget {
           ),
           ListTile(
             leading: const Icon(Icons.info_outlined),
-            title: const Text('Sobre'),
-            subtitle: const Text('O que é a aplicação e sua versão'),
+            title: Text(tr('Sobre')),
+            subtitle: Text(tr('O que é a aplicação e sua versão')),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const AboutScreen()),
@@ -332,41 +346,47 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   /// Confirma e restaura as configurações para o padrão de
-  /// instalação nova (`AppSettings()`), sem tocar nas conversas.
+  /// instalação nova (`AppSettings()`), sem tocar nas notas.
   Future<void> _confirmResetDefaults(
     BuildContext context,
     SettingsNotifier notifier,
+    AppSettings current,
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.restart_alt),
-        title: const Text('Voltar configuração padrão?'),
-        content: const Text(
-          'Tema, cores, tamanho da fonte, visualização e demais '
-          'opções desta tela voltam ao padrão de instalação nova. '
-          'Suas conversas, arquivos e lembretes não são apagados.',
+        title: Text(tr('Voltar configuração padrão?')),
+        content: Text(
+          tr('Tema, cores, tamanho da fonte, visualização e demais ') +
+          tr('opções desta tela voltam ao padrão de instalação nova. ') + tr('Suas notas, arquivos e lembretes não são apagados.'),
         ),
         actions: [
           TextButton.icon(
             onPressed: () => Navigator.pop(ctx, false),
             icon: const Icon(Icons.close),
-            label: const Text('Cancelar'),
+            label: Text(tr('Cancelar')),
           ),
           FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, true),
             icon: const Icon(Icons.restart_alt),
-            label: const Text('Restaurar'),
+            label: Text(tr('Restaurar')),
           ),
         ],
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    await notifier.update(const AppSettings());
+    await notifier.update(
+      const AppSettings().copyWith(
+        language: current.language,
+        customStyles: current.customStyles,
+        activeCustomStyleId: current.activeCustomStyleId,
+      ),
+    );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Configurações restauradas para o padrão.'),
+      SnackBar(
+        content: Text(tr('Configurações restauradas para o padrão.')),
       ),
     );
   }
@@ -387,21 +407,230 @@ IconData _styleIcon(AppStyle style) {
 String _styleLabel(AppStyle style) {
   switch (style) {
     case AppStyle.padrao:
-      return 'Padrão';
+      return tr('Padrão');
     case AppStyle.carvoak:
       return 'CARVOAK';
     case AppStyle.personalizado:
-      return 'Personalizado';
+      return tr('Personalizado');
   }
 }
 
 String _styleSubtitle(AppStyle style) {
   switch (style) {
     case AppStyle.padrao:
-      return 'O tema atual, sem mudanças';
+      return tr('O tema atual, sem mudanças');
     case AppStyle.carvoak:
-      return 'Carvão e creme, com âmbar e brasa';
+      return tr('Carvão e creme, com âmbar e brasa');
     case AppStyle.personalizado:
-      return 'Sua cor personalizada como base do tema';
+      return tr('Seus estilos salvos, elemento a elemento');
+  }
+}
+
+/// Seção do estilo Personalizado: estilos salvos (um ativo por
+/// vez), cor de cada elemento só pela roda de cores, salvar como
+/// novo estilo e excluir. Editar um elemento altera o estilo
+/// ativo na hora; "Salvar como novo" guarda uma cópia com outro
+/// nome e a deixa ativa.
+class _CustomStyleSection extends StatelessWidget {
+  final AppSettings settings;
+  final AppStrings strings;
+  final Future<void> Function(AppSettings) onChanged;
+
+  const _CustomStyleSection({
+    required this.settings,
+    required this.strings,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final active = settings.activeCustomStyle;
+    final scheme = Theme.of(context).colorScheme;
+    Color effective(CustomStyleElement element) {
+      final value = active?.colors[element];
+      if (value != null) return Color(value);
+      return switch (element) {
+        CustomStyleElement.fundo => scheme.surface,
+        CustomStyleElement.texto => scheme.onSurface,
+        CustomStyleElement.botao => scheme.primary,
+        CustomStyleElement.balao => scheme.primaryContainer,
+        CustomStyleElement.destaque => scheme.secondary,
+      };
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Text(
+            strings.savedStyles,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        for (final style in settings.customStyles)
+          ListTile(
+            leading: Icon(
+              style.id == active?.id
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked,
+            ),
+            title: Text(style.name),
+            subtitle: style.id == active?.id ? Text(strings.activeStyle) : null,
+            trailing: IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: strings.deleteStyle,
+              onPressed: () => _delete(style),
+            ),
+            onTap: () =>
+                onChanged(settings.copyWith(activeCustomStyleId: style.id)),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: OutlinedButton.icon(
+            onPressed: active == null ? null : () => _saveAsNew(context),
+            icon: const Icon(Icons.bookmark_add_outlined),
+            label: Text(strings.saveAsNewStyle),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Text(
+            strings.elementColors,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        for (final element in CustomStyleElement.values)
+          ListTile(
+            key: Key('custom_element_${element.name}'),
+            leading: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: effective(element),
+                shape: BoxShape.circle,
+                border: Border.all(color: scheme.outline),
+              ),
+            ),
+            title: Text(strings.elementLabel(element)),
+            subtitle: Text(colorToHex(effective(element))),
+            trailing: const Icon(Icons.color_lens_outlined),
+            onTap: active == null
+                ? null
+                : () async {
+                    final chosen = await showColorWheelDialog(
+                      context,
+                      initialColor: effective(element),
+                      title: strings.elementLabel(element),
+                    );
+                    if (chosen == null) return;
+                    final updated = active.withColor(
+                      element,
+                      chosen.toARGB32(),
+                    );
+                    await onChanged(
+                      settings.copyWith(
+                        customStyles: [
+                          for (final style in settings.customStyles)
+                            style.id == updated.id ? updated : style,
+                        ],
+                      ),
+                    );
+                  },
+          ),
+      ],
+    );
+  }
+
+  Future<void> _delete(CustomStyle style) async {
+    final remaining = settings.customStyles
+        .where((s) => s.id != style.id)
+        .toList();
+    await onChanged(
+      settings.copyWith(
+        customStyles: remaining,
+        activeCustomStyleId: remaining.isEmpty ? null : remaining.first.id,
+        clearActiveCustomStyleId: remaining.isEmpty,
+      ),
+    );
+  }
+
+  Future<void> _saveAsNew(BuildContext context) async {
+    final active = settings.activeCustomStyle;
+    if (active == null) return;
+    // O diálogo é dono do controller: descartar aqui, logo após o
+    // showDialog devolver, quebrava a animação de saída, que ainda
+    // reconstrói o TextField com o controller já descartado.
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _StyleNameDialog(
+        strings: strings,
+        initialName: '${active.name} ${settings.customStyles.length + 1}',
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    final created = CustomStyle(
+      id: 'estilo-${DateTime.now().microsecondsSinceEpoch}',
+      name: name,
+      colors: active.colors,
+    );
+    await onChanged(
+      settings.copyWith(
+        customStyles: [...settings.customStyles, created],
+        activeCustomStyleId: created.id,
+      ),
+    );
+  }
+}
+
+class _StyleNameDialog extends StatefulWidget {
+  final AppStrings strings;
+  final String initialName;
+
+  const _StyleNameDialog({required this.strings, required this.initialName});
+
+  @override
+  State<_StyleNameDialog> createState() => _StyleNameDialogState();
+}
+
+class _StyleNameDialogState extends State<_StyleNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = widget.strings;
+    return AlertDialog(
+      icon: const Icon(Icons.bookmark_add_outlined),
+      title: Text(strings.saveAsNewStyle),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(labelText: strings.styleName),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: () => Navigator.pop(context),
+          icon: const Icon(Icons.close),
+          label: Text(strings.cancel),
+        ),
+        FilledButton.icon(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          icon: const Icon(Icons.save_outlined),
+          label: Text(strings.save),
+        ),
+      ],
+    );
   }
 }

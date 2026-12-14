@@ -1,22 +1,23 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/translations.dart';
 import '../repositories/conversation_repository.dart';
 import '../widgets/biometric_setup_dialog.dart';
 import '../widgets/biometric_unlock_dialog.dart';
 import '../widgets/unlock_dialog.dart';
 import 'biometric_unlock.dart';
 
-/// Sprint 8 — orquestra o fluxo de desbloqueio de uma conversa protegida,
+/// Sprint 8 — orquestra o fluxo de desbloqueio de uma nota protegida,
 /// unindo senha e biometria num único caminho determinístico.
 ///
 /// Regras de UX (aprovadas):
-/// - Se a conversa TEM biometria ativada, o diálogo de biometria é o
+/// - Se a nota TEM biometria ativada, o diálogo de biometria é o
 ///   **primeiro** (e dispara o sensor nativo automaticamente).
 /// - O diálogo de biometria oferece "Usar senha" para cair no de senha.
-/// - O diálogo de senha, se a conversa TEM biometria ativada, mostra
+/// - O diálogo de senha, se a nota TEM biometria ativada, mostra
 ///   "Desbloquear com biometria" no rodapé → volta para o de biometria.
-/// - O diálogo de senha, se a conversa NÃO TEM biometria ativada e o
-///   aparelho suporta, mostra "Configurar biometria nesta conversa" →
+/// - O diálogo de senha, se a nota NÃO TEM biometria ativada e o
+///   aparelho suporta, mostra "Configurar biometria nesta nota" →
 ///   verifica a senha + ativa biometria + segue desbloqueado.
 /// - Erro de senha reabre o diálogo de senha com SnackBar "Senha incorreta".
 /// - **Nunca** dois diálogos empilhados: um é fechado antes do outro abrir.
@@ -34,8 +35,8 @@ import 'biometric_unlock.dart';
 /// // abrir ChatScreen...
 /// ```
 enum UnlockPurpose {
-  /// Abertura normal da conversa. Habilita "Configurar biometria" no
-  /// rodapé do diálogo de senha (quando a conversa ainda não tem).
+  /// Abertura normal da nota. Habilita "Configurar biometria" no
+  /// rodapé do diálogo de senha (quando a nota ainda não tem).
   openConversation,
 
   /// Gerenciamento de biometria a partir do menu ⋮ da Home. Desabilita
@@ -137,7 +138,7 @@ Future<UnlockOutcome> runUnlockFlow({
           );
           if (!context.mounted) return UnlockOutcome.cancelled;
           if (key == null) {
-            _snack(context, 'Senha incorreta.');
+            _snack(context, tr('Senha incorreta.'));
             continue; // reabre o diálogo de senha
           }
           return UnlockOutcome.unlockedByPassword;
@@ -163,13 +164,13 @@ Future<bool> runBiometricSetupFlow({
           password,
           cacheKey: false,
         );
-        if (key == null) return 'Senha incorreta.';
+        if (key == null) return tr('Senha incorreta.');
 
         final enabled = await bio.enable(
           conversationId: conversationId,
           key: key,
         );
-        if (!enabled) return 'Biometria não ativada. Tente novamente.';
+        if (!enabled) return tr('Biometria não ativada. Tente novamente.');
         return null;
       } on Exception catch (error) {
         debugPrint('Erro ao configurar biometria: $error');

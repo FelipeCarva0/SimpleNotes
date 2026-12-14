@@ -17,11 +17,12 @@ import '../providers/settings_provider.dart';
 import '../repositories/settings_repository.dart';
 import '../widgets/text_input_dialog.dart';
 import '../utils/format.dart';
+import '../l10n/translations.dart';
 
-/// RF06 — tela inicial: lista de todas as Conversas, com busca por título
-/// (RF06.1) e o CRUD de Conversa (RF01).
+/// RF06 — tela inicial: lista de todas as Notas, com busca por título
+/// (RF06.1) e o CRUD de Nota (RF01).
 ///
-/// Sprint 8: abertura de conversa protegida passa pelo `runUnlockFlow`,
+/// Sprint 8: abertura de nota protegida passa pelo `runUnlockFlow`,
 /// que decide entre biometria e senha automaticamente (biometria primeiro
 /// se houver enrolamento). Menu ⋮ ganhou "Biometria" (ativar/desativar).
 class HomeScreen extends ConsumerStatefulWidget {
@@ -50,21 +51,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final protected = c.protegidoPorSenha;
     final pinned = c.fixadaEm != null;
     return [
-      (value: 'rename', label: 'Renomear', icon: Icons.edit_outlined),
+      (value: 'rename', label: tr('Renomear'), icon: Icons.edit_outlined),
       (
         value: 'pin',
-        label: pinned ? 'Desafixar' : 'Fixar',
+        label: pinned ? tr('Desafixar') : tr('Fixar'),
         icon: pinned ? Icons.push_pin : Icons.push_pin_outlined,
       ),
-      (value: 'backup', label: 'Fazer backup', icon: Icons.backup_outlined),
+      (value: 'backup', label: tr('Fazer backup'), icon: Icons.backup_outlined),
       if (!protected)
-        (value: 'protect', label: 'Definir senha', icon: Icons.lock_outline),
+        (value: 'protect', label: tr('Definir senha'), icon: Icons.lock_outline),
       if (protected) ...[
-        (value: 'change', label: 'Trocar senha', icon: Icons.password),
-        (value: 'unprotect', label: 'Remover senha', icon: Icons.lock_open),
-        (value: 'biometric', label: 'Biometria', icon: Icons.fingerprint),
+        (value: 'change', label: tr('Trocar senha'), icon: Icons.password),
+        (value: 'unprotect', label: tr('Remover senha'), icon: Icons.lock_open),
+        (value: 'biometric', label: tr('Biometria'), icon: Icons.fingerprint),
       ],
-      (value: 'delete', label: 'Excluir', icon: Icons.delete_outline),
+      (value: 'delete', label: tr('Excluir'), icon: Icons.delete_outline),
     ];
   }
 
@@ -174,7 +175,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _renameConversation(String id, String currentTitle) async {
     final newTitle = await showTextInputDialog(
       context,
-      title: 'Renomear conversa',
+      title: tr('Renomear nota'),
       initialText: currentTitle,
     );
     if (newTitle == null ||
@@ -190,29 +191,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Excluir conversa?'),
+        title: Text(tr('Excluir nota?')),
         content: Text(
-          'Isso vai apagar "$titulo" e todo o seu conteúdo permanentemente.',
+          tr('Isso vai apagar "$titulo" e todo o seu conteúdo permanentemente.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
+            child: Text(tr('Excluir')),
           ),
         ],
       ),
     );
     if (confirm != true || !mounted) return;
     await ref.read(conversationRepositoryProvider).delete(id);
-    // A chave biométrica da conversa excluída não pode ficar no cofre.
+    // A chave biométrica da nota excluída não pode ficar no cofre.
     await ref.read(biometricUnlockProvider).disable(id);
   }
 
-  /// Abertura de conversa. Sprint 8: usa `runUnlockFlow` (biometria
+  /// Abertura de nota. Sprint 8: usa `runUnlockFlow` (biometria
   /// primeiro se houver enrolamento; senha como fallback).
   Future<void> _openConversation(Conversation conversation) async {
     final repo = ref.read(conversationRepositoryProvider);
@@ -262,10 +263,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       await repo.protectConversation(conversation.id, password);
       if (!mounted) return;
       ref.invalidate(messagesStreamProvider(conversation.id));
-      _showSnack('Conversa protegida.');
+      _showSnack(tr('Nota protegida.'));
     } catch (e) {
-      debugPrint('Erro ao proteger conversa: $e');
-      _showSnack('Não foi possível proteger a conversa.');
+      debugPrint('Erro ao proteger nota: $e');
+      _showSnack(tr('Não foi possível proteger a nota.'));
     }
   }
 
@@ -286,7 +287,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
       // O cofre biométrico guardava a chave antiga: regrava a nova
       // (a sessão já está desbloqueada com ela) para a biometria não
-      // devolver uma chave que não abre mais a conversa.
+      // devolver uma chave que não abre mais a nota.
       final newKey = repo.unlockedKeyOrNull(conversation.id);
       if (newKey != null) {
         await ref
@@ -295,12 +296,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       if (!mounted) return;
       ref.invalidate(messagesStreamProvider(conversation.id));
-      _showSnack('Senha alterada.');
+      _showSnack(tr('Senha alterada.'));
     } on StateError catch (e) {
       _showSnack(e.message);
     } catch (e) {
       debugPrint('Erro ao trocar senha: $e');
-      _showSnack('Não foi possível trocar a senha.');
+      _showSnack(tr('Não foi possível trocar a senha.'));
     }
   }
 
@@ -328,12 +329,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       await ref.read(biometricUnlockProvider).disable(conversation.id);
       if (!mounted) return;
       ref.invalidate(messagesStreamProvider(conversation.id));
-      _showSnack('Proteção removida.');
+      _showSnack(tr('Proteção removida.'));
     } on StateError catch (e) {
       _showSnack(e.message);
     } catch (e) {
-      debugPrint('Erro ao remover proteção: $e');
-      _showSnack('Não foi possível remover a proteção.');
+      debugPrint(tr('Erro ao remover proteção: $e'));
+      _showSnack(tr('Não foi possível remover a proteção.'));
     }
   }
 
@@ -350,7 +351,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
       if (!await bio.isAvailable()) {
         if (!mounted) return;
-        _showSnack('Biometria não disponível neste aparelho.');
+        _showSnack(tr('Biometria não disponível neste aparelho.'));
         return;
       }
 
@@ -393,18 +394,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Desativar biometria?'),
-          content: const Text(
-            'A senha continuará funcionando para abrir esta conversa.',
+          title: Text(tr('Desativar biometria?')),
+          content: Text(
+            tr('A senha continuará funcionando para abrir esta nota.'),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancelar'),
+              child: Text(tr('Cancelar')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Desativar'),
+              child: Text(tr('Desativar')),
             ),
           ],
         ),
@@ -412,7 +413,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (confirm != true || !mounted) return;
       await bio.disable(conversation.id);
       if (!mounted) return;
-      _showSnack('Biometria desativada.');
+      _showSnack(tr('Biometria desativada.'));
     } finally {
       _biometricBusy = false;
     }
@@ -422,19 +423,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Fazer backup'),
-        content: const Text(
-          'A mídia será exportada em claro dentro do arquivo ZIP. '
+        title: Text(tr('Fazer backup')),
+        content: Text(
+          '${tr('A mídia será exportada em claro dentro do arquivo ZIP. ')}'
           'Guarde o backup em um local seguro.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Continuar'),
+            child: Text(tr('Continuar')),
           ),
         ],
       ),
@@ -470,11 +471,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         builder: (context, setDialogState) {
           dialogProgress = setDialogState;
           return AlertDialog(
-            title: const Text('Criando backup'),
+            title: Text(tr('Criando backup')),
             content: Text(
               _backupTotal == 0
-                  ? 'Preparando...'
-                  : '$_backupCurrent de $_backupTotal',
+                  ? tr('Preparando...')
+                  : '$_backupCurrent ${tr('de')} $_backupTotal',
             ),
             actions: [
               TextButton(
@@ -483,7 +484,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   _backupDialogShown = false;
                   Navigator.pop(dialogContext);
                 },
-                child: const Text('Cancelar'),
+                child: Text(tr('Cancelar')),
               ),
             ],
           );
@@ -512,7 +513,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } on BackupCancelled {
       if (mounted) _showSnack('Backup cancelado.');
     } catch (e) {
-      if (mounted) _showSnack('Não foi possível criar o backup: $e');
+      if (mounted) _showSnack(tr('Não foi possível criar o backup: $e'));
     }
   }
 
@@ -526,8 +527,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final path = picked.files.single.path;
     if (path == null) return;
 
-    var progress = const BackupRestoreProgress(
-      message: 'Preparando restauração...',
+    var progress = BackupRestoreProgress(
+      message: tr('Preparando restauração...'),
     );
     StateSetter? updateProgress;
     var progressDialogOpen = true;
@@ -540,23 +541,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           return PopScope(
             canPop: false,
             child: AlertDialog(
-              title: const Text('Restaurando backup'),
+              title: Text(tr('Restaurando backup')),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'A restauração está em andamento. Não feche o aplicativo '
+                  Text(
+                    '${tr('A restauração está em andamento. Não feche o aplicativo ')}'
                     'nem interrompa este processo.',
                   ),
                   const SizedBox(height: 20),
                   LinearProgressIndicator(value: progress.fraction),
                   const SizedBox(height: 12),
-                  Text(progress.message),
+                  Text(tr(progress.message)),
                   if (progress.total > 0) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '${progress.current} de ${progress.total}',
+                      '${progress.current} ${tr('de')} ${progress.total}',
                       textAlign: TextAlign.end,
                     ),
                   ],
@@ -584,14 +585,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       if (!mounted) return;
       ref.invalidate(conversationsStreamProvider);
-      _showSnack('Backup restaurado como nova conversa.');
+      _showSnack(tr('Backup restaurado como nova nota.'));
     } catch (e) {
       if (mounted && progressDialogOpen) {
         progressDialogOpen = false;
         Navigator.of(context, rootNavigator: true).pop();
       }
       if (!mounted) return;
-      _showSnack('Não foi possível restaurar o backup: $e');
+      _showSnack(tr('Não foi possível restaurar o backup: $e'));
     }
   }
 
@@ -612,7 +613,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// nível 1 só tem "Ordenar" e "Exibir"; tocar numa delas mostra as
   /// opções daquela escolha, cada uma com seu ícone e um check na atual.
   /// Bottom sheet em vez de SubmenuButton/MenuAnchor: o app já usa
-  /// bottom sheet para as ações da conversa (_showActionsSheet), o
+  /// bottom sheet para as ações da nota (_showActionsSheet), o
   /// submenu aninhado dentro de PopupMenuButton tem comportamento de
   /// foco/posicionamento frágil em toque, e a folha é testável com
   /// bombeamento fixo de quadros. Textos e ações são os mesmos de antes;
@@ -620,45 +621,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _showViewSortSheet() async {
     final settings = ref.read(settingsProvider);
     final settingsNotifier = ref.read(settingsProvider.notifier);
-    const sortOptions = <({
+    final sortOptions = <({
       ConversationSort value,
       String label,
       IconData icon,
     })>[
       (
         value: ConversationSort.activity,
-        label: 'Por atividade',
+        label: tr('Por atividade'),
         icon: Icons.history,
       ),
       (
         value: ConversationSort.title,
-        label: 'Por título',
+        label: tr('Por título'),
         icon: Icons.sort_by_alpha,
       ),
       (
         value: ConversationSort.created,
-        label: 'Por criação',
+        label: tr('Por criação'),
         icon: Icons.calendar_today,
       ),
     ];
-    const modeOptions = <({
+    final modeOptions = <({
       ConversationListMode value,
       String label,
       IconData icon,
     })>[
       (
         value: ConversationListMode.list,
-        label: 'Lista',
+        label: tr('Lista'),
         icon: Icons.view_list,
       ),
       (
         value: ConversationListMode.grid,
-        label: 'Grade',
+        label: tr('Grade'),
         icon: Icons.grid_view,
       ),
       (
         value: ConversationListMode.details,
-        label: 'Detalhes',
+        label: tr('Detalhes'),
         icon: Icons.article_outlined,
       ),
     ];
@@ -691,13 +692,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   if (level == null) ...[
                     ListTile(
                       leading: const Icon(Icons.sort),
-                      title: const Text('Ordenar'),
+                      title: Text(tr('Ordenar')),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => setSheetState(() => level = 'sort'),
                     ),
                     ListTile(
                       leading: const Icon(Icons.visibility_outlined),
-                      title: const Text('Exibir'),
+                      title: Text(tr('Exibir')),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => setSheetState(() => level = 'mode'),
                     ),
@@ -706,13 +707,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       children: [
                         IconButton(
                           icon: const Icon(Icons.arrow_back),
-                          tooltip: 'Voltar',
+                          tooltip: tr('Voltar'),
                           onPressed: () =>
                               setSheetState(() => level = null),
                         ),
                         Expanded(
                           child: Text(
-                            level == 'sort' ? 'Ordenar' : 'Exibir',
+                            level == 'sort' ? tr('Ordenar') : tr('Exibir'),
                             style: Theme.of(ctx).textTheme.titleMedium,
                           ),
                         ),
@@ -763,21 +764,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   PreferredSizeWidget _buildAppBar() {
     if (!_searching) {
       return AppBar(
-        title: const Text('Arquivo'),
+        title: const Text('Envelo Notes'),
         actions: [
           IconButton(
             icon: const Icon(Icons.more_vert),
-            tooltip: 'Visualizar e ordenar',
+            tooltip: tr('Visualizar e ordenar'),
             onPressed: _showViewSortSheet,
           ),
           IconButton(
             icon: const Icon(Icons.restore),
-            tooltip: 'Restaurar backup',
+            tooltip: tr('Restaurar backup'),
             onPressed: _restoreBackup,
           ),
           IconButton(
             icon: const Icon(Icons.search),
-            tooltip: 'Buscar conversa',
+            tooltip: tr('Buscar nota'),
             onPressed: _openSearch,
           ),
         ],
@@ -787,15 +788,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
-        tooltip: 'Fechar busca',
+        tooltip: tr('Fechar busca'),
         onPressed: _closeSearch,
       ),
       title: TextField(
         controller: _searchController,
         autofocus: true,
         textInputAction: TextInputAction.search,
-        decoration: const InputDecoration(
-          hintText: 'Buscar conversa',
+        decoration: InputDecoration(
+          hintText: tr('Buscar nota'),
           border: InputBorder.none,
         ),
         onChanged: (value) => setState(() => _query = value),
@@ -804,7 +805,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (_query.isNotEmpty)
           IconButton(
             icon: const Icon(Icons.close),
-            tooltip: 'Limpar',
+            tooltip: tr('Limpar'),
             onPressed: _clearQuery,
           ),
       ],
@@ -832,17 +833,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             body: summariesAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (error, _) {
-                debugPrint('Falha ao carregar conversas: $error');
+                debugPrint('Falha ao carregar notas: $error');
                 return AppStateView(
                   icon: Icons.cloud_off_outlined,
-                  title: 'Não foi possível carregar as conversas',
-                  message: 'Verifique e tente novamente.',
+                  title: tr('Não foi possível carregar as notas'),
+                  message: tr('Verifique e tente novamente.'),
                   isError: true,
                   action: FilledButton.tonalIcon(
                     onPressed: () =>
                         ref.invalidate(conversationSummariesProvider),
                     icon: const Icon(Icons.refresh),
-                    label: const Text('Tentar novamente'),
+                    label: Text(tr('Tentar novamente')),
                   ),
                 );
               },
@@ -850,13 +851,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 if (all.isEmpty) {
                   return AppStateView(
                     icon: Icons.forum_outlined,
-                    title: 'Ainda não há conversas',
+                    title: tr('Ainda não há notas'),
                     message:
-                        'Crie uma conversa para começar a guardar suas mensagens.',
+                        tr('Crie uma nota para começar a guardar suas anotações.'),
                     action: FilledButton.icon(
                       onPressed: _createConversation,
                       icon: const Icon(Icons.add),
-                      label: const Text('Criar conversa'),
+                      label: Text(tr('Criar nota')),
                     ),
                   );
                 }
@@ -889,14 +890,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 if (conversations.isEmpty) {
                   return AppStateView(
                     icon: Icons.search_off,
-                    title: 'Nenhuma conversa encontrada',
-                    message: 'Tente buscar por outro título.',
+                    title: tr('Nenhuma nota encontrada'),
+                    message: tr('Tente buscar por outro título.'),
                     action: _query.isEmpty
                         ? null
                         : TextButton.icon(
                             onPressed: _clearQuery,
                             icon: const Icon(Icons.close),
-                            label: const Text('Limpar busca'),
+                            label: Text(tr('Limpar busca')),
                           ),
                   );
                 }
@@ -956,7 +957,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     if (c.fixadaEm != null)
                                       const Icon(Icons.push_pin, size: 18),
                                     PopupMenuButton<String>(
-                                      tooltip: 'Opções',
+                                      tooltip: tr('Opções'),
                                       icon: const Icon(
                                         Icons.more_vert,
                                         size: 20,
@@ -982,11 +983,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   padding: const EdgeInsets.only(right: 8),
                                   child: Text(
                                     c.protegidoPorSenha
-                                        ? 'Conteúdo protegido'
+                                        ? tr('Conteúdo protegido')
                                         : summary.lastPreview?.isNotEmpty ==
                                               true
                                         ? summary.lastPreview!
-                                        : '${summary.messageCount} mensagens',
+                                        : tr('${summary.messageCount} anotações'),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -1037,7 +1038,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 : FloatingActionButton(
                     heroTag: null,
                     onPressed: _createConversation,
-                    tooltip: 'Nova conversa',
+                    tooltip: tr('Nova nota'),
                     child: const Icon(Icons.add),
                   ),
           ),
@@ -1081,16 +1082,16 @@ class _ConversationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final protected = conversation.protegidoPorSenha;
-    // Bug 3: se há mensagens mas a prévia está vazia, não dizer
-    // "Sem mensagens" — mostrar só a contagem.
+    // Bug 3: se há anotações mas a prévia está vazia, não dizer
+    // "Sem anotações" — mostrar só a contagem.
     final subtitle = protected
-        ? 'Conteúdo protegido'
+        ? tr('Conteúdo protegido')
         : detailsMode
         ? summary.messageCount == 0
-              ? 'Sem mensagens'
+              ? tr('Sem anotações')
               : summary.lastPreview?.isNotEmpty == true
-              ? '${summary.lastPreview} · ${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
-              : '${summary.messageCount} mensagem${summary.messageCount == 1 ? '' : 'ns'}'
+              ? '${summary.lastPreview} · ${summary.messageCount} ${summary.messageCount == 1 ? tr('anotação') : tr('anotações')}'
+              : '${summary.messageCount} ${summary.messageCount == 1 ? tr('anotação') : tr('anotações')}'
         : formatDate(conversation.atualizadoEm);
 
     return ListTile(
@@ -1146,9 +1147,9 @@ class _ConversationTile extends StatelessWidget {
           // ícones do sheet de ações, `_actionsFor`).
           PopupMenuItem(
             value: 'rename',
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.edit_outlined),
-              title: Text('Renomear'),
+              title: Text(tr('Renomear')),
               contentPadding: EdgeInsets.zero,
             ),
           ),
@@ -1161,59 +1162,59 @@ class _ConversationTile extends StatelessWidget {
                     : Icons.push_pin,
               ),
               title: Text(
-                conversation.fixadaEm == null ? 'Fixar' : 'Desafixar',
+                conversation.fixadaEm == null ? tr('Fixar') : 'Desafixar',
               ),
               contentPadding: EdgeInsets.zero,
             ),
           ),
-          const PopupMenuItem(
+          PopupMenuItem(
             value: 'backup',
             child: ListTile(
               leading: Icon(Icons.backup_outlined),
-              title: Text('Fazer backup'),
+              title: Text(tr('Fazer backup')),
               contentPadding: EdgeInsets.zero,
             ),
           ),
           if (!protected)
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'protect',
               child: ListTile(
                 leading: Icon(Icons.lock_outline),
-                title: Text('Definir senha'),
+                title: Text(tr('Definir senha')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
           if (protected) ...[
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'change',
               child: ListTile(
                 leading: Icon(Icons.password),
-                title: Text('Trocar senha'),
+                title: Text(tr('Trocar senha')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'unprotect',
               child: ListTile(
                 leading: Icon(Icons.lock_open),
-                title: Text('Remover senha'),
+                title: Text(tr('Remover senha')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'biometric',
               child: ListTile(
                 leading: Icon(Icons.fingerprint),
-                title: Text('Biometria'),
+                title: Text(tr('Biometria')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
           ],
-          const PopupMenuItem(
+          PopupMenuItem(
             value: 'delete',
             child: ListTile(
               leading: Icon(Icons.delete_outline),
-              title: Text('Excluir'),
+              title: Text(tr('Excluir')),
               contentPadding: EdgeInsets.zero,
             ),
           ),

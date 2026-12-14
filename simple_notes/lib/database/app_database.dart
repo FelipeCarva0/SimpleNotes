@@ -33,7 +33,7 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(tags);
       }
 
-      // v3 -> v4: tags passam a pertencer a uma Conversa (RF04).
+      // v3 -> v4: tags passam a pertencer a uma Nota (RF04).
       // `from >= 3` evita rodar em quem veio da v2, cujas tabelas acabaram de
       // ser criadas já no formato novo pelo bloco acima.
       if (from >= 3 && from < 4) {
@@ -42,7 +42,7 @@ class AppDatabase extends _$AppDatabase {
           'REFERENCES conversations (id)',
         );
 
-        // Cada par (tag, conversa) em uso vira uma tag própria da conversa.
+        // Cada par (tag, nota) em uso vira uma tag própria da nota.
         final pairs = await m.database
             .customSelect(
               'SELECT DISTINCT tag_id, conversation_id FROM messages '
@@ -67,7 +67,7 @@ class AppDatabase extends _$AppDatabase {
           );
         }
 
-        // Sobraram só as tags antigas (sem conversa): nenhuma mensagem aponta mais para elas.
+        // Sobraram só as tags antigas (sem nota): nenhuma anotação aponta mais para elas.
         await m.database.customStatement(
           'DELETE FROM tags WHERE conversation_id IS NULL',
         );
@@ -107,10 +107,10 @@ class AppDatabase extends _$AppDatabase {
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA secure_delete = ON');
       // Índices das consultas quentes, criados fora do schema (sem
-      // bump de versão): a Home (watchSummaries) filtra mensagens por
-      // conversa/envelope ordenando por position; envelopes listam por
-      // envelope_id; calendário filtra marcações por data, conversa e
-      // mensagem; lembretes e tags filtram pela chave do pai. Sem eles,
+      // bump de versão): a Home (watchSummaries) filtra anotações por
+      // nota/envelope ordenando por position; envelopes listam por
+      // envelope_id; calendário filtra marcações por data, nota e
+      // anotação; lembretes e tags filtram pela chave do pai. Sem eles,
       // cada consulta varria a tabela inteira.
       await customStatement(
         'CREATE INDEX IF NOT EXISTS idx_messages_conversation '

@@ -4,6 +4,7 @@ import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../repositories/new_message.dart';
 import '../utils/text_normalize.dart';
+import '../l10n/translations.dart';
 
 /// Folha de seleção de envelope (buscar, criar novo, escolher da
 /// árvore). Devolve o id do envelope escolhido, ou `null` se a folha
@@ -139,7 +140,7 @@ class _EnvelopePickerSheetState<T>
         var current = envelope;
         final seen = <String>{};
         while (seen.add(current.id)) {
-          path.insert(0, current.conteudoTexto ?? 'Envelope');
+          path.insert(0, current.conteudoTexto ?? tr('Envelope'));
           final parent = byId[current.envelopeId];
           if (parent == null) break;
           current = parent;
@@ -176,21 +177,21 @@ class _EnvelopePickerSheetState<T>
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Novo envelope'),
+        title: Text(tr('Novo envelope')),
         content: TextField(
           autofocus: true,
           onChanged: (value) => enteredName = value,
-          decoration: const InputDecoration(labelText: 'Nome'),
+          decoration: InputDecoration(labelText: tr('Nome')),
           textCapitalization: TextCapitalization.sentences,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, enteredName.trim()),
-            child: const Text('Criar'),
+            child: Text(tr('Criar')),
           ),
         ],
       ),
@@ -205,10 +206,10 @@ class _EnvelopePickerSheetState<T>
       )).single;
       if (mounted) Navigator.pop(context, widget.resultFor(id, _copy));
     } catch (error) {
-      debugPrint('Erro ao criar envelope para seleção: $error');
+      debugPrint(tr('Erro ao criar envelope para seleção: $error'));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Não foi possível criar o envelope.')),
+          SnackBar(content: Text(tr('Não foi possível criar o envelope.'))),
         );
       }
     } finally {
@@ -235,7 +236,7 @@ class _EnvelopePickerSheetState<T>
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      'Enviar para envelope',
+                      tr('Enviar para envelope'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -243,16 +244,16 @@ class _EnvelopePickerSheetState<T>
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                   child: SegmentedButton<bool>(
-                    segments: const [
+                    segments: [
                       ButtonSegment(
                         value: false,
                         icon: Icon(Icons.drive_file_move_outline),
-                        label: Text('Mover'),
+                        label: Text(tr('Mover')),
                       ),
                       ButtonSegment(
                         value: true,
                         icon: Icon(Icons.copy_all_outlined),
-                        label: Text('Copiar'),
+                        label: Text(tr('Copiar')),
                       ),
                     ],
                     selected: {_copy},
@@ -266,12 +267,12 @@ class _EnvelopePickerSheetState<T>
                 child: TextField(
                   controller: _searchController,
                   decoration: InputDecoration(
-                    labelText: 'Buscar envelope',
+                    labelText: tr('Buscar envelope'),
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _query.isEmpty
                         ? null
                         : IconButton(
-                            tooltip: 'Limpar busca',
+                            tooltip: tr('Limpar busca'),
                             onPressed: () {
                               _searchController.clear();
                               setState(() => _query = '');
@@ -290,14 +291,14 @@ class _EnvelopePickerSheetState<T>
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.create_new_folder_outlined),
-                title: const Text('Novo envelope'),
+                title: Text(tr('Novo envelope')),
                 enabled: !_creating,
                 onTap: _creating ? null : _createAndPick,
               ),
               const Divider(height: 1),
               Expanded(
                 child: options.isEmpty
-                    ? const Center(child: Text('Nenhum envelope disponível.'))
+                    ? Center(child: Text(tr('Nenhum envelope disponível.')))
                     : ListView.builder(
                         itemCount: options.length,
                         itemBuilder: (context, index) {

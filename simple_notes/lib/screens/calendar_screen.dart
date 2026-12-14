@@ -17,6 +17,7 @@ import 'chat_screen.dart';
 import 'calendar_settings_screen.dart';
 import '../widgets/app_state_view.dart';
 import '../widgets/message_content_view.dart';
+import '../l10n/translations.dart';
 
 Future<void> createCalendarMarksForMessages(
   BuildContext context,
@@ -30,10 +31,10 @@ Future<void> createCalendarMarksForMessages(
     builder: (context) => SafeArea(
       child: Wrap(
         children: [
-          const ListTile(title: Text('Quando marcar?')),
+          ListTile(title: Text(tr('Quando marcar?'))),
           ListTile(
             leading: const Icon(Icons.event_available_outlined),
-            title: const Text('Na data da mensagem'),
+            title: Text(tr('Na data da anotação')),
             onTap: () => Navigator.pop(
               context,
               const _MessageMarkDateChoice(useMessageDate: true),
@@ -41,7 +42,7 @@ Future<void> createCalendarMarksForMessages(
           ),
           ListTile(
             leading: const Icon(Icons.today_outlined),
-            title: const Text('Na data de hoje'),
+            title: Text(tr('Na data de hoje')),
             onTap: () => Navigator.pop(
               context,
               const _MessageMarkDateChoice(useToday: true),
@@ -49,7 +50,7 @@ Future<void> createCalendarMarksForMessages(
           ),
           ListTile(
             leading: const Icon(Icons.calendar_month),
-            title: const Text('Escolher data'),
+            title: Text(tr('Escolher data')),
             onTap: () => Navigator.pop(context, const _MessageMarkDateChoice()),
           ),
         ],
@@ -60,7 +61,7 @@ Future<void> createCalendarMarksForMessages(
 
   DateTime? commonDate;
   if (dateChoice.useToday) {
-    // Sem date picker: todas as mensagens selecionadas são marcadas
+    // Sem date picker: todas as anotações selecionadas são marcadas
     // hoje, e o editor já abre com a data de hoje.
     commonDate = CalendarMark.dateOnly(DateTime.now());
   } else if (!dateChoice.useMessageDate) {
@@ -105,8 +106,8 @@ Future<void> createCalendarMarksForMessages(
         SnackBar(
           content: Text(
             created.length == 1
-                ? 'Marcação criada.'
-                : '${created.length} marcações criadas.',
+                ? tr('Marcação criada.')
+                : tr('${created.length} marcações criadas.'),
           ),
           duration: const Duration(seconds: 5),
           dismissDirection: DismissDirection.horizontal,
@@ -114,11 +115,11 @@ Future<void> createCalendarMarksForMessages(
       );
     }
   } catch (error) {
-    debugPrint('Erro ao criar marcação de mensagem: $error');
+    debugPrint(tr('Erro ao criar marcação de anotação: $error'));
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Não foi possível criar a marcação.'),
+        SnackBar(
+          content: Text(tr('Não foi possível criar a marcação.')),
           duration: Duration(seconds: 5),
           dismissDirection: DismissDirection.horizontal,
         ),
@@ -225,10 +226,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
       await ref
           .read(calendarRepositoryProvider)
           .create(result.draft, reminderOffsets: result.reminderOffsets);
-      if (mounted) _showSnack('Marcação criada.');
+      if (mounted) _showSnack(tr('Marcação criada.'));
     } catch (error) {
-      debugPrint('Erro ao criar marcação avulsa: $error');
-      if (mounted) _showSnack('Não foi possível criar a marcação.');
+      debugPrint(tr('Erro ao criar marcação avulsa: $error'));
+      if (mounted) _showSnack(tr('Não foi possível criar a marcação.'));
     }
   }
 
@@ -238,7 +239,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     try {
       final mark = await calendar.byId(occurrence.mark.id);
       if (!mounted || mark == null) {
-        if (mounted) _showSnack('Esta marcação não existe mais.');
+        if (mounted) _showSnack(tr('Esta marcação não existe mais.'));
         return;
       }
 
@@ -247,7 +248,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
       if (mark.conversationId != null && mark.messageId != null) {
         conversation = await conversationRepo.getById(mark.conversationId!);
         if (conversation == null) {
-          if (mounted) _showSnack('A conversa desta marcação não existe mais.');
+          if (mounted) _showSnack(tr('A nota desta marcação não existe mais.'));
           return;
         }
         if (!mounted) return;
@@ -270,7 +271,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
           mark.messageId!,
         ])).firstOrNull;
         if (message == null) {
-          if (mounted) _showSnack('A mensagem desta marcação não existe mais.');
+          if (mounted) _showSnack(tr('A anotação desta marcação não existe mais.'));
           return;
         }
       }
@@ -316,8 +317,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         _protectedDetailsConversationId = null;
       }
     } catch (error) {
-      debugPrint('Erro ao abrir marcação: $error');
-      if (mounted) _showSnack('Não foi possível abrir a marcação.');
+      debugPrint(tr('Erro ao abrir marcação: $error'));
+      if (mounted) _showSnack(tr('Não foi possível abrir a marcação.'));
     }
   }
 
@@ -325,49 +326,49 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
       showDialog<OccurrenceChangeScope>(
         context: context,
         builder: (context) => SimpleDialog(
-          title: Text(deleting ? 'Excluir recorrência' : 'Editar recorrência'),
+          title: Text(deleting ? tr('Excluir recorrência') : tr('Editar recorrência')),
           children: [
             // ITEM 5 — ícone identificador em cada opção.
             SimpleDialogOption(
               onPressed: () =>
                   Navigator.pop(context, OccurrenceChangeScope.thisOccurrence),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(Icons.event_outlined),
                   SizedBox(width: 12),
-                  Text('Só esta ocorrência'),
+                  Text(tr('Só esta ocorrência')),
                 ],
               ),
             ),
             SimpleDialogOption(
               onPressed: () =>
                   Navigator.pop(context, OccurrenceChangeScope.thisAndFuture),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(Icons.event_repeat_outlined),
                   SizedBox(width: 12),
-                  Text('Esta e as próximas'),
+                  Text(tr('Esta e as próximas')),
                 ],
               ),
             ),
             SimpleDialogOption(
               onPressed: () =>
                   Navigator.pop(context, OccurrenceChangeScope.all),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(Icons.event_repeat),
                   SizedBox(width: 12),
-                  Text('Todas'),
+                  Text(tr('Todas')),
                 ],
               ),
             ),
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(Icons.close),
                   SizedBox(width: 12),
-                  Text('Cancelar'),
+                  Text(tr('Cancelar')),
                 ],
               ),
             ),
@@ -404,10 +405,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         draft: result.draft,
         reminderOffsets: result.reminderOffsets,
       );
-      if (mounted) _showSnack('Marcação atualizada.');
+      if (mounted) _showSnack(tr('Marcação atualizada.'));
     } catch (error) {
-      debugPrint('Erro ao editar marcação: $error');
-      if (mounted) _showSnack('Não foi possível editar a marcação.');
+      debugPrint(tr('Erro ao editar marcação: $error'));
+      if (mounted) _showSnack(tr('Não foi possível editar a marcação.'));
     }
   }
 
@@ -423,16 +424,16 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Excluir marcação?'),
-        content: const Text('Esta ação não pode ser desfeita.'),
+        title: Text(tr('Excluir marcação?')),
+        content: Text(tr('Esta ação não pode ser desfeita.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
+            child: Text(tr('Excluir')),
           ),
         ],
       ),
@@ -446,10 +447,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
             occurrence: occurrence.date,
             scope: scope,
           );
-      if (mounted) _showSnack('Marcação excluída.');
+      if (mounted) _showSnack(tr('Marcação excluída.'));
     } catch (error) {
-      debugPrint('Erro ao excluir marcação: $error');
-      if (mounted) _showSnack('Não foi possível excluir a marcação.');
+      debugPrint(tr('Erro ao excluir marcação: $error'));
+      if (mounted) _showSnack(tr('Não foi possível excluir a marcação.'));
     }
   }
 
@@ -499,10 +500,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.isTab,
-        title: const Text('Calendário'),
+        title: Text(tr('Calendário')),
         actions: [
           IconButton(
-            tooltip: 'Configurações de lembretes',
+            tooltip: tr('Configurações de lembretes'),
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => Navigator.push(
               context,
@@ -515,21 +516,21 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         heroTag: null,
         onPressed: _createStandalone,
         icon: const Icon(Icons.add),
-        label: const Text('Nova marcação'),
+        label: Text(tr('Nova marcação')),
       ),
       body: marksAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) {
-          debugPrint('Falha ao carregar marcações: $error');
+          debugPrint(tr('Falha ao carregar marcações: $error'));
           return AppStateView(
             icon: Icons.event_busy_outlined,
-            title: 'Não foi possível carregar o calendário',
-            message: 'Tente novamente.',
+            title: tr('Não foi possível carregar o calendário'),
+            message: tr('Tente novamente.'),
             isError: true,
             action: FilledButton.tonalIcon(
               onPressed: () => ref.invalidate(calendarMarksProvider),
               icon: const Icon(Icons.refresh),
-              label: const Text('Tentar novamente'),
+              label: Text(tr('Tentar novamente')),
             ),
           );
         },
@@ -549,7 +550,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                 lastDay: DateTime(2200),
                 focusedDay: _focusedDay,
                 calendarFormat: CalendarFormat.month,
-                availableCalendarFormats: const {CalendarFormat.month: 'Mês'},
+                availableCalendarFormats: {CalendarFormat.month: tr('Mês')},
                 selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
                 eventLoader: (day) => _occurrencesFor(marks, day),
                 onDaySelected: (selected, focused) => setState(() {
@@ -614,12 +615,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         }
       }
       if (mark == null) {
-        _showSnack('Esta marcação não existe mais.');
+        _showSnack(tr('Esta marcação não existe mais.'));
         return;
       }
       final occurrence = occurrencesBetween(mark, date, date).firstOrNull;
       if (occurrence == null) {
-        _showSnack('Esta ocorrência não está mais disponível.');
+        _showSnack(tr('Esta ocorrência não está mais disponível.'));
         return;
       }
       setState(() {
@@ -640,9 +641,9 @@ class _DayMarkList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (occurrences.isEmpty) {
-      return const AppStateView(
+      return AppStateView(
         icon: Icons.event_note_outlined,
-        title: 'Nenhuma marcação neste dia',
+        title: tr('Nenhuma marcação neste dia'),
       );
     }
     return ListView.builder(
@@ -715,19 +716,19 @@ class _CalendarMarkTitleState extends ConsumerState<_CalendarMarkTitle> {
     final conversationId = mark.conversationId;
     final messageId = mark.messageId;
     if (conversationId == null || messageId == null) {
-      return mark.title ?? 'Marcação';
+      return mark.title ?? tr('Marcação');
     }
 
     final repository = ref.read(conversationRepositoryProvider);
     final conversation = await repository.getById(conversationId);
-    if (conversation == null) return 'Mensagem indisponível';
+    if (conversation == null) return tr('Anotação indisponível');
     if (conversation.protegidoPorSenha &&
         !repository.isUnlocked(conversation.id)) {
-      return 'Conteúdo protegido';
+      return tr('Conteúdo protegido');
     }
 
     final messages = await repository.getMessagesByIds([messageId]);
-    if (messages.isEmpty) return 'Mensagem indisponível';
+    if (messages.isEmpty) return tr('Anotação indisponível');
     return calendarMessageTitle(messages.first);
   }
 
@@ -736,8 +737,8 @@ class _CalendarMarkTitleState extends ConsumerState<_CalendarMarkTitle> {
     future: _future,
     builder: (context, snapshot) {
       final title = snapshot.hasError
-          ? 'Mensagem indisponível'
-          : snapshot.data ?? 'Carregando mensagem...';
+          ? tr('Anotação indisponível')
+          : snapshot.data ?? tr('Carregando anotação...');
       return Text(
         truncateCalendarPreview(title),
         maxLines: 1,
@@ -783,13 +784,13 @@ class _ConversationLabelState extends ConsumerState<_ConversationLabel> {
     future: _future,
     builder: (context, snapshot) {
       final conversation = snapshot.data;
-      if (snapshot.hasError) return const Text('Conversa indisponível');
+      if (snapshot.hasError) return Text(tr('Nota indisponível'));
       if (conversation == null) {
-        return const Text('Carregando conversa...');
+        return Text(tr('Carregando nota...'));
       }
       return Text(
         conversation.protegidoPorSenha
-            ? '${conversation.titulo} · Conteúdo protegido'
+            ? tr('${conversation.titulo} · Conteúdo protegido')
             : conversation.titulo,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -831,7 +832,7 @@ class _CalendarMarkDetailsDialog extends StatelessWidget {
           );
     return AlertDialog(
       title: Text(
-        mark.title ?? (message == null ? 'Marcação' : 'Marcação de mensagem'),
+        mark.title ?? (message == null ? tr('Marcação') : tr('Marcação de anotação')),
       ),
       content: SingleChildScrollView(
         child: Column(
@@ -841,12 +842,12 @@ class _CalendarMarkDetailsDialog extends StatelessWidget {
             Text(time == null ? date : '$date · $time'),
             if (conversation != null) ...[
               const SizedBox(height: 8),
-              Text('Conversa: ${conversation!.titulo}'),
+              Text('${tr('Nota')}: ${conversation!.titulo}'),
             ],
             if (message != null) ...[
               const SizedBox(height: 8),
-              // Sprint 22 (RF26): conteúdo completo da mensagem no
-              // pop-up, pelo widget reutilizável. A mensagem só chega
+              // Sprint 22 (RF26): conteúdo completo da anotação no
+              // pop-up, pelo widget reutilizável. A anotação só chega
               // aqui após o desbloqueio (invariante 58).
               MessageContentView(message: message!),
             ],
@@ -858,17 +859,17 @@ class _CalendarMarkDetailsDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton(onPressed: onDelete, child: const Text('Excluir')),
-        TextButton(onPressed: onEdit, child: const Text('Editar')),
+        TextButton(onPressed: onDelete, child: Text(tr('Excluir'))),
+        TextButton(onPressed: onEdit, child: Text(tr('Editar'))),
         if (onOpenMessage != null)
           FilledButton(
             onPressed: onOpenMessage,
-            child: const Text('Ir para a mensagem'),
+            child: Text(tr('Ir para a anotação')),
           ),
         if (onOpenMessage == null)
           FilledButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Fechar'),
+            child: Text(tr('Fechar')),
           ),
       ],
     );

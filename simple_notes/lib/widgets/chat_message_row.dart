@@ -6,7 +6,7 @@ import 'highlighted_text.dart';
 import 'message_bubble.dart';
 import 'notebook_entry.dart';
 
-/// Linha da lista da conversa (Sprint 21 — RF25), extraída do
+/// Linha da lista da nota (Sprint 21 — RF25), extraída do
 /// `ChatScreen` sem mudança de comportamento.
 ///
 /// Reúne os gestos por item (toque, long-press para mover, swipe de
@@ -22,13 +22,13 @@ class ChatMessageRow extends StatelessWidget {
   final Tag? tag;
   final SearchHighlight? highlight;
 
-  /// Modo seleção ativo na conversa.
+  /// Modo seleção ativo na nota.
   final bool selecting;
 
-  /// Esta mensagem está marcada na seleção.
+  /// Esta anotação está marcada na seleção.
   final bool selected;
 
-  /// Esta mensagem é o alvo atual da busca por palavra.
+  /// Esta anotação é o alvo atual da busca por palavra.
   final bool highlighted;
 
   /// Linha sendo arrastada no modo mover (fica esmaecida).
@@ -38,10 +38,10 @@ class ChatMessageRow extends StatelessWidget {
   /// não selecionados).
   final bool canDrag;
 
-  /// Modo Caderno ativo (resolução conversa > global > Padrão).
+  /// Modo Caderno ativo (resolução nota > global > Padrão).
   final bool notebook;
 
-  /// Ocultar o nome de foto, vídeo, folha e áudio (conversa > global).
+  /// Ocultar o nome de foto, vídeo, folha e áudio (nota > global).
   final bool hideMediaName;
 
   /// Mídia em miniatura (configuração global): ligado, foto e vídeo
@@ -49,7 +49,7 @@ class ChatMessageRow extends StatelessWidget {
   /// para os dois modos de visualização.
   final bool mediaThumbnail;
 
-  /// Esta mensagem é alvo de soltar num envelope durante o mover.
+  /// Esta anotação é alvo de soltar num envelope durante o mover.
   final bool moveTarget;
   final GlobalKey? hitTargetKey;
   final bool calendarMarked;
@@ -61,11 +61,11 @@ class ChatMessageRow extends StatelessWidget {
   /// ou abrir o anexo. `null` em seleção.
   final VoidCallback? onContentTap;
 
-  /// Edição inline em andamento nesta mensagem (controller do
+  /// Edição inline em andamento nesta anotação (controller do
   /// `ChatScreen`): desliga o swipe e o arrastar (o gesto não pode
   /// disputar com o campo de texto) e faz o balão/linha virar o
   /// campo editável no lugar. As opções Cancelar/Salvar ficam na
-  /// barra de edição, no lugar do campo de nova mensagem.
+  /// barra de edição, no lugar do campo de nova anotação.
   final TextEditingController? editController;
 
   /// Salvamento da edição em andamento: trava o campo do balão/linha.

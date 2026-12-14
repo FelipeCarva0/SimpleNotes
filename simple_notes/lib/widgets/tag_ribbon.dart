@@ -3,10 +3,10 @@ import '../models/tag.dart';
 import '../utils/format.dart';
 import '../utils/tag_colors.dart';
 
-/// Faixa que passa por trás da mensagem, ocupando toda a largura da linha.
+/// Faixa que passa por trás da anotação, ocupando toda a largura da linha.
 ///
 /// Canto esquerdo: título da Tag (se houver) e, logo abaixo, a data da
-/// mensagem em letra pequena. Sem Tag, a faixa não tem fundo colorido e o
+/// anotação em letra pequena. Sem Tag, a faixa não tem fundo colorido e o
 /// título fica vazio, mas a data permanece na MESMA posição (padronização).
 class TagRibbon extends StatelessWidget {
   final DateTime date;

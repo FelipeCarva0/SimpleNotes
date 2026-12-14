@@ -61,14 +61,14 @@ final conversationSummariesProvider = StreamProvider<List<ConversationSummary>>(
 );
 
 /// autoDispose: descarta o cache ao sair da tela de chat, garantindo que
-/// reabrir a Conversa sempre busca o estado mais recente do banco.
+/// reabrir a Nota sempre busca o estado mais recente do banco.
 final conversationByIdProvider = FutureProvider.autoDispose
     .family<Conversation?, String>((ref, id) {
       return ref.watch(conversationRepositoryProvider).getById(id);
     });
 
-/// Mensagens de uma Conversa (RF02, RF03), ordenadas por `position` — usado
-/// pela `ChatScreen` a partir da Sprint 1. `.family` porque cada Conversa
+/// Anotações de uma Nota (RF02, RF03), ordenadas por `position` — usado
+/// pela `ChatScreen` a partir da Sprint 1. `.family` porque cada Nota
 /// tem seu próprio stream; sem `autoDispose` porque o widget que o observa
 /// (`ChatScreen`) já está com escopo de vida igual ao da tela.
 final messagesStreamProvider = StreamProvider.family<List<Message>, String>((

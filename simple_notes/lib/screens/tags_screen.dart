@@ -6,9 +6,10 @@ import '../utils/tag_colors.dart';
 import '../widgets/tag_chip.dart';
 import '../widgets/tag_editor_dialog.dart';
 import '../widgets/app_state_view.dart';
+import '../l10n/translations.dart';
 
 /// RF04 — gerenciamento global de Tags: criar, renomear, trocar cor e
-/// excluir. Excluir só remove a Tag; as mensagens permanecem.
+/// excluir. Excluir só remove a Tag; as anotações permanecem.
 class TagsScreen extends ConsumerWidget {
   final String conversationId;
   const TagsScreen({super.key, required this.conversationId});
@@ -21,22 +22,22 @@ class TagsScreen extends ConsumerWidget {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Excluir tag?'),
+        title: Text(tr('Excluir tag?')),
         content: Text(
           count == 0
-              ? 'A tag "${tag.nome}" não está em nenhuma mensagem.'
-              : 'A tag "${tag.nome}" será removida de $count '
-                    '${count == 1 ? 'mensagem' : 'mensagens'}. '
-                    'As mensagens permanecem, apenas perdem a tag.',
+              ? tr('A tag "${tag.nome}" não está em nenhuma anotação.')
+              : '${tr('A tag "${tag.nome}" será removida de $count ')}'
+                    '${count == 1 ? tr('anotação') : tr('anotações')}. '
+                    '${tr('As anotações permanecem, apenas perdem a tag.')}',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: Text(tr('Cancelar')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
+            child: Text(tr('Excluir')),
           ),
         ],
       ),
@@ -60,14 +61,14 @@ class TagsScreen extends ConsumerWidget {
           debugPrint('Falha ao carregar tags: $error');
           return AppStateView(
             icon: Icons.cloud_off_outlined,
-            title: 'Não foi possível carregar as tags',
-            message: 'Tente novamente.',
+            title: tr('Não foi possível carregar as tags'),
+            message: tr('Tente novamente.'),
             isError: true,
             action: FilledButton.tonalIcon(
               onPressed: () =>
                   ref.invalidate(tagsStreamProvider(conversationId)),
               icon: const Icon(Icons.refresh),
-              label: const Text('Tentar novamente'),
+              label: Text(tr('Tentar novamente')),
             ),
           );
         },
@@ -75,13 +76,13 @@ class TagsScreen extends ConsumerWidget {
           if (tags.isEmpty) {
             return AppStateView(
               icon: Icons.label_outline,
-              title: 'Nenhuma tag ainda',
-              message: 'Crie tags para organizar suas mensagens.',
+              title: tr('Nenhuma tag ainda'),
+              message: tr('Crie tags para organizar suas anotações.'),
               action: FilledButton.icon(
                 onPressed: () =>
                     showCreateTagDialog(context, ref, conversationId),
                 icon: const Icon(Icons.add),
-                label: const Text('Criar tag'),
+                label: Text(tr('Criar tag')),
               ),
             );
           }
@@ -104,8 +105,8 @@ class TagsScreen extends ConsumerWidget {
                 ),
                 subtitle: Text(
                   used == 0
-                      ? 'Sem mensagens'
-                      : '$used ${used == 1 ? 'mensagem' : 'mensagens'}',
+                      ? tr('Sem anotações')
+                      : '$used ${used == 1 ? tr('anotação') : tr('anotações')}',
                 ),
                 onTap: () => showEditTagDialog(context, ref, tag),
                 trailing: Row(
@@ -113,12 +114,12 @@ class TagsScreen extends ConsumerWidget {
                   children: [
                     IconButton(
                       icon: const Icon(Icons.edit_outlined),
-                      tooltip: 'Editar',
+                      tooltip: tr('Editar'),
                       onPressed: () => showEditTagDialog(context, ref, tag),
                     ),
                     IconButton(
                       icon: const Icon(Icons.delete_outline),
-                      tooltip: 'Excluir',
+                      tooltip: tr('Excluir'),
                       onPressed: () => _delete(context, ref, tag),
                     ),
                   ],
@@ -131,7 +132,7 @@ class TagsScreen extends ConsumerWidget {
       floatingActionButton: FloatingActionButton(
         heroTag: null,
         onPressed: () => showCreateTagDialog(context, ref, conversationId),
-        tooltip: 'Nova tag',
+        tooltip: tr('Nova tag'),
         child: const Icon(Icons.add),
       ),
     );

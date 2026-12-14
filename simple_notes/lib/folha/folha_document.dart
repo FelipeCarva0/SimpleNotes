@@ -16,8 +16,8 @@ import 'package:archive/archive.dart';
 /// - `images/`: arquivos de imagem embutidos (copiados, nunca
 ///   referenciados — Sprint 24).
 ///
-/// O arquivo é salvo via `MediaStorage` com caminho relativo e a mensagem
-/// é criada via `appendMessages` (metadados cifrados em conversa
+/// O arquivo é salvo via `MediaStorage` com caminho relativo e a anotação
+/// é criada via `appendMessages` (metadados cifrados em nota
 /// protegida; bytes em claro, como no D7 — invariante 68).
 
 /// MIME guardado em `Messages.arquivoMimeType` para folhas.
@@ -606,7 +606,7 @@ Uint8List encodeFolhaFile(
 /// Tetos de leitura de um `.folha` vindo de fora (compartilhamento,
 /// restauração): sem eles, um ZIP malicioso descomprimia sem limite
 /// para a memória — e a miniatura dispara essa leitura só de exibir a
-/// mensagem. Os valores são generosos para qualquer folha real.
+/// anotação. Os valores são generosos para qualquer folha real.
 const _maxFolhaFileBytes = 64 * 1024 * 1024;
 const _maxFolhaEntries = 512;
 const _maxFolhaManifestBytes = 16 * 1024 * 1024;

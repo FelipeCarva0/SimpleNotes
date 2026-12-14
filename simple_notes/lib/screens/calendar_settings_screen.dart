@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/notification_providers.dart';
 import '../services/notification_scheduler.dart';
 import '../providers/security_providers.dart';
+import '../l10n/translations.dart';
 
 class CalendarSettingsScreen extends ConsumerStatefulWidget {
   const CalendarSettingsScreen({super.key});
@@ -55,11 +56,11 @@ class _CalendarSettingsScreenState
     try {
       await ref.read(appLockShieldProvider).run(action);
     } catch (error, stackTrace) {
-      debugPrint('Erro nas configurações de lembretes: $error\n$stackTrace');
+      debugPrint(tr('Erro nas configurações de lembretes: $error\n$stackTrace'));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Não foi possível atualizar as configurações.'),
+          SnackBar(
+            content: Text(tr('Não foi possível atualizar as configurações.')),
           ),
         );
       }
@@ -91,7 +92,7 @@ class _CalendarSettingsScreenState
   String _permissionLabel(bool? enabled) => switch (enabled) {
     true => 'Ativadas',
     false => 'Desativadas',
-    null => 'Indisponível nesta plataforma',
+    null => tr('Indisponível nesta plataforma'),
   };
 
   @override
@@ -103,15 +104,15 @@ class _CalendarSettingsScreenState
     );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Lembretes do calendário')),
+      appBar: AppBar(title: Text(tr('Lembretes do calendário'))),
       body: ListView(
         children: [
           ListTile(
             // ITEM 5 — ícone em todo item de escolha.
             leading: const Icon(Icons.schedule_outlined),
-            title: const Text('Horário padrão'),
-            subtitle: const Text(
-              'Usado quando a marcação não tem horário definido.',
+            title: Text(tr('Horário padrão')),
+            subtitle: Text(
+              tr('Usado quando a marcação não tem horário definido.'),
             ),
             trailing: Text(
               MaterialLocalizations.of(context).formatTimeOfDay(defaultTime),
@@ -122,10 +123,10 @@ class _CalendarSettingsScreenState
             future: _enabledFuture,
             builder: (context, snapshot) => ListTile(
               leading: const Icon(Icons.notifications_outlined),
-              title: const Text('Permissão de notificações'),
+              title: Text(tr('Permissão de notificações')),
               subtitle: Text(
                 snapshot.hasError
-                    ? 'Não foi possível consultar a permissão.'
+                    ? tr('Não foi possível consultar a permissão.')
                     : _permissionLabel(snapshot.data),
               ),
             ),
@@ -134,27 +135,27 @@ class _CalendarSettingsScreenState
             future: _exactFuture,
             builder: (context, snapshot) => ListTile(
               leading: const Icon(Icons.alarm_outlined),
-              title: const Text('Alarmes exatos'),
+              title: Text(tr('Alarmes exatos')),
               subtitle: Text(
                 snapshot.hasError
-                    ? 'Não foi possível consultar a permissão.'
+                    ? tr('Não foi possível consultar a permissão.')
                     : _permissionLabel(snapshot.data),
               ),
             ),
           ),
           ListTile(
             leading: const Icon(Icons.notifications_active_outlined),
-            title: const Text('Solicitar permissões'),
+            title: Text(tr('Solicitar permissões')),
             onTap: _busy ? null : _requestPermissions,
           ),
           ListTile(
             leading: const Icon(Icons.settings_outlined),
-            title: const Text('Abrir configurações do sistema'),
+            title: Text(tr('Abrir configurações do sistema')),
             onTap: _busy ? null : _openSystemSettings,
           ),
           ListTile(
             leading: const Icon(Icons.sync),
-            title: const Text('Reagendar lembretes'),
+            title: Text(tr('Reagendar lembretes')),
             subtitle: Text(
               '${scheduler.pendingCount} alarmes agendados '
               '(limite ${NotificationScheduler.maxScheduledNotifications})',
@@ -170,11 +171,11 @@ class _CalendarSettingsScreenState
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.all(16),
             child: Text(
-              'Os lembretes são agendados para os próximos 90 dias. Abra o '
-              'aplicativo periodicamente para estender esse período.',
+              tr('Os lembretes são agendados para os próximos 90 dias. Abra o ') +
+              tr('aplicativo periodicamente para estender esse período.'),
             ),
           ),
         ],

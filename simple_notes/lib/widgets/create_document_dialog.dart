@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/translations.dart';
 
 class CreateDocumentRequest {
   final String name;
@@ -58,9 +59,9 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
     ).hasMatch(extension);
 
     setState(() {
-      _nameError = invalidName ? 'Informe um nome de arquivo válido.' : null;
+      _nameError = invalidName ? tr('Informe um nome de arquivo válido.') : null;
       _extensionError = invalidExtension
-          ? 'Use de 1 a 16 letras, números, _ ou -.'
+          ? tr('Use de 1 a 16 letras, números, _ ou -.')
           : null;
     });
     if (invalidName || invalidExtension) return;
@@ -78,15 +79,15 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Criar documento'),
+      title: Text(tr('Criar documento')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Crie um arquivo de texto UTF-8 com a extensão escolhida. '
-              'Você poderá editá-lo depois.',
+            Text(
+              tr('Crie um arquivo de texto UTF-8 com a extensão escolhida. ') +
+              tr('Você poderá editá-lo depois.'),
             ),
             const SizedBox(height: 16),
             TextField(
@@ -96,7 +97,7 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
               maxLength: 100,
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(
-                labelText: 'Nome (sem extensão)',
+                labelText: tr('Nome (sem extensão)'),
                 hintText: 'minhas-anotacoes',
                 errorText: _nameError,
                 border: const OutlineInputBorder(),
@@ -112,7 +113,7 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
               maxLength: 16,
               textCapitalization: TextCapitalization.none,
               decoration: InputDecoration(
-                labelText: 'Extensão',
+                labelText: tr('Extensão'),
                 prefixText: '.',
                 hintText: 'md',
                 errorText: _extensionError,
@@ -132,9 +133,9 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
               maxLines: 7,
               keyboardType: TextInputType.multiline,
               textAlignVertical: TextAlignVertical.top,
-              decoration: const InputDecoration(
-                labelText: 'Conteúdo inicial (opcional)',
-                hintText: 'Escreva o conteúdo do documento',
+              decoration: InputDecoration(
+                labelText: tr('Conteúdo inicial (opcional)'),
+                hintText: tr('Escreva o conteúdo do documento'),
                 border: OutlineInputBorder(),
                 alignLabelWithHint: true,
               ),
@@ -145,9 +146,9 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
-        FilledButton(onPressed: _create, child: const Text('Criar e anexar')),
+        FilledButton(onPressed: _create, child: Text(tr('Criar e anexar'))),
       ],
     );
   }

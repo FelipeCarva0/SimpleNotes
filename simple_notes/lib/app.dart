@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'l10n/app_strings.dart';
 import 'providers/settings_provider.dart';
 import 'repositories/settings_repository.dart';
 import 'theme/app_theme.dart';
@@ -11,12 +12,13 @@ import 'widgets/open_with_gate.dart';
 import 'widgets/calendar_notification_gate.dart';
 import 'screens/main_shell.dart';
 
-class ArquivoApp extends ConsumerWidget {
-  const ArquivoApp({super.key});
+class EnveloNotesApp extends ConsumerWidget {
+  const EnveloNotesApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
+    AppStrings.currentEnglish = AppStrings.of(settings.language).english;
     final palette = AppTheme
         .palettes[settings.paletteIndex.clamp(0, AppTheme.palettes.length - 1)];
     final customPalette = settings.customPaletteColor == null
@@ -28,19 +30,25 @@ class ArquivoApp extends ConsumerWidget {
         ? ThemeMode.dark
         : ThemeMode.system;
     return MaterialApp(
-      title: 'Arquivo',
-      locale: const Locale('pt', 'BR'),
+      title: 'Envelo Notes',
+      locale: switch (settings.language) {
+        AppLanguage.portugues => const Locale('pt', 'BR'),
+        AppLanguage.english => const Locale('en', 'US'),
+        AppLanguage.system => null,
+      },
       supportedLocales: const [Locale('pt', 'BR'), Locale('en', 'US')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: AppTheme.lightFor(
         style: settings.appStyle,
         palette: palette,
         customPalette: customPalette,
+        customStyle: settings.activeCustomStyle,
       ),
       darkTheme: AppTheme.darkFor(
         style: settings.appStyle,
         palette: palette,
         customPalette: customPalette,
+        customStyle: settings.activeCustomStyle,
         amoled: settings.amoled,
       ),
       themeMode: themeMode,

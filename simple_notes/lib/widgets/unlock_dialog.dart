@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/translations.dart';
 
 /// Sprint 8 — diálogo de senha com contrato **rico** (não só a string).
 ///
@@ -9,9 +10,9 @@ import 'package:flutter/material.dart';
 ///
 /// Regras:
 /// - "Desbloquear com biometria" aparece se `hasBiometricEnrollment`.
-/// - "Configurar biometria nesta conversa" aparece se
+/// - "Configurar biometria nesta nota" aparece se
 ///   `biometricAvailable && !hasBiometricEnrollment && allowSetupBiometric`.
-/// - Os dois **não** coexistem (uma conversa ou tem ou não tem enrolamento).
+/// - Os dois **não** coexistem (uma nota ou tem ou não tem enrolamento).
 sealed class PasswordUnlockResult {
   const PasswordUnlockResult();
 }
@@ -79,7 +80,7 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
   void _submit() {
     final value = _controller.text;
     if (value.isEmpty) {
-      setState(() => _error = 'Digite a senha.');
+      setState(() => _error = tr('Digite a senha.'));
       return;
     }
     Navigator.pop(context, PasswordUnlockResultPassword(value));
@@ -118,7 +119,7 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Esta conversa está protegida por senha.'),
+          Text(tr('Esta nota está protegida por senha.')),
           const SizedBox(height: 12),
           TextField(
             controller: _controller,
@@ -126,13 +127,13 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
             obscureText: _obscure,
             textInputAction: TextInputAction.done,
             decoration: InputDecoration(
-              labelText: 'Senha',
+              labelText: tr('Senha'),
               border: const OutlineInputBorder(),
               errorText: _error,
               suffixIcon: IconButton(
                 icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
                 onPressed: () => setState(() => _obscure = !_obscure),
-                tooltip: _obscure ? 'Mostrar senha' : 'Ocultar senha',
+                tooltip: _obscure ? tr('Mostrar senha') : tr('Ocultar senha'),
               ),
             ),
             onChanged: (_) {
@@ -147,13 +148,13 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
             if (_showBiometricLink)
               TextButton.icon(
                 icon: const Icon(Icons.fingerprint),
-                label: const Text('Desbloquear com biometria'),
+                label: Text(tr('Desbloquear com biometria')),
                 onPressed: _useBiometric,
               ),
             if (_showSetupLink)
               TextButton.icon(
                 icon: const Icon(Icons.fingerprint),
-                label: const Text('Configurar biometria nesta conversa'),
+                label: Text(tr('Configurar biometria nesta nota')),
                 onPressed: _setupBiometric,
               ),
           ],
@@ -162,11 +163,11 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Desbloquear'),
+          child: Text(tr('Desbloquear')),
         ),
       ],
     );

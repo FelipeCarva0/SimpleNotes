@@ -5,6 +5,7 @@ import '../providers/tag_providers.dart';
 import '../repositories/tag_repository.dart';
 import '../utils/tag_colors.dart';
 import 'color_wheel.dart';
+import '../l10n/translations.dart';
 
 /// Cria uma Tag (nome + cor da paleta). Se o nome normalizado já existir,
 /// devolve a Tag existente. Retorna null se o usuário cancelar.
@@ -19,7 +20,7 @@ Future<Tag?> showCreateTagDialog(
   final saved = await showDialog<bool>(
     context: context,
     builder: (_) => _TagEditorDialog(
-      title: 'Nova tag',
+      title: tr('Nova tag'),
       onSave: (nome, cor) async {
         try {
           created = await repo.createOrGet(
@@ -39,7 +40,7 @@ Future<Tag?> showCreateTagDialog(
 
   return saved == true ? created : null;
 }
-/// Edita nome e/ou cor de uma Tag, valendo para TODAS as mensagens que a
+/// Edita nome e/ou cor de uma Tag, valendo para TODAS as anotações que a
 /// usam. Retorna true se salvou.
 Future<bool> showEditTagDialog(
   BuildContext context,
@@ -51,9 +52,9 @@ Future<bool> showEditTagDialog(
   final saved = await showDialog<bool>(
     context: context,
     builder: (_) => _TagEditorDialog(
-      title: 'Configurar tag',
+      title: tr('Configurar tag'),
       initial: tag,
-      helper: 'A alteração vale para todas as mensagens desta conversa com esta tag.',
+      helper: tr('A alteração vale para todas as anotações desta nota com esta tag.'),
       onSave: (nome, cor) async {
         try {
           await repo.update(tag.id, nome: nome, cor: cor);
@@ -120,7 +121,7 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
   Future<void> _save() async {
     final nome = TagRepository.normalizeName(_controller.text);
     if (nome.isEmpty) {
-      setState(() => _error = 'Informe um nome.');
+      setState(() => _error = tr('Informe um nome.'));
       return;
     }
 
@@ -134,7 +135,7 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
       error = await widget.onSave(nome, _cor);
     } catch (e) {
       debugPrint('Erro ao salvar tag: $e');
-      error = 'Não foi possível salvar a tag.';
+      error = tr('Não foi possível salvar a tag.');
     }
     if (!mounted) return;
 
@@ -164,8 +165,8 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
               maxLength: 30,
               textCapitalization: TextCapitalization.characters,
               decoration: InputDecoration(
-                labelText: 'Nome',
-                helperText: widget.helper ?? 'Salvo em maiúsculas',
+                labelText: tr('Nome'),
+                helperText: widget.helper ?? tr('Salvo em maiúsculas'),
                 helperMaxLines: 2,
                 errorText: _error,
                 counterText: '',
@@ -176,7 +177,7 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
               onSubmitted: (_) => _save(),
             ),
             const SizedBox(height: 16),
-            Text('Cor', style: Theme.of(context).textTheme.labelLarge),
+            Text(tr('Cor'), style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 8),
             Wrap(
               spacing: 10,
@@ -211,11 +212,11 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('Cancelar'),
+          child: Text(tr('Cancelar')),
         ),
         FilledButton(
           onPressed: _saving ? null : _save,
-          child: const Text('Salvar'),
+          child: Text(tr('Salvar')),
         ),
       ],
     );
@@ -314,7 +315,7 @@ class _CustomColorDot extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          const Text('Personalizada', style: TextStyle(fontSize: 10)),
+          Text(tr('Personalizada'), style: TextStyle(fontSize: 10)),
         ],
       ),
     );

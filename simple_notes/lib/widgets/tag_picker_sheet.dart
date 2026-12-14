@@ -7,8 +7,9 @@ import '../providers/tag_providers.dart';
 import '../utils/tag_colors.dart';
 import 'tag_chip.dart';
 import 'tag_editor_dialog.dart';
+import '../l10n/translations.dart';
 
-/// RF04 — sheet de tag de uma Mensagem: trocar para uma tag existente,
+/// RF04 — sheet de tag de uma Anotação: trocar para uma tag existente,
 /// criar uma nova, remover a tag, ou configurar a tag atual (global).
 ///
 /// [onManageTags] abre a tela "Gerenciar tags" (Etapa 3.5); se null, o link
@@ -35,7 +36,7 @@ class _TagPickerSheet extends ConsumerWidget {
 
   const _TagPickerSheet({required this.message, this.onManageTags});
 
-  /// Define (ou remove, com null) a tag da mensagem e fecha o sheet.
+  /// Define (ou remove, com null) a tag da anotação e fecha o sheet.
   Future<void> _assign(BuildContext context, WidgetRef ref, String? tagId) async {
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
@@ -64,7 +65,7 @@ class _TagPickerSheet extends ConsumerWidget {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
-          content: Text('Já existia a tag "${created.nome}"; ela foi reutilizada.'),
+          content: Text(tr('Já existia a tag "${created.nome}"; ela foi reutilizada.')),
         ));
     }
     await _assign(context, ref, created.id);
@@ -85,7 +86,7 @@ class _TagPickerSheet extends ConsumerWidget {
           ),
           error: (e, _) => Padding(
             padding: const EdgeInsets.all(16),
-            child: const Text('Não foi possível carregar as tags.'),
+            child: Text(tr('Não foi possível carregar as tags.')),
           ),
           data: (tags) => _content(context, ref, tags),
         ),
@@ -103,7 +104,7 @@ class _TagPickerSheet extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Text(
-            'Tag da mensagem',
+            tr('Tag da anotação'),
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
@@ -119,7 +120,7 @@ class _TagPickerSheet extends ConsumerWidget {
                 TextButton.icon(
                   onPressed: () => showEditTagDialog(context, ref, current),
                   icon: const Icon(Icons.tune, size: 18),
-                  label: const Text('Configurar tag'),
+                  label: Text(tr('Configurar tag')),
                 ),
               ],
             ),
@@ -130,9 +131,9 @@ class _TagPickerSheet extends ConsumerWidget {
         // Tags existentes.
         Flexible(
           child: tags.isEmpty
-              ? const Padding(
+              ? Padding(
                   padding: EdgeInsets.all(16),
-                  child: Text('Nenhuma tag ainda. Crie a primeira abaixo.'),
+                  child: Text(tr('Nenhuma tag ainda. Crie a primeira abaixo.')),
                 )
               : ListView(
                   shrinkWrap: true,
@@ -163,19 +164,19 @@ class _TagPickerSheet extends ConsumerWidget {
 
         ListTile(
           leading: const Icon(Icons.add),
-          title: const Text('Nova tag'),
+          title: Text(tr('Nova tag')),
           onTap: () => _newTag(context, ref, tags),
         ),
         if (current != null)
           ListTile(
             leading: const Icon(Icons.label_off_outlined),
-            title: const Text('Sem tag'),
+            title: Text(tr('Sem tag')),
             onTap: () => _assign(context, ref, null),
           ),
         if (onManageTags != null)
           ListTile(
             leading: const Icon(Icons.settings_outlined),
-            title: const Text('Gerenciar tags'),
+            title: Text(tr('Gerenciar tags')),
             onTap: () {
               Navigator.pop(context);
               onManageTags!();

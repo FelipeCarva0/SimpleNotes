@@ -20,7 +20,7 @@ class Conversations extends Table {
   DateTimeColumn get criadoEm => dateTime()();
   DateTimeColumn get atualizadoEm => dateTime()();
 
-  /// RF08 — trava o acesso à Conversa inteira (bloqueio/desbloqueio)
+  /// RF08 — trava o acesso à Nota inteira (bloqueio/desbloqueio)
   /// Cifra dados de texto,
   /// sem distinção de cifragem por tipo de conteúdo.
   BoolColumn get protegidoPorSenha =>
@@ -41,7 +41,7 @@ class Conversations extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-/// RF02/RF03 — Mensagem
+/// RF02/RF03 — Anotação
 /// Os campos `arquivo*` só são preenchidos para tipos de anexo.
 @DataClassName('MessageRow')
 class Messages extends Table {
@@ -53,7 +53,7 @@ class Messages extends Table {
     onDelete: KeyAction.cascade,
   )();
 
-  /// RF04 — no máximo uma Tag por Mensagem (nullable = sem tag).
+  /// RF04 — no máximo uma Tag por Anotação (nullable = sem tag).
   TextColumn get tagId =>
       text().nullable().references(Tags, #id, onDelete: KeyAction.setNull)();
 

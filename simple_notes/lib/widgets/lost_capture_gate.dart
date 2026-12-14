@@ -4,6 +4,7 @@ import '../providers/conversation_providers.dart';
 import '../screens/chat_screen.dart';
 import '../services/share_service.dart';
 import '../services/edit_draft_store.dart';
+import '../l10n/translations.dart';
 
 /// Ao abrir o app, recupera uma foto/vídeo cuja captura foi interrompida
 /// porque o Android encerrou o app enquanto a câmera estava aberta.
@@ -47,22 +48,22 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
         ref.read(conversationRepositoryProvider).existingMessageIds,
       );
     } catch (e) {
-      debugPrint('Falha na varredura de rascunhos de edição: $e');
+      debugPrint(tr('Falha na varredura de rascunhos de edição: $e'));
     }
   }
 
   Future<void> _recover() async {
-    // Bug 1 (Sprint 20): varredura na abertura do app. Conversas "Sem
+    // Bug 1 (Sprint 20): varredura na abertura do app. Notas "Sem
     // título" vazias que sobraram porque o processo morreu antes do
     // descarte ao voltar para a Home são descartadas aqui. Continua
-    // imediata (uma consulta só) para a conversa vazia não piscar na
+    // imediata (uma consulta só) para a nota vazia não piscar na
     // Home e sumir segundos depois.
     try {
       await ref
           .read(conversationRepositoryProvider)
           .discardAllEmptyAutoTitled();
     } catch (e) {
-      debugPrint('Falha na varredura de conversas sem título vazias: $e');
+      debugPrint(tr('Falha na varredura de notas sem título vazias: $e'));
     }
 
     final service = ref.read(attachmentServiceProvider);
@@ -79,7 +80,7 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
       if (picked == null) return; // usuário cancelou a câmera
 
       final conversation = await repo.getById(conversationId);
-      if (conversation == null) return; // conversa foi excluída
+      if (conversation == null) return; // nota foi excluída
 
       await repo.sendAttachment(
         conversationId: conversationId,

@@ -278,35 +278,56 @@ void main() {
       expect(group.groupValue, AppStyle.carvoak);
     });
 
-    testWidgets('escolher cor na roda grava a cor personalizada', (
-      tester,
-    ) async {
-      final fake = _FakeSettingsRepository(const AppSettings());
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            settingsRepositoryProvider.overrideWithValue(fake),
-          ],
-          child: const MaterialApp(home: SettingsScreen()),
-        ),
-      );
-      await _pumpFrames(tester);
+    testWidgets(
+      'paletas só no Padrão; no Personalizado, cor do botão pela roda '
+      'grava no estilo ativo',
+      (tester) async {
+        final fake = _FakeSettingsRepository(const AppSettings());
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsRepositoryProvider.overrideWithValue(fake),
+            ],
+            child: const MaterialApp(home: SettingsScreen()),
+          ),
+        );
+        await _pumpFrames(tester);
 
-      await tester.tap(find.byKey(const Key('custom_palette_color')));
-      await _pumpFrames(tester);
-      expect(find.text('Cor personalizada do tema'), findsOneWidget);
+        // Padrão: paletas visíveis, elementos do personalizado não.
+        expect(find.bySemanticsLabel('Paleta 1'), findsOneWidget);
+        expect(find.byKey(const Key('custom_element_botao')), findsNothing);
 
-      await _dragWheelToRed(tester);
-      expect(find.text('#FF0000'), findsOneWidget);
-      await tester.tap(find.text('Escolher'));
-      await _pumpFrames(tester);
+        await tester.tap(find.text('Personalizado'));
+        await _pumpFrames(tester);
 
-      expect(fake.saved.customPaletteColor, const Color(0xFFFF0000).toARGB32());
-      expect(
-        find.textContaining('Cor personalizada #FF0000'),
-        findsOneWidget,
-      );
-    });
+        // Personalizado: paletas somem, elementos aparecem e um
+        // estilo é criado e ativado.
+        expect(find.bySemanticsLabel('Paleta 1'), findsNothing);
+        expect(fake.saved.customStyles, hasLength(1));
+        expect(
+          fake.saved.activeCustomStyleId,
+          fake.saved.customStyles.first.id,
+        );
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('custom_element_botao')),
+          120,
+        );
+        await tester.tap(find.byKey(const Key('custom_element_botao')));
+        await _pumpFrames(tester);
+        expect(find.text('Botão'), findsWidgets);
+
+        await _dragWheelToRed(tester);
+        expect(find.text('#FF0000'), findsOneWidget);
+        await tester.tap(find.text('Escolher'));
+        await _pumpFrames(tester);
+
+        expect(
+          fake.saved.activeCustomStyle?.colors[CustomStyleElement.botao],
+          const Color(0xFFFF0000).toARGB32(),
+        );
+      },
+    );
 
     testWidgets('Personalizado preserva a cor personalizada já definida', (
       tester,
@@ -328,7 +349,10 @@ void main() {
       await _pumpFrames(tester);
 
       expect(fake.saved.appStyle, AppStyle.personalizado);
-      expect(fake.saved.customPaletteColor, const Color(0xFFFF0000).toARGB32());
+      expect(
+        fake.saved.activeCustomStyle?.colors[CustomStyleElement.botao],
+        const Color(0xFFFF0000).toARGB32(),
+      );
     });
   });
 }

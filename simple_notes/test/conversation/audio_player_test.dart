@@ -22,7 +22,7 @@ Future<void> _pumpFrames(WidgetTester tester, [int count = 20]) async {
 }
 
 void main() {
-  group('Áudio tocável na conversa', () {
+  group('Áudio tocável na nota', () {
     late Directory tempDir;
     late MediaStorage storage;
 

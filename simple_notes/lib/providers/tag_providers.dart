@@ -9,8 +9,8 @@ final tagRepositoryProvider = Provider<TagRepository>(
 );
 
 /// Todas as Tags, em ordem alfabética, atualizando ao vivo. A UI monta um
-/// `Map<String, Tag>` a partir dela para resolver a tag de cada mensagem.
-// autoDispose nos providers por conversa/envelope: sem isso, cada
+/// `Map<String, Tag>` a partir dela para resolver a tag de cada anotação.
+// autoDispose nos providers por nota/envelope: sem isso, cada
 // stream já assistido ficava vivo até o fim do processo e qualquer
 // escrita em messages reexecutava todas as consultas acumuladas.
 final tagsStreamProvider =
@@ -19,8 +19,8 @@ final tagsStreamProvider =
       ref.watch(tagRepositoryProvider).watchByConversation(conversationId),
 );
 
-/// Quantas mensagens usam cada Tag (tagId -> contagem), ao vivo.
-/// Tags sem nenhuma mensagem não aparecem no mapa (leia como 0).
+/// Quantas anotações usam cada Tag (tagId -> contagem), ao vivo.
+/// Tags sem nenhuma anotação não aparecem no mapa (leia como 0).
 final tagUsageCountsProvider =
     StreamProvider.autoDispose<Map<String, int>>((ref) {
   final db = ref.watch(appDatabaseProvider);

@@ -1,6 +1,6 @@
 import '../database/tables.dart' show MessageType;
 
-/// RF05 — critérios de busca dentro de uma Conversa.
+/// RF05 — critérios de busca dentro de uma Nota.
 ///
 /// Dentro de uma categoria vale "ou" ([types], [tagIds]); entre categorias
 /// vale "e". Categoria vazia = sem restrição.

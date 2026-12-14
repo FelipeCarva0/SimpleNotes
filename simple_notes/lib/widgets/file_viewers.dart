@@ -11,18 +11,19 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:video_player/video_player.dart';
 
 import '../utils/format.dart';
+import '../l10n/translations.dart';
 
 // ---------------------------------------------------------------------
 // Fallback
 // ---------------------------------------------------------------------
 
 class UnsupportedView extends StatelessWidget {
-  final String reason;
+  final String? reason;
   final VoidCallback onOpenExternal;
   const UnsupportedView({
     super.key,
     required this.onOpenExternal,
-    this.reason = 'Não há visualização interna para este formato.',
+    this.reason,
   });
 
   @override
@@ -35,12 +36,12 @@ class UnsupportedView extends StatelessWidget {
           children: [
             const Icon(Icons.insert_drive_file_outlined, size: 64),
             const SizedBox(height: 12),
-            Text(reason, textAlign: TextAlign.center),
+            Text(reason ?? tr('Não há visualização interna para este formato.'), textAlign: TextAlign.center),
             const SizedBox(height: 16),
             FilledButton.tonalIcon(
               onPressed: onOpenExternal,
               icon: const Icon(Icons.open_in_new),
-              label: const Text('Abrir em outro app'),
+              label: Text(tr('Abrir em outro app')),
             ),
           ],
         ),
@@ -144,7 +145,7 @@ class ImageViewer extends StatelessWidget {
         file,
         fit: BoxFit.contain,
         errorBuilder: (_, _, _) => UnsupportedView(
-          reason: 'Não foi possível exibir esta imagem (formato não suportado).',
+          reason: tr('Não foi possível exibir esta imagem (formato não suportado).'),
           onOpenExternal: onOpenExternal,
         ),
       ),
@@ -177,7 +178,7 @@ class SvgViewer extends StatelessWidget {
         placeholderBuilder: (_) =>
             const Center(child: CircularProgressIndicator()),
         errorBuilder: (_, _, _) => UnsupportedView(
-          reason: 'Não foi possível exibir este SVG (recursos não suportados).',
+          reason: tr('Não foi possível exibir este SVG (recursos não suportados).'),
           onOpenExternal: onOpenExternal,
         ),
       ),
@@ -254,7 +255,7 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     if (_failed) {
       return UnsupportedView(
-        reason: 'Este aparelho não consegue reproduzir este arquivo.',
+        reason: tr('Este aparelho não consegue reproduzir este arquivo.'),
         onOpenExternal: widget.onOpenExternal,
       );
     }
@@ -420,7 +421,7 @@ class _TextLoaderState extends State<_TextLoader> {
       builder: (context, snap) {
         if (snap.hasError) {
           return UnsupportedView(
-            reason: 'Não foi possível ler o arquivo.',
+            reason: tr('Não foi possível ler o arquivo.'),
             onOpenExternal: widget.onOpenExternal,
           );
         }
@@ -430,7 +431,7 @@ class _TextLoaderState extends State<_TextLoader> {
         final data = snap.data!;
         if (data.binary) {
           return UnsupportedView(
-            reason: 'O arquivo parece binário, não texto.',
+            reason: tr('O arquivo parece binário, não texto.'),
             onOpenExternal: widget.onOpenExternal,
           );
         }
@@ -585,9 +586,9 @@ class TextFileViewer extends StatelessWidget {
         return Column(
           children: [
             if (data.truncated)
-              const _Banner('Arquivo grande: mostrando apenas o primeiro 1 MB.')
+              _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.'))
             else if (lang != null && !highlight)
-              const _Banner('Arquivo grande: exibido sem destaque de sintaxe.'),
+              _Banner(tr('Arquivo grande: exibido sem destaque de sintaxe.')),
             Expanded(
               child: highlight
                   ? _HighlightedCode(
@@ -636,16 +637,16 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer> {
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: SegmentedButton<bool>(
                 showSelectedIcon: false,
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: false,
                     icon: Icon(Icons.visibility_outlined),
-                    label: Text('Renderizado'),
+                    label: Text(tr('Renderizado')),
                   ),
                   ButtonSegment(
                     value: true,
                     icon: Icon(Icons.text_snippet_outlined),
-                    label: Text('Texto'),
+                    label: Text(tr('Texto')),
                   ),
                 ],
                 selected: {_raw},
@@ -653,7 +654,7 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer> {
               ),
             ),
             if (data.truncated)
-              const _Banner('Arquivo grande: mostrando apenas o primeiro 1 MB.'),
+              _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.')),
             Expanded(
               child: _raw
                   ? _PlainLines(data: data, lineNumbers: false)
@@ -815,9 +816,9 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
   static const _numberColWidth = 48.0;
 
   String _label(String d) => switch (d) {
-        ',' => 'Vírgula ( , )',
-        ';' => 'Ponto e vírgula ( ; )',
-        _ => 'Tabulação',
+        ',' => tr('Vírgula ( , )'),
+        ';' => tr('Ponto e vírgula ( ; )'),
+        _ => tr('Tabulação'),
       };
 
   @override
@@ -839,16 +840,16 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
                   Expanded(
                     child: SegmentedButton<bool>(
                       showSelectedIcon: false,
-                      segments: const [
+                      segments: [
                         ButtonSegment(
                           value: false,
                           icon: Icon(Icons.table_chart_outlined),
-                          label: Text('Tabela'),
+                          label: Text(tr('Tabela')),
                         ),
                         ButtonSegment(
                           value: true,
                           icon: Icon(Icons.text_snippet_outlined),
-                          label: Text('Texto'),
+                          label: Text(tr('Texto')),
                         ),
                       ],
                       selected: {_raw},
@@ -858,7 +859,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
                   if (!_raw)
                     PopupMenuButton<String>(
                       icon: const Icon(Icons.tune),
-                      tooltip: 'Opções da tabela',
+                      tooltip: tr('Opções da tabela'),
                       onSelected: (v) {
                         setState(() {
                           if (v == 'header') {
@@ -874,11 +875,11 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
                         CheckedPopupMenuItem(
                           value: 'header',
                           checked: _header,
-                          child: const Row(
+                          child: Row(
                             children: [
                               Icon(Icons.table_rows_outlined),
                               SizedBox(width: 12),
-                              Text('Primeira linha é cabeçalho'),
+                              Text(tr('Primeira linha é cabeçalho')),
                             ],
                           ),
                         ),
@@ -891,7 +892,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
                             children: [
                               const Icon(Icons.auto_awesome_outlined),
                               const SizedBox(width: 12),
-                              Text('Automático (${_label(autoDelimiter)})'),
+                              Text(tr('Automático (${_label(autoDelimiter)})')),
                             ],
                           ),
                         ),
@@ -914,7 +915,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
               ),
             ),
             if (data.truncated)
-              const _Banner('Arquivo grande: mostrando apenas o primeiro 1 MB.'),
+              _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.')),
             Expanded(
               child: _raw
                   ? _PlainLines(data: data, lineNumbers: false)
@@ -929,7 +930,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
   Widget _buildTable(BuildContext context, String text, String delimiter) {
     final all = parseCsv(text, delimiter);
     if (all.isEmpty || (all.length == 1 && all.first.every((c) => c.isEmpty))) {
-      return const Center(child: Text('Arquivo vazio.'));
+      return Center(child: Text(tr('Arquivo vazio.')));
     }
 
     var colCount = all.fold<int>(0, (m, r) => math.max(m, r.length));
@@ -1041,7 +1042,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
     return Column(
       children: [
         if (colsCut)
-          const _Banner('Muitas colunas: mostrando as primeiras 200.'),
+          _Banner(tr('Muitas colunas: mostrando as primeiras 200.')),
         Expanded(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -1068,7 +1069,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
               '${body.length} ${body.length == 1 ? 'linha' : 'linhas'} · '
-              '$colCount ${colCount == 1 ? 'coluna' : 'colunas'}',
+              '$colCount ${colCount == 1 ? tr('coluna') : tr('colunas')}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),

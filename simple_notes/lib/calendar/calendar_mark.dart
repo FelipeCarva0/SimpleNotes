@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../utils/format.dart';
+import '../l10n/translations.dart';
 
 enum RecurrenceType { none, daily, weekly, monthly, yearly }
 
@@ -46,7 +47,7 @@ class CalendarMark {
   static List<DateTime> decodeExceptions(String encoded) {
     final decoded = jsonDecode(encoded);
     if (decoded is! List) {
-      throw const FormatException('Exceções de recorrência inválidas.');
+      throw FormatException(tr('Exceções de recorrência inválidas.'));
     }
     return decoded
         .map((value) => dateOnly(DateTime.parse(value as String)))

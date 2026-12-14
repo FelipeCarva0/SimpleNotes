@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 ///
 /// Problema: os plugins de picker/câmera/galeria/gravador e a share sheet
 /// colocam o app em `AppLifecycleState.paused`. O `LockOnBackground` (Z1)
-/// re-bloqueia a conversa imediatamente, **no meio da ação** — o usuário
+/// re-bloqueia a nota imediatamente, **no meio da ação** — o usuário
 /// perde o desbloqueio enquanto escolhe a foto. O `AppLockShield` arma um
 /// contador que diz ao `LockOnBackground`/`ChatScreen`: "estou no meio de
 /// uma ação legítima; ignore o `paused` até eu terminar".
@@ -23,7 +23,7 @@ import 'package:flutter/widgets.dart';
 /// - **Janela de graça (2 min)**: se o app ficar em `paused` com o escudo
 ///   armado por mais de 2 minutos (usuário abriu outro app e ficou lá),
 ///   [onGraceExpired] é chamado para forçar `lockAll()` — não deixa uma
-///   conversa protegida desbloqueada indefinidamente em segundo plano.
+///   nota protegida desbloqueada indefinidamente em segundo plano.
 ///
 /// O escudo **não** faz locking sozinho; ele apenas informa. Quem chama
 /// `repo.lockAll()` continua sendo o `LockOnBackground` (e o próprio
@@ -85,7 +85,7 @@ class AppLockShield with WidgetsBindingObserver {
         // depois dela, ainda aguardando o `resumed` que confirma o fim.
         // Nos dois casos o LockOnBackground não bloqueia, então o timer
         // de graça precisa armar também no segundo: sem isso, sair do
-        // app nesse intervalo deixava a conversa desbloqueada para
+        // app nesse intervalo deixava a nota desbloqueada para
         // sempre em segundo plano. Se o `resumed` chegar antes, o timer
         // é cancelado abaixo.
         if (armed || _waitingForResume) {

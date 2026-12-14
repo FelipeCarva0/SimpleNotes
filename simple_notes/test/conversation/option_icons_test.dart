@@ -131,7 +131,7 @@ void main() {
       await tester.tap(find.text('Abrir'));
       await _pumpFrames(tester);
 
-      _expectTileWithIcon(tester, 'Na data da mensagem');
+      _expectTileWithIcon(tester, 'Na data da anotação');
       _expectTileWithIcon(tester, 'Na data de hoje');
       _expectTileWithIcon(tester, 'Escolher data');
       expect(find.text('Marcação futura'), findsNothing);
@@ -155,7 +155,7 @@ void main() {
         ),
       );
 
-      // Um ícone por tipo de mensagem.
+      // Um ícone por tipo de anotação.
       for (final icon in [
         Icons.text_fields_outlined,
         Icons.image_outlined,

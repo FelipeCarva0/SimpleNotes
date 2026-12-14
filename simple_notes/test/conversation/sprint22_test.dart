@@ -326,25 +326,25 @@ void main() {
       await tester.tap(find.text('Conteúdo protegido'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Esta conversa está protegida por senha.'),
+        find.text('Esta nota está protegida por senha.'),
         findsOneWidget,
       );
       expect(find.text(secret), findsNothing);
 
       // Senha correta: o diálogo passa a mostrar o conteúdo completo, com
-      // o "Ir para a mensagem" preservado.
+      // o "Ir para a anotação" preservado.
       await tester.enterText(find.byType(TextField), 'segredo');
       await tester.tap(find.text('Desbloquear'));
       // O desbloqueio deriva a chave em isolate (tempo real): aguardar o
       // diálogo de detalhes aparecer.
       for (var i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 500));
-        if (find.text('Ir para a mensagem').evaluate().isNotEmpty) break;
+        if (find.text('Ir para a anotação').evaluate().isNotEmpty) break;
       }
       await tester.pumpAndSettle();
 
       expect(find.text(secret), findsOneWidget);
-      expect(find.text('Ir para a mensagem'), findsOneWidget);
+      expect(find.text('Ir para a anotação'), findsOneWidget);
 
       // Desmonta a tela antes do tearDown fechar o banco.
       await tester.pumpWidget(MaterialApp(home: SizedBox()));

@@ -335,7 +335,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final DateTime criadoEm;
   final DateTime atualizadoEm;
 
-  /// RF08 — trava o acesso à Conversa inteira (bloqueio/desbloqueio)
+  /// RF08 — trava o acesso à Nota inteira (bloqueio/desbloqueio)
   /// Cifra dados de texto,
   /// sem distinção de cifragem por tipo de conteúdo.
   final bool protegidoPorSenha;
@@ -1439,7 +1439,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   final String conversationId;
   final String? envelopeId;
 
-  /// RF04 — no máximo uma Tag por Mensagem (nullable = sem tag).
+  /// RF04 — no máximo uma Tag por Anotação (nullable = sem tag).
   final String? tagId;
   final int position;
   final MessageType tipo;

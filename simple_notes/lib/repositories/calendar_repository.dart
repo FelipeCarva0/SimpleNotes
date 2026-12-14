@@ -434,7 +434,7 @@ class CalendarRepository {
   Future<bool> _validateDraft(CalendarMarkDraft draft) async {
     if ((draft.conversationId == null) != (draft.messageId == null)) {
       throw ArgumentError(
-        'Uma marcação ligada precisa informar conversa e mensagem.',
+        'Uma marcação ligada precisa informar nota e anotação.',
       );
     }
     if (draft.timeMinutes != null &&
@@ -478,7 +478,7 @@ class CalendarRepository {
     if (conversation == null ||
         message == null ||
         message.conversationId != conversationId) {
-      throw StateError('A mensagem selecionada não existe mais.');
+      throw StateError('A anotação selecionada não existe mais.');
     }
     return conversation.protegidoPorSenha;
   }
