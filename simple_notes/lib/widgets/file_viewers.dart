@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_highlight/flutter_highlight.dart';
 import 'package:flutter_highlight/themes/atom-one-dark.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_highlight/themes/github.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
@@ -340,8 +342,25 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
 /// Sinal pra abrir a pesquisa do PDF a partir do menu ⋮ da tela.
 final pdfSearchSignal = ValueNotifier<int>(0);
 
+/// Pesquisa em qualquer arquivo de texto (txt, código, md, tabela).
+final fileSearchSignal = pdfSearchSignal;
+
 /// Modo leitura (página por página) ligado/desligado pelo menu ⋮.
 final pdfReadingModeSignal = ValueNotifier<bool>(false);
+
+/// Decide se um gesto no modo leitura vira a página: devolve +1
+/// (próxima), -1 (anterior) ou 0 (não vira).
+///
+/// Só um deslize rápido e bem horizontal vira página. Arrastar a
+/// gota de seleção ou selecionar texto segurando o dedo demora
+/// mais que isso, e sem esse limite o gesto de seleção também
+/// virava a página ao soltar o dedo.
+int pdfReadingSwipeDirection(Offset delta, Duration duration) {
+  if (duration > const Duration(milliseconds: 450)) return 0;
+  if (delta.dx.abs() <= 40) return 0;
+  if (delta.dx.abs() <= delta.dy.abs() * 1.5) return 0;
+  return delta.dx < 0 ? 1 : -1;
+}
 
 class PdfFileViewer extends StatefulWidget {
   final File file;
@@ -364,6 +383,16 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
 
   PdfViewerParams _makeParams({required bool reading}) => PdfViewerParams(
     pageAnchor: reading ? PdfPageAnchor.center : PdfPageAnchor.top,
+    // Modo leitura é página por página: a página não desliza
+    // com o dedo; o deslize salta pra próxima/anterior.
+    panEnabled: !reading,
+    // Modo leitura abre com a página inteira visível e centralizada.
+    sizeDelegateProvider: reading
+        ? PdfViewerSizeDelegateProviderLegacy(
+            calculateInitialZoom: (document, controller, fitZoom, coverZoom) =>
+                fitZoom,
+          )
+        : null,
     // Modo leitura: páginas lado a lado, uma por vez ao deslizar,
     // com a mesma seleção de texto do modo deslizante.
     layoutPages: reading
@@ -448,7 +477,6 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
   bool _searching = false;
   bool _controlsVisible = false;
   bool _readingMode = pdfReadingModeSignal.value;
-  PageController? _pageController;
   Widget? _readingView;
   int _page = 1;
   int? _pageCount;
@@ -486,10 +514,6 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
       // Alternar de modo fica na página atual; o marcador só vale
       // ao abrir o PDF ou pelo botão de ir pra marcação.
       _initialPage = _page;
-      if (_readingMode) {
-        _pageController?.dispose();
-        _pageController = PageController(initialPage: _page - 1);
-      }
     });
   }
 
@@ -513,7 +537,6 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
     _stopHold();
     pdfSearchSignal.removeListener(_openSearch);
     pdfReadingModeSignal.removeListener(_toggleReadingMode);
-    _pageController?.dispose();
     _searcher?.removeListener(_onSearchChanged);
     _searcher?.dispose();
     _searchController.dispose();
@@ -601,23 +624,49 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
   /// Instância fixa: recriar o builder a cada rebuild recarregava
   /// o documento e travava na página atual.
   Offset? _swipeStart;
+  Duration? _swipeStartTime;
+  int? _swipePointer;
   int _swipePage = 1;
+  final _activePointers = <int>{};
+
+  void _cancelSwipe() {
+    _swipeStart = null;
+    _swipeStartTime = null;
+    _swipePointer = null;
+  }
 
   Widget _buildReadingView() {
     return Listener(
       onPointerDown: (e) {
+        _activePointers.add(e.pointer);
+        // Segundo dedo é pinça/zoom, não deslize de página.
+        if (_activePointers.length > 1) {
+          _cancelSwipe();
+          return;
+        }
         _swipeStart = e.position;
+        _swipeStartTime = e.timeStamp;
+        _swipePointer = e.pointer;
         _swipePage = _page;
       },
+      onPointerCancel: (e) {
+        _activePointers.remove(e.pointer);
+        if (e.pointer == _swipePointer) _cancelSwipe();
+      },
       onPointerUp: (e) {
+        _activePointers.remove(e.pointer);
+        if (e.pointer != _swipePointer) return;
         final start = _swipeStart;
-        _swipeStart = null;
-        if (start == null) return;
-        final delta = e.position - start;
-        // Deslize pros lados vira a página inteira.
-        if (delta.dx.abs() > 60 && delta.dx.abs() > delta.dy.abs() * 1.5) {
-          _goTo(_swipePage + (delta.dx < 0 ? 1 : -1));
-        }
+        final startTime = _swipeStartTime;
+        _cancelSwipe();
+        if (start == null || startTime == null) return;
+        // Deslize rápido pros lados vira a página inteira e
+        // centraliza; arrastar seleção não vira.
+        final direction = pdfReadingSwipeDirection(
+          e.position - start,
+          e.timeStamp - startTime,
+        );
+        if (direction != 0) _goTo(_swipePage + direction);
       },
       child: PdfViewer.file(
       widget.file.path,
@@ -911,6 +960,202 @@ Future<_TextData> _readText(File file) async {
 }
 
 /// Carrega o texto uma vez e trata carregando/erro/binário.
+/// Ocorrências (linha, posição) de [query] nas linhas, sem caixa.
+List<(int, int)> textMatches(List<String> lines, String query) {
+  if (query.isEmpty) return const [];
+  final q = query.toLowerCase();
+  final out = <(int, int)>[];
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i].toLowerCase();
+    var from = 0;
+    while (true) {
+      final at = line.indexOf(q, from);
+      if (at < 0) break;
+      out.add((i, at));
+      from = at + q.length;
+    }
+  }
+  return out;
+}
+
+/// Texto com ocorrências destacadas (amarelo; atual laranja).
+Widget highlightedLine(
+  String line,
+  String query,
+  int? currentStart,
+  TextStyle style,
+) {
+  if (query.isEmpty) return Text(line, style: style);
+  final q = query.toLowerCase();
+  final lower = line.toLowerCase();
+  final spans = <TextSpan>[];
+  var from = 0;
+  while (true) {
+    final at = lower.indexOf(q, from);
+    if (at < 0) break;
+    if (at > from) spans.add(TextSpan(text: line.substring(from, at)));
+    spans.add(
+      TextSpan(
+        text: line.substring(at, at + q.length),
+        style: TextStyle(
+          backgroundColor: at == currentStart
+              ? Colors.orange.withValues(alpha: 0.65)
+              : Colors.yellow.withValues(alpha: 0.55),
+        ),
+      ),
+    );
+    from = at + q.length;
+  }
+  if (from < line.length) spans.add(TextSpan(text: line.substring(from)));
+  return Text.rich(TextSpan(children: spans), style: style);
+}
+
+/// Barra flutuante de pesquisa, igual à do PDF.
+class FileSearchBar extends StatefulWidget {
+  const FileSearchBar({
+    super.key,
+    required this.matches,
+    required this.current,
+    required this.onChanged,
+    required this.onStep,
+    required this.onClose,
+  });
+
+  final int matches;
+  final int current; // -1 = nenhum selecionado
+  final ValueChanged<String> onChanged;
+  final ValueChanged<int> onStep;
+  final VoidCallback onClose;
+
+  @override
+  State<FileSearchBar> createState() => _FileSearchBarState();
+}
+
+class _FileSearchBarState extends State<FileSearchBar> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Positioned(
+      top: 8,
+      left: 12,
+      right: 12,
+      child: Material(
+        elevation: 4,
+        borderRadius: BorderRadius.circular(12),
+        color: scheme.surface,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 10,
+                    ),
+                    hintText: tr('Pesquisar'),
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    suffixText: _controller.text.isEmpty
+                        ? null
+                        : '${widget.current + 1}/${widget.matches}',
+                  ),
+                  onChanged: (v) {
+                    setState(() {});
+                    widget.onChanged(v.trim());
+                  },
+                  onSubmitted: (_) => widget.onStep(1),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.all(6),
+                constraints: const BoxConstraints(),
+                tooltip: tr('Anterior'),
+                icon: const Icon(Icons.keyboard_arrow_up),
+                onPressed: widget.matches == 0
+                    ? null
+                    : () => widget.onStep(-1),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.all(6),
+                constraints: const BoxConstraints(),
+                tooltip: tr('Próximo'),
+                icon: const Icon(Icons.keyboard_arrow_down),
+                onPressed: widget.matches == 0
+                    ? null
+                    : () => widget.onStep(1),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.all(6),
+                constraints: const BoxConstraints(),
+                tooltip: tr('Fechar busca'),
+                icon: const Icon(Icons.close),
+                onPressed: widget.onClose,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Estado de pesquisa compartilhado pelos visualizadores de texto.
+mixin FileSearchState<T extends StatefulWidget> on State<T> {
+  bool searching = false;
+  String query = '';
+  int matchIndex = -1;
+
+  void initSearch() => fileSearchSignal.addListener(_open);
+  void disposeSearch() => fileSearchSignal.removeListener(_open);
+
+  void _open() {
+    if (mounted) {
+      setState(() => searching = true);
+      onSearchOpened();
+    }
+  }
+
+  void onSearchOpened() {}
+
+  void closeSearch() => setState(() {
+        searching = false;
+        query = '';
+        matchIndex = -1;
+      });
+
+  void setQuery(String value) => setState(() {
+        query = value;
+        matchIndex = -1;
+      });
+
+  /// Avança em fila circular e devolve o novo índice (ou -1).
+  int stepMatch(int delta, int total) {
+    if (total == 0) return -1;
+    setState(() => matchIndex = (matchIndex + delta) % total);
+    return matchIndex;
+  }
+}
+
 class _TextLoader extends StatefulWidget {
   final File file;
   final VoidCallback onOpenExternal;
@@ -975,7 +1220,16 @@ class _Banner extends StatelessWidget {
 class _PlainLines extends StatelessWidget {
   final _TextData data;
   final bool lineNumbers;
-  const _PlainLines({required this.data, required this.lineNumbers});
+  final String query;
+  final (int, int)? currentMatch;
+  final ItemScrollController? scrollController;
+  const _PlainLines({
+    required this.data,
+    required this.lineNumbers,
+    this.query = '',
+    this.currentMatch,
+    this.scrollController,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -984,12 +1238,18 @@ class _PlainLines extends StatelessWidget {
         lineNumbers ? data.lines.length.toString().length * 9.0 + 12 : 0.0;
 
     return SelectionArea(
-      child: ListView.builder(
+      child: ScrollablePositionedList.builder(
+        itemScrollController: scrollController,
         padding: const EdgeInsets.all(12),
         itemCount: data.lines.length,
         itemBuilder: (context, i) {
           final line = data.lines[i];
-          if (!lineNumbers) return Text(line, style: _monoStyle);
+          final currentStart =
+              currentMatch != null && currentMatch!.$1 == i
+                  ? currentMatch!.$2
+                  : null;
+          final text = highlightedLine(line, query, currentStart, _monoStyle);
+          if (!lineNumbers) return text;
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1002,7 +1262,7 @@ class _PlainLines extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              Expanded(child: Text(line, style: _monoStyle)),
+              Expanded(child: text),
             ],
           );
         },
@@ -1070,7 +1330,7 @@ class _HighlightedCode extends StatelessWidget {
 // Texto puro e código (somente leitura)
 // ---------------------------------------------------------------------
 
-class TextFileViewer extends StatelessWidget {
+class TextFileViewer extends StatefulWidget {
   final File file;
   final bool lineNumbers;
 
@@ -1088,30 +1348,84 @@ class TextFileViewer extends StatelessWidget {
   });
 
   @override
+  State<TextFileViewer> createState() => _TextFileViewerState();
+}
+
+class _TextFileViewerState extends State<TextFileViewer>
+    with FileSearchState {
+  final _scroll = ItemScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return _TextLoader(
-      file: file,
-      onOpenExternal: onOpenExternal,
+      file: widget.file,
+      onOpenExternal: widget.onOpenExternal,
       builder: (context, data) {
-        final lang = language;
-        final highlight =
-            lang != null && !data.truncated && data.bytes <= _highlightMaxBytes;
+        final matches = textMatches(data.lines, query);
+        final lang = widget.language;
+        final highlight = lang != null &&
+            !data.truncated &&
+            data.bytes <= _highlightMaxBytes &&
+            query.isEmpty;
 
-        return Column(
+        return Stack(
           children: [
-            if (data.truncated)
-              _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.'))
-            else if (lang != null && !highlight)
-              _Banner(tr('Arquivo grande: exibido sem destaque de sintaxe.')),
-            Expanded(
-              child: highlight
-                  ? _HighlightedCode(
-                      text: data.text,
-                      lineCount: data.lines.length,
-                      language: lang,
-                    )
-                  : _PlainLines(data: data, lineNumbers: lineNumbers),
+            Column(
+              children: [
+                if (data.truncated)
+                  _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.'))
+                else if (lang != null &&
+                    (data.truncated || data.bytes > _highlightMaxBytes))
+                  _Banner(tr('Arquivo grande: exibido sem destaque de sintaxe.')),
+                Expanded(
+                  child: highlight
+                      ? _HighlightedCode(
+                          text: data.text,
+                          lineCount: data.lines.length,
+                          language: lang,
+                        )
+                      : _PlainLines(
+                          data: data,
+                          lineNumbers: widget.lineNumbers,
+                          query: query,
+                          currentMatch: matchIndex >= 0 &&
+                                  matchIndex < matches.length
+                              ? matches[matchIndex]
+                              : null,
+                          scrollController: _scroll,
+                        ),
+                ),
+              ],
             ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i >= 0) {
+                    _scroll.scrollTo(
+                      index: matches[i].$1,
+                      duration: const Duration(milliseconds: 250),
+                      alignment: 0.3,
+                    );
+                  }
+                },
+                onClose: closeSearch,
+              ),
           ],
         );
       },
@@ -1136,8 +1450,25 @@ class MarkdownFileViewer extends StatefulWidget {
   State<MarkdownFileViewer> createState() => _MarkdownFileViewerState();
 }
 
-class _MarkdownFileViewerState extends State<MarkdownFileViewer> {
+class _MarkdownFileViewerState extends State<MarkdownFileViewer>
+    with FileSearchState {
   bool _raw = false;
+  final _scroll = ItemScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    super.dispose();
+  }
+
+  @override
+  void onSearchOpened() => setState(() => _raw = true);
 
   @override
   Widget build(BuildContext context) {
@@ -1145,7 +1476,10 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer> {
       file: widget.file,
       onOpenExternal: widget.onOpenExternal,
       builder: (context, data) {
-        return Column(
+        final matches = textMatches(data.lines, query);
+        return Stack(
+          children: [
+            Column(
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -1171,7 +1505,16 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer> {
               _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.')),
             Expanded(
               child: _raw
-                  ? _PlainLines(data: data, lineNumbers: false)
+                  ? _PlainLines(
+                      data: data,
+                      lineNumbers: false,
+                      query: query,
+                      currentMatch:
+                          matchIndex >= 0 && matchIndex < matches.length
+                              ? matches[matchIndex]
+                              : null,
+                      scrollController: _scroll,
+                    )
                   : Markdown(
                       data: data.text,
                       selectable: true,
@@ -1195,6 +1538,25 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer> {
                       ),
                     ),
             ),
+          ],
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i >= 0) {
+                    _scroll.scrollTo(
+                      index: matches[i].$1,
+                      duration: const Duration(milliseconds: 250),
+                      alignment: 0.3,
+                    );
+                  }
+                },
+                onClose: closeSearch,
+              ),
           ],
         );
       },
@@ -1303,6 +1665,19 @@ String detectDelimiter(String text) {
   return best;
 }
 
+/// Células (linha, coluna) que contêm [query], sem caixa.
+List<(int, int)> tableMatches(List<List<String>> rows, String query) {
+  if (query.isEmpty) return const [];
+  final q = query.toLowerCase();
+  final out = <(int, int)>[];
+  for (var r = 0; r < rows.length; r++) {
+    for (var c = 0; c < rows[r].length; c++) {
+      if (rows[r][c].toLowerCase().contains(q)) out.add((r, c));
+    }
+  }
+  return out;
+}
+
 class CsvFileViewer extends StatefulWidget {
   final File file;
   final bool isTsv;
@@ -1318,7 +1693,23 @@ class CsvFileViewer extends StatefulWidget {
   State<CsvFileViewer> createState() => _CsvFileViewerState();
 }
 
-class _CsvFileViewerState extends State<CsvFileViewer> {
+class _CsvFileViewerState extends State<CsvFileViewer>
+    with FileSearchState {
+  final _rowScroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    _rowScroll.dispose();
+    super.dispose();
+  }
+
   bool _raw = false;
   bool _header = true;
   String? _delimiter; // null = automático
@@ -1345,7 +1736,11 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
             widget.isTsv ? '\t' : detectDelimiter(data.text);
         final delimiter = _delimiter ?? autoDelimiter;
 
-        return Column(
+        final rows = parseCsv(data.text, delimiter);
+        final matches = tableMatches(rows, query);
+        return Stack(
+          children: [
+            Column(
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 4, 4),
@@ -1432,17 +1827,59 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
               _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.')),
             Expanded(
               child: _raw
-                  ? _PlainLines(data: data, lineNumbers: false)
-                  : _buildTable(context, data.text, delimiter),
+                  ? _PlainLines(data: data, lineNumbers: false, query: query)
+                  : buildDataTable(
+                      context,
+                      rows,
+                      header: _header,
+                      query: query,
+                      currentCell:
+                          matchIndex >= 0 && matchIndex < matches.length
+                              ? matches[matchIndex]
+                              : null,
+                      rowController: _rowScroll,
+                    ),
             ),
+          ],
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i >= 0 && _rowScroll.hasClients) {
+                    final row = matches[i].$1 - (_header ? 1 : 0);
+                    _rowScroll.animateTo(
+                      (row * 37.0).clamp(
+                        0.0,
+                        _rowScroll.position.maxScrollExtent,
+                      ),
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOut,
+                    );
+                  }
+                },
+                onClose: closeSearch,
+              ),
           ],
         );
       },
     );
   }
 
-  Widget _buildTable(BuildContext context, String text, String delimiter) {
-    final all = parseCsv(text, delimiter);
+  Widget _buildTable(BuildContext context, String text, String delimiter) =>
+      buildDataTable(context, parseCsv(text, delimiter), header: _header);
+
+  Widget buildDataTable(
+    BuildContext context,
+    List<List<String>> all, {
+    required bool header,
+    String query = '',
+    (int, int)? currentCell,
+    ScrollController? rowController,
+  }) {
     if (all.isEmpty || (all.length == 1 && all.first.every((c) => c.isEmpty))) {
       return Center(child: Text(tr('Arquivo vazio.')));
     }
@@ -1454,12 +1891,12 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
       colsCut = true;
     }
 
-    final header = _header ? all.first : null;
-    final body = _header ? all.sublist(1) : all;
+    final head = header ? all.first : null;
+    final body = header ? all.sublist(1) : all;
 
     // Larguras: calculadas pela amostra (cabeçalho + 200 primeiras linhas).
     final sample = <List<String>>[
-      ?header,
+      ?head,
       ...body.take(200),
     ];
     final widths = List<double>.generate(colCount, (c) {
@@ -1476,7 +1913,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
     final scheme = Theme.of(context).colorScheme;
     final borderColor = scheme.outlineVariant;
 
-    Widget cell(String text, double width, {bool head = false}) {
+    Widget cell(String text, double width, {bool head = false, int row = -1, int col = -1}) {
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: text.length > 30 || text.contains('\n')
@@ -1488,6 +1925,14 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: _cellPad),
           decoration: BoxDecoration(
+            color: query.isNotEmpty &&
+                    text.toLowerCase().contains(query.toLowerCase())
+                ? (currentCell != null &&
+                        currentCell.$1 == row &&
+                        currentCell.$2 == col
+                    ? Colors.orange.withValues(alpha: 0.55)
+                    : Colors.yellow.withValues(alpha: 0.45))
+                : null,
             border: Border(right: BorderSide(color: borderColor)),
           ),
           child: Text(
@@ -1524,11 +1969,13 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
               numberCell('#', head: true),
               for (var c = 0; c < colCount; c++)
                 cell(
-                  header != null && c < header.length
-                      ? header[c]
+                  head != null && c < head.length
+                      ? head[c]
                       : _columnName(c),
                   widths[c],
                   head: true,
+                  row: 0,
+                  col: c,
                 ),
             ],
           ),
@@ -1547,7 +1994,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
           children: [
             numberCell('${i + 1}'),
             for (var c = 0; c < colCount; c++)
-              cell(c < r.length ? r[c] : '', widths[c]),
+              cell(c < r.length ? r[c] : '', widths[c], row: i + (header ? 1 : 0), col: c),
           ],
         ),
       );
@@ -1567,6 +2014,7 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
                   headerRow(),
                   Expanded(
                     child: ListView.builder(
+                      controller: rowController,
                       itemExtent: _rowHeight + 1,
                       itemCount: body.length,
                       itemBuilder: (_, i) => dataRow(i),
@@ -1623,3 +2071,297 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
   }
 }
 
+
+
+// ---------------------------------------------------------------------
+// XLSX (tabela, igual ao CSV)
+// ---------------------------------------------------------------------
+
+class XlsxSheet {
+  const XlsxSheet(this.name, this.rows);
+  final String name;
+  final List<List<String>> rows;
+}
+
+String _xmlDecode(String s) => s
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
+      final code = int.tryParse(m.group(1)!);
+      return code == null ? m.group(0)! : String.fromCharCode(code);
+    })
+    .replaceAll('&amp;', '&');
+
+String _attr(String tag, String name) =>
+    RegExp('$name="([^"]*)"').firstMatch(tag)?.group(1) ?? '';
+
+/// Lê um XLSX (zip de XML) sem pacote novo: planilhas, textos
+/// compartilhados, valores calculados das fórmulas e datas.
+List<XlsxSheet> parseXlsx(List<int> bytes) {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  String? read(String path) {
+    for (final f in zip.files) {
+      if (f.name == path) return utf8.decode(f.content as List<int>);
+    }
+    return null;
+  }
+
+  final shared = <String>[];
+  final sharedXml = read('xl/sharedStrings.xml');
+  if (sharedXml != null) {
+    for (final si in RegExp(r'<si>(.*?)</si>', dotAll: true)
+        .allMatches(sharedXml)) {
+      shared.add(
+        RegExp(r'<t[^>]*>(.*?)</t>', dotAll: true)
+            .allMatches(si.group(1)!)
+            .map((t) => _xmlDecode(t.group(1)!))
+            .join(),
+      );
+    }
+  }
+
+  // Formatos de data (estilos) pra não mostrar o número serial.
+  final dateStyles = <int>{};
+  final stylesXml = read('xl/styles.xml');
+  if (stylesXml != null) {
+    final customDate = <int>{};
+    for (final m in RegExp(r'<numFmt [^>]*/>').allMatches(stylesXml)) {
+      final tag = m.group(0)!;
+      final id = int.tryParse(_attr(tag, 'numFmtId'));
+      final code = _attr(tag, 'formatCode').toLowerCase();
+      if (id != null &&
+          RegExp(r'[dmyh]').hasMatch(code.replaceAll(RegExp(r'"[^"]*"'), ''))) {
+        customDate.add(id);
+      }
+    }
+    final xfs = RegExp(r'<cellXfs[^>]*>(.*?)</cellXfs>', dotAll: true)
+        .firstMatch(stylesXml)
+        ?.group(1);
+    if (xfs != null) {
+      var i = 0;
+      for (final m in RegExp(r'<xf [^>]*(?:/>|>.*?</xf>)', dotAll: true)
+          .allMatches(xfs)) {
+        final fmtId = int.tryParse(_attr(m.group(0)!, 'numFmtId')) ?? 0;
+        if ((fmtId >= 14 && fmtId <= 22) ||
+            (fmtId >= 45 && fmtId <= 47) ||
+            customDate.contains(fmtId)) {
+          dateStyles.add(i);
+        }
+        i++;
+      }
+    }
+  }
+
+  final workbook = read('xl/workbook.xml') ?? '';
+  final rels = read('xl/_rels/workbook.xml.rels') ?? '';
+  final relTargets = <String, String>{};
+  for (final m in RegExp(r'<Relationship [^>]*/>').allMatches(rels)) {
+    relTargets[_attr(m.group(0)!, 'Id')] = _attr(m.group(0)!, 'Target');
+  }
+
+  final sheets = <XlsxSheet>[];
+  for (final m in RegExp(r'<sheet [^>]*/>').allMatches(workbook)) {
+    final tag = m.group(0)!;
+    final name = _xmlDecode(_attr(tag, 'name'));
+    final rid = _attr(tag, 'r:id');
+    var target = relTargets[rid] ?? '';
+    if (!target.startsWith('xl/')) target = 'xl/$target';
+    final xml = read(target.replaceAll('xl//', 'xl/'));
+    if (xml == null) continue;
+    sheets.add(XlsxSheet(name, _parseSheet(xml, shared, dateStyles)));
+  }
+  return sheets;
+}
+
+List<List<String>> _parseSheet(
+  String xml,
+  List<String> shared,
+  Set<int> dateStyles,
+) {
+  final rows = <int, Map<int, String>>{};
+  var maxRow = -1;
+  var maxCol = -1;
+  for (final rowMatch
+      in RegExp(r'<row[^>]*>(.*?)</row>', dotAll: true).allMatches(xml)) {
+    for (final cellMatch in RegExp(r'<c ([^>]*)>(.*?)</c>|<c ([^>]*)/>',
+            dotAll: true)
+        .allMatches(rowMatch.group(1)!)) {
+      final attrs = cellMatch.group(1) ?? cellMatch.group(3) ?? '';
+      final inner = cellMatch.group(2) ?? '';
+      final ref = _attr(attrs, 'r');
+      final refMatch = RegExp(r'^([A-Z]+)(\d+)$').firstMatch(ref);
+      if (refMatch == null) continue;
+      var col = 0;
+      for (final ch in refMatch.group(1)!.codeUnits) {
+        col = col * 26 + (ch - 64);
+      }
+      col -= 1;
+      final row = int.parse(refMatch.group(2)!) - 1;
+      final type = _attr(attrs, 't');
+      final style = int.tryParse(_attr(attrs, 's'));
+      var value = '';
+      if (type == 'inlineStr') {
+        value = RegExp(r'<t[^>]*>(.*?)</t>', dotAll: true)
+            .allMatches(inner)
+            .map((t) => _xmlDecode(t.group(1)!))
+            .join();
+      } else {
+        final v = RegExp(r'<v>(.*?)</v>', dotAll: true)
+            .firstMatch(inner)
+            ?.group(1);
+        if (v != null) {
+          if (type == 's') {
+            final idx = int.tryParse(v);
+            value = idx != null && idx < shared.length ? shared[idx] : '';
+          } else if (type == 'b') {
+            value = v == '1' ? 'VERDADEIRO' : 'FALSO';
+          } else if (type == 'str' || type == 'e') {
+            value = _xmlDecode(v);
+          } else {
+            final numValue = double.tryParse(v);
+            if (numValue != null &&
+                style != null &&
+                dateStyles.contains(style)) {
+              final date = DateTime(1899, 12, 30)
+                  .add(Duration(days: numValue.floor()));
+              value =
+                  '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+            } else if (numValue != null &&
+                numValue == numValue.roundToDouble() &&
+                numValue.abs() < 1e15) {
+              value = numValue.toInt().toString();
+            } else {
+              value = v;
+            }
+          }
+        }
+      }
+      rows.putIfAbsent(row, () => {})[col] = value;
+      if (row > maxRow) maxRow = row;
+      if (col > maxCol) maxCol = col;
+    }
+  }
+  if (maxRow < 0) return const [];
+  // Teto de linhas pra não travar em planilha gigante.
+  final limit = math.min(maxRow, 5000);
+  return List.generate(
+    limit + 1,
+    (r) => List.generate(maxCol + 1, (c) => rows[r]?[c] ?? ''),
+  );
+}
+
+class XlsxFileViewer extends StatefulWidget {
+  final File file;
+  final VoidCallback onOpenExternal;
+  const XlsxFileViewer({
+    super.key,
+    required this.file,
+    required this.onOpenExternal,
+  });
+
+  @override
+  State<XlsxFileViewer> createState() => _XlsxFileViewerState();
+}
+
+class _XlsxFileViewerState extends State<XlsxFileViewer>
+    with FileSearchState {
+  final _rowScroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    _rowScroll.dispose();
+    super.dispose();
+  }
+
+  late final Future<List<XlsxSheet>> _future = widget.file
+      .readAsBytes()
+      .then(parseXlsx);
+  int _sheet = 0;
+  final bool _header = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<XlsxSheet>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final sheets = snapshot.data;
+        if (snapshot.hasError || sheets == null || sheets.isEmpty) {
+          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+        }
+        final sheet = sheets[_sheet.clamp(0, sheets.length - 1)];
+        final matches = tableMatches(sheet.rows, query);
+        return Stack(
+          children: [
+            Column(
+          children: [
+            if (sheets.length > 1)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < sheets.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(sheets[i].name),
+                          selected: i == _sheet,
+                          onSelected: (_) => setState(() => _sheet = i),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: _CsvFileViewerState().buildDataTable(
+                context,
+                sheet.rows,
+                header: _header,
+                query: query,
+                currentCell: matchIndex >= 0 && matchIndex < matches.length
+                    ? matches[matchIndex]
+                    : null,
+                rowController: _rowScroll,
+              ),
+            ),
+          ],
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i >= 0 && _rowScroll.hasClients) {
+                    final row = matches[i].$1 - (_header ? 1 : 0);
+                    _rowScroll.animateTo(
+                      (row * 37.0).clamp(
+                        0.0,
+                        _rowScroll.position.maxScrollExtent,
+                      ),
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOut,
+                    );
+                  }
+                },
+                onClose: closeSearch,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}

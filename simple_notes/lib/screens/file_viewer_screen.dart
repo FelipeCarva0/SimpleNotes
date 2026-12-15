@@ -191,12 +191,23 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
               }
             },
             itemBuilder: (_) => [
-              if (fileKindOf(current) == FileKind.pdf)
+              if (const {
+                FileKind.pdf,
+                FileKind.text,
+                FileKind.code,
+                FileKind.markdown,
+                FileKind.csv,
+                FileKind.xlsx,
+              }.contains(fileKindOf(current)))
                 PopupMenuItem(
                   value: 'pdf-search',
                   child: ListTile(
                     leading: Icon(Icons.search),
-                    title: Text(tr('Pesquisar no PDF')),
+                    title: Text(
+                      fileKindOf(current) == FileKind.pdf
+                          ? tr('Pesquisar no PDF')
+                          : tr('Pesquisar'),
+                    ),
                     contentPadding: EdgeInsets.zero,
                   ),
                 ),
@@ -322,6 +333,7 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         isTsv: isTsv(widget.message),
         onOpenExternal: ext,
       ),
+      FileKind.xlsx => XlsxFileViewer(file: f, onOpenExternal: ext),
       FileKind.text => TextFileViewer(file: f, onOpenExternal: ext),
       FileKind.code => TextFileViewer(
         file: f,

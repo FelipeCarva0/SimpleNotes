@@ -12,6 +12,7 @@ enum FileKind {
   pdf,
   markdown,
   csv,
+  xlsx,
   presentation,
   text,
   code,
@@ -61,6 +62,7 @@ FileKind fileKindOf(Message m) {
   if (ext == 'pdf') return FileKind.pdf;
   if (ext == 'md' || ext == 'markdown') return FileKind.markdown;
   if (ext == 'csv' || ext == 'tsv') return FileKind.csv;
+  if (ext == 'xlsx' || ext == 'xlsm') return FileKind.xlsx;
   if (_presentation.contains(ext)) return FileKind.presentation;
   if (_text.contains(ext)) return FileKind.text;
   if (_codeLanguages.containsKey(ext)) return FileKind.code;

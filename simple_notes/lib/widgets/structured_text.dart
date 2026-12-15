@@ -383,24 +383,15 @@ Future<List<List<String>>?> showTableEditorDialog(
 /// com zoom) e editar (grade quadrada estilo planilha).
 class _TableScreen extends StatefulWidget {
   final List<List<String>> initial;
-  final bool startInView;
 
-  /// Quando presente (aberta da nota), Salvar grava direto na
-  /// anotação e a tela volta pra visualização atualizada.
-  final ValueChanged<List<List<String>>>? onSave;
-
-  const _TableScreen({
-    required this.initial,
-    this.startInView = false,
-    this.onSave,
-  });
+  const _TableScreen({required this.initial});
 
   @override
   State<_TableScreen> createState() => _TableScreenState();
 }
 
 class _TableScreenState extends State<_TableScreen> {
-  late bool _viewing = widget.startInView;
+  bool _viewing = false;
   int? _selRow;
   int? _selCol;
   late List<List<TextEditingController>> _cells;
@@ -820,14 +811,7 @@ class _TableScreenState extends State<_TableScreen> {
     for (final row in _cells) [for (final c in row) c.text.trim()],
   ];
 
-  void _save() {
-    if (widget.onSave != null) {
-      widget.onSave!(_rows);
-      setState(() => _viewing = true);
-    } else {
-      Navigator.pop(context, _rows);
-    }
-  }
+  void _save() => Navigator.pop(context, _rows);
 
   Widget _viewTable(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
