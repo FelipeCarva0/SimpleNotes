@@ -181,8 +181,42 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
               onPressed: () => _edit(current),
             ),
           PopupMenuButton<String>(
-            onSelected: (_) => _openExternal(current),
+            onSelected: (value) {
+              if (value == 'pdf-search') {
+                pdfSearchSignal.value++;
+              } else if (value == 'pdf-reading') {
+                pdfReadingModeSignal.value = !pdfReadingModeSignal.value;
+              } else {
+                _openExternal(current);
+              }
+            },
             itemBuilder: (_) => [
+              if (fileKindOf(current) == FileKind.pdf)
+                PopupMenuItem(
+                  value: 'pdf-search',
+                  child: ListTile(
+                    leading: Icon(Icons.search),
+                    title: Text(tr('Pesquisar no PDF')),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              if (fileKindOf(current) == FileKind.pdf)
+                PopupMenuItem(
+                  value: 'pdf-reading',
+                  child: ListTile(
+                    leading: Icon(
+                      pdfReadingModeSignal.value
+                          ? Icons.view_day_outlined
+                          : Icons.menu_book_outlined,
+                    ),
+                    title: Text(
+                      pdfReadingModeSignal.value
+                          ? tr('Modo rolagem')
+                          : tr('Modo leitura'),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
               PopupMenuItem(
                 value: 'external',
                 child: ListTile(
@@ -433,8 +467,31 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
             onPressed: _saving ? null : _save,
           ),
           PopupMenuButton<String>(
-            onSelected: (_) => _openExternal(),
+            onSelected: (value) {
+              if (value == 'pdf-reading') {
+                pdfReadingModeSignal.value = !pdfReadingModeSignal.value;
+              } else {
+                _openExternal();
+              }
+            },
             itemBuilder: (_) => [
+              if (widget.name.toLowerCase().endsWith('.pdf'))
+                PopupMenuItem(
+                  value: 'pdf-reading',
+                  child: ListTile(
+                    leading: Icon(
+                      pdfReadingModeSignal.value
+                          ? Icons.view_day_outlined
+                          : Icons.menu_book_outlined,
+                    ),
+                    title: Text(
+                      pdfReadingModeSignal.value
+                          ? tr('Modo rolagem')
+                          : tr('Modo leitura'),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
               PopupMenuItem(
                 value: 'external',
                 child: ListTile(

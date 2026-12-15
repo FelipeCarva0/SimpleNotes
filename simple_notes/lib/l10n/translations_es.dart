@@ -539,6 +539,22 @@ const esTranslations = <String, String>{
   'Coluna à direita': 'Columna a la derecha',
   'Excluir coluna': 'Eliminar columna',
   'Vazio usa o formato da anotação': 'Vacío usa el formato de la anotación',
+  'Ir para a página': 'Ir a la página',
+  'Página': 'Página',
+  'Ir': 'Ir',
+  'Pesquisar no PDF': 'Buscar en el PDF',
+  'Página anterior': 'Página anterior',
+  'Próxima página': 'Página siguiente',
+  'Remover marcador': 'Quitar marcador',
+  'Marcar página': 'Marcar página',
+  'Voltar ao marcador': 'Volver al marcador',
+  'Anterior': 'Anterior',
+  'Próximo': 'Siguiente',
+  'Navegação e marcador': 'Navegación y marcador',
+  'Página marcada': 'Página marcada',
+  'Marcador removido': 'Marcador eliminado',
+  'Modo leitura': 'Modo lectura',
+  'Modo rolagem': 'Modo desplazamiento',
 };
 
 const esPhrases = <String, String>{

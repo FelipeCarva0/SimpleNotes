@@ -38,10 +38,19 @@ class _MainShellState extends State<MainShell> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() {
-          _index = index;
-          _visited.add(index);
-        }),
+        onDestinationSelected: (index) {
+          // Trocar de aba é trocar de tela, mas não é navegação:
+          // sem isto o aviso de uma aba vazava pras outras. O
+          // observador de rotas (top_notices.dart) cuida das
+          // telas empilhadas; aqui é a aba.
+          if (index != _index) {
+            ScaffoldMessenger.of(context).clearSnackBars();
+          }
+          setState(() {
+            _index = index;
+            _visited.add(index);
+          });
+        },
         destinations: [
           NavigationDestination(
             icon: Icon(Icons.calendar_month_outlined),

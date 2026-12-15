@@ -6,6 +6,7 @@ import 'providers/settings_provider.dart';
 import 'repositories/settings_repository.dart';
 import 'theme/app_theme.dart';
 import 'widgets/lock_on_background.dart';
+import 'widgets/top_notices.dart';
 import 'widgets/lost_capture_gate.dart';
 import 'widgets/share_receiver_gate.dart';
 import 'widgets/open_with_gate.dart';
@@ -30,6 +31,7 @@ class EnveloNotesApp extends ConsumerWidget {
         ? ThemeMode.dark
         : ThemeMode.system;
     return MaterialApp(
+      navigatorObservers: [TopNoticeRouteObserver()],
       title: 'Envelo Notes',
       locale: switch (settings.language) {
         AppLanguage.portugues => const Locale('pt', 'BR'),
@@ -54,11 +56,13 @@ class EnveloNotesApp extends ConsumerWidget {
         amoled: settings.amoled,
       ),
       themeMode: themeMode,
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(settings.fontScale)),
-        child: child ?? const SizedBox.shrink(),
+      builder: (context, child) => TopScaffoldMessenger(
+        child: MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(settings.fontScale)),
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
       home: const LockOnBackground(
         child: CalendarNotificationGate(

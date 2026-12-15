@@ -2463,6 +2463,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     try {
       await repo.deleteMessagesMany(_selectedIds);
       if (!mounted) return;
+      // Seleção zerada e volta ao modo normal.
+      _exitSelection();
       _showSnack(
         '$count ${count == 1 ? tr('anotação excluída') : tr('anotações excluídas')}.',
       );

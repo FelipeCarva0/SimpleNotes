@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -8,6 +9,7 @@ import 'package:flutter_highlight/themes/github.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../utils/format.dart';
@@ -335,12 +337,524 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
 // PDF
 // ---------------------------------------------------------------------
 
-class PdfFileViewer extends StatelessWidget {
+/// Sinal pra abrir a pesquisa do PDF a partir do menu ⋮ da tela.
+final pdfSearchSignal = ValueNotifier<int>(0);
+
+/// Modo leitura (página por página) ligado/desligado pelo menu ⋮.
+final pdfReadingModeSignal = ValueNotifier<bool>(false);
+
+class PdfFileViewer extends StatefulWidget {
   final File file;
   const PdfFileViewer({super.key, required this.file});
 
   @override
-  Widget build(BuildContext context) => PdfViewer.file(file.path);
+  State<PdfFileViewer> createState() => _PdfFileViewerState();
+}
+
+class _PdfFileViewerState extends State<PdfFileViewer> {
+  final _controller = PdfViewerController();
+  // Criado só quando o visualizador fica pronto: antes disso o
+  // PdfTextSearcher quebra ao se registrar no controller.
+  PdfTextSearcher? _searcher;
+
+  // Params fixos: recriar a cada build fazia o PDF recarregar e
+  // só mostrar o conteúdo na segunda abertura.
+  late final _params = _makeParams(reading: false);
+  late final _readingParams = _makeParams(reading: true);
+
+  PdfViewerParams _makeParams({required bool reading}) => PdfViewerParams(
+    pageAnchor: reading ? PdfPageAnchor.center : PdfPageAnchor.top,
+    // Modo leitura: páginas lado a lado, uma por vez ao deslizar,
+    // com a mesma seleção de texto do modo deslizante.
+    layoutPages: reading
+        ? (pages, params) {
+            final height =
+                pages.fold(0.0, (prev, page) => page.height > prev ? page.height : prev) +
+                params.margin * 2;
+            final layouts = <Rect>[];
+            var x = params.margin;
+            for (final page in pages) {
+              layouts.add(
+                Rect.fromLTWH(x, (height - page.height) / 2, page.width, page.height),
+              );
+              x += page.width + params.margin;
+            }
+            return PdfPageLayout(pageLayouts: layouts, documentSize: Size(x, height));
+          }
+        : null,
+    textSelectionParams: PdfTextSelectionParams(
+      enableSelectionHandles: true,
+      // A mesma gota da seleção de texto das anotações.
+      buildSelectionHandle: (context, anchor, state) =>
+          materialTextSelectionHandleControls.buildHandle(
+            context,
+            anchor.type == PdfTextSelectionAnchorType.a
+                ? TextSelectionHandleType.left
+                : TextSelectionHandleType.right,
+            22,
+          ),
+    ),
+    pagePaintCallbacks: [
+      (canvas, pageRect, page) {
+        _searcher?.pageTextMatchPaintCallback(canvas, pageRect, page);
+        // Destaque do resultado atual: preenchimento laranja forte
+        // com contorno, diferente do amarelo dos demais.
+        final searcher = _searcher;
+        if (searcher == null ||
+            _matchIndex < 0 ||
+            _matchIndex >= searcher.matches.length) {
+          return;
+        }
+        final match = searcher.matches[_matchIndex];
+        if (match.pageNumber != page.pageNumber) return;
+        final rect = match.bounds
+            .toRect(page: page, scaledPageSize: pageRect.size)
+            .translate(pageRect.left, pageRect.top)
+            .inflate(2);
+        canvas.drawRect(
+          rect,
+          Paint()..color = Colors.orange.withValues(alpha: 0.55),
+        );
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..color = Colors.deepOrange
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      },
+    ],
+    onPageChanged: (page) {
+      if (page != null && mounted) {
+        setState(() {
+          _page = page;
+          _pageCount = _controller.pageCount;
+        });
+      }
+    },
+    onViewerReady: (document, controller) {
+      _searcher ??= PdfTextSearcher(_controller)
+        ..addListener(_onSearchChanged);
+      if (mounted) {
+        setState(() => _pageCount = document.pages.length);
+      }
+      final query = _searchController.text.trim();
+      if (query.isNotEmpty) {
+        _searcher?.startTextSearch(query, goToFirstMatch: false);
+      }
+    },
+  );
+  final _searchController = TextEditingController();
+  bool _searching = false;
+  bool _controlsVisible = false;
+  bool _readingMode = pdfReadingModeSignal.value;
+  PageController? _pageController;
+  Widget? _readingView;
+  int _page = 1;
+  int? _pageCount;
+  int? _bookmark;
+  int? _initialPage;
+
+  // Chave pelo caminho inteiro: hashCode nao e garantido estavel entre
+  // execucoes e dois PDFs diferentes poderiam colidir no mesmo marcador.
+  String get _bookmarkKey =>
+      'pdf_bookmark_${Uri.encodeComponent(widget.file.path)}';
+
+  @override
+  void initState() {
+    super.initState();
+    pdfSearchSignal.addListener(_openSearch);
+    pdfReadingModeSignal.addListener(_toggleReadingMode);
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) {
+        setState(() {
+          _bookmark = prefs.getInt(_bookmarkKey);
+          // Nasce na página marcada: saltar depois de abrir
+          // deixava o conteúdo em branco na primeira abertura.
+          _initialPage = _bookmark ?? 1;
+          _page = _initialPage!;
+        });
+      }
+    });
+  }
+
+  void _toggleReadingMode() {
+    if (!mounted) return;
+    setState(() {
+      _readingMode = pdfReadingModeSignal.value;
+      _readingView = null;
+      // Alternar de modo fica na página atual; o marcador só vale
+      // ao abrir o PDF ou pelo botão de ir pra marcação.
+      _initialPage = _page;
+      if (_readingMode) {
+        _pageController?.dispose();
+        _pageController = PageController(initialPage: _page - 1);
+      }
+    });
+  }
+
+  Future<void> _goTo(int page) async {
+    final target = page.clamp(1, _pageCount ?? page);
+    await _controller.goToPage(pageNumber: target);
+  }
+
+  void _openSearch() {
+    if (mounted) setState(() => _searching = true);
+  }
+
+  void _closeSearch() {
+    _searcher?.resetTextSearch();
+    _searchController.clear();
+    if (mounted) setState(() => _searching = false);
+  }
+
+  @override
+  void dispose() {
+    _stopHold();
+    pdfSearchSignal.removeListener(_openSearch);
+    pdfReadingModeSignal.removeListener(_toggleReadingMode);
+    _pageController?.dispose();
+    _searcher?.removeListener(_onSearchChanged);
+    _searcher?.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Anterior/próximo em fila circular: do primeiro, anterior vai
+  /// pro último; do último, próximo volta pro primeiro. O contador
+  /// acompanha na hora.
+  int _matchIndex = -1;
+
+  Future<void> _stepMatch(int delta) async {
+    final searcher = _searcher;
+    if (searcher == null || searcher.matches.isEmpty) return;
+    final total = searcher.matches.length;
+    _matchIndex = (_matchIndex + delta) % total;
+    // Vai pra página do resultado sem mexer no zoom: o salto
+    // padrão do buscador recalcula o zoom pra caber o trecho com
+    // margem, e em alguns PDFs isso vira zoom out.
+    await _goTo(searcher.matches[_matchIndex].pageNumber);
+    _controller.invalidate();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleBookmark() async {
+    final prefs = await SharedPreferences.getInstance();
+    final removing = _bookmark == _page;
+    if (removing) {
+      await prefs.remove(_bookmarkKey);
+      if (mounted) setState(() => _bookmark = null);
+    } else {
+      await prefs.setInt(_bookmarkKey, _page);
+      if (mounted) setState(() => _bookmark = _page);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 2),
+            content: Text(
+              removing
+                  ? tr('Marcador removido')
+                  : '${tr('Página marcada')}: $_page',
+            ),
+          ),
+        );
+    }
+  }
+
+  Timer? _holdTimer;
+
+  void _startHold(int delta) {
+    _holdTimer?.cancel();
+    _holdTimer = Timer.periodic(const Duration(milliseconds: 120), (_) {
+      final target = _page + delta;
+      if (target < 1 || (_pageCount != null && target > _pageCount!)) {
+        _stopHold();
+        return;
+      }
+      _goTo(target);
+    });
+  }
+
+  void _stopHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+  }
+
+  Future<void> _goToPageDialog() async {
+    final page = await showDialog<int>(
+      context: context,
+      builder: (_) => _GoToPageDialog(page: _page, pageCount: _pageCount),
+    );
+    if (page != null && mounted) {
+      final target = page.clamp(1, _pageCount ?? page);
+      await _goTo(target);
+    }
+  }
+
+  /// Instância fixa: recriar o builder a cada rebuild recarregava
+  /// o documento e travava na página atual.
+  Offset? _swipeStart;
+  int _swipePage = 1;
+
+  Widget _buildReadingView() {
+    return Listener(
+      onPointerDown: (e) {
+        _swipeStart = e.position;
+        _swipePage = _page;
+      },
+      onPointerUp: (e) {
+        final start = _swipeStart;
+        _swipeStart = null;
+        if (start == null) return;
+        final delta = e.position - start;
+        // Deslize pros lados vira a página inteira.
+        if (delta.dx.abs() > 60 && delta.dx.abs() > delta.dy.abs() * 1.5) {
+          _goTo(_swipePage + (delta.dx < 0 ? 1 : -1));
+        }
+      },
+      child: PdfViewer.file(
+      widget.file.path,
+      key: ValueKey('pdf-reading-$_page'),
+      controller: _controller,
+        params: _readingParams,
+        initialPageNumber: _page,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final matches = _searcher?.matches.length ?? 0;
+    return Stack(
+      children: [
+        Column(
+      children: [
+        Expanded(
+          child: _initialPage == null
+              ? const Center(child: CircularProgressIndicator())
+              : _readingMode
+              ? (_readingView ??= _buildReadingView())
+              : PdfViewer.file(
+                  widget.file.path,
+                  controller: _controller,
+                  params: _params,
+                  initialPageNumber: _initialPage!,
+                ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          child: !_controlsVisible
+              ? const SizedBox.shrink()
+              : Material(
+                  color: scheme.surfaceContainerHighest,
+                  child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              GestureDetector(
+                onLongPressStart: (_) => _startHold(-1),
+                onLongPressEnd: (_) => _stopHold(),
+                onLongPressCancel: _stopHold,
+                child: IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: _page <= 1
+                      ? null
+                      : () => _goTo(_page - 1),
+                ),
+              ),
+              TextButton(
+                onPressed: _goToPageDialog,
+                child: Text(
+                  _pageCount == null ? '$_page' : '$_page / $_pageCount',
+                ),
+              ),
+              GestureDetector(
+                onLongPressStart: (_) => _startHold(1),
+                onLongPressEnd: (_) => _stopHold(),
+                onLongPressCancel: _stopHold,
+                child: IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: _pageCount != null && _page >= _pageCount!
+                      ? null
+                      : () => _goTo(_page + 1),
+                ),
+              ),
+              IconButton(
+                tooltip: _bookmark == _page
+                    ? tr('Remover marcador')
+                    : tr('Marcar página'),
+                icon: Icon(
+                  _bookmark == _page
+                      ? Icons.bookmark
+                      : Icons.bookmark_border,
+                ),
+                onPressed: _toggleBookmark,
+              ),
+              IconButton(
+                tooltip: tr('Voltar ao marcador'),
+                icon: const Icon(Icons.bookmark_added_outlined),
+                onPressed: _bookmark == null
+                    ? null
+                    : () => _goTo(_bookmark!),
+              ),
+                    ],
+                  ),
+                ),
+        ),
+        ],
+        ),
+        if (_searching)
+          Positioned(
+            top: 8,
+            left: 12,
+            right: 12,
+            child: Material(
+              elevation: 4,
+              borderRadius: BorderRadius.circular(12),
+              color: scheme.surface,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 10,
+                      ),
+                      hintText: tr('Pesquisar no PDF'),
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      suffixText: _searchController.text.isEmpty
+                          ? null
+                          : '${_matchIndex + 1}/$matches',
+                    ),
+                    onChanged: (value) {
+                      if (value.trim().isEmpty) {
+                        _searcher?.resetTextSearch();
+                      } else {
+                        _matchIndex = -1;
+                        _searcher?.startTextSearch(
+                          value.trim(),
+                          goToFirstMatch: false,
+                        );
+                      }
+                    },
+                    onSubmitted: (_) => _stepMatch(1),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints(),
+                  tooltip: tr('Anterior'),
+                  icon: const Icon(Icons.keyboard_arrow_up),
+                  onPressed: matches == 0
+                      ? null
+                      : () => _stepMatch(-1),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints(),
+                  tooltip: tr('Próximo'),
+                  icon: const Icon(Icons.keyboard_arrow_down),
+                  onPressed: matches == 0
+                      ? null
+                      : () => _stepMatch(1),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints(),
+                  tooltip: tr('Fechar busca'),
+                  icon: const Icon(Icons.close),
+                  onPressed: _closeSearch,
+                ),
+                ],
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          right: 12,
+          bottom: _controlsVisible ? 64 : 12,
+          child: FloatingActionButton.small(
+              heroTag: null,
+              tooltip: tr('Navegação e marcador'),
+              onPressed: () =>
+                  setState(() => _controlsVisible = !_controlsVisible),
+            child: Icon(
+              _controlsVisible ? Icons.expand_more : Icons.map_outlined,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GoToPageDialog extends StatefulWidget {
+  final int page;
+  final int? pageCount;
+  const _GoToPageDialog({required this.page, required this.pageCount});
+
+  @override
+  State<_GoToPageDialog> createState() => _GoToPageDialogState();
+}
+
+class _GoToPageDialogState extends State<_GoToPageDialog> {
+  late final _controller = TextEditingController(text: '${widget.page}');
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('Ir para a página')),
+    content: TextField(
+      controller: _controller,
+      autofocus: true,
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(
+        labelText: tr('Página'),
+        suffixText: widget.pageCount == null
+            ? null
+            : '/ ${widget.pageCount}',
+      ),
+      onSubmitted: (v) => Navigator.pop(context, int.tryParse(v)),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('Cancelar')),
+      ),
+      FilledButton(
+        onPressed: () =>
+            Navigator.pop(context, int.tryParse(_controller.text)),
+        child: Text(tr('Ir')),
+      ),
+    ],
+  );
 }
 
 // ---------------------------------------------------------------------
@@ -1108,3 +1622,4 @@ class _CsvFileViewerState extends State<CsvFileViewer> {
     );
   }
 }
+

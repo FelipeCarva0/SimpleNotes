@@ -652,6 +652,22 @@ const _en = <String, String>{
   'Coluna à direita': 'Column right',
   'Excluir coluna': 'Delete column',
   'Vazio usa o formato da anotação': 'Empty uses the note format',
+  'Ir para a página': 'Go to page',
+  'Página': 'Page',
+  'Ir': 'Go',
+  'Pesquisar no PDF': 'Search in PDF',
+  'Página anterior': 'Previous page',
+  'Próxima página': 'Next page',
+  'Remover marcador': 'Remove bookmark',
+  'Marcar página': 'Bookmark page',
+  'Voltar ao marcador': 'Back to bookmark',
+  'Anterior': 'Previous',
+  'Próximo': 'Next',
+  'Navegação e marcador': 'Navigation and bookmark',
+  'Página marcada': 'Page bookmarked',
+  'Marcador removido': 'Bookmark removed',
+  'Modo leitura': 'Reading mode',
+  'Modo rolagem': 'Scroll mode',
 };
 
 /// Mapas em inglês expostos para o teste de cobertura

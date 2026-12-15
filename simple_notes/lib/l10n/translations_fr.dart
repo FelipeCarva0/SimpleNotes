@@ -570,6 +570,22 @@ const frTranslations = <String, String>{
   'Coluna à direita': 'Colonne à droite',
   'Excluir coluna': 'Supprimer la colonne',
   'Vazio usa o formato da anotação': 'Vide utilise le format de l\'entrée',
+  'Ir para a página': 'Aller à la page',
+  'Página': 'Page',
+  'Ir': 'Aller',
+  'Pesquisar no PDF': 'Rechercher dans le PDF',
+  'Página anterior': 'Page précédente',
+  'Próxima página': 'Page suivante',
+  'Remover marcador': 'Retirer le marque-page',
+  'Marcar página': 'Marquer la page',
+  'Voltar ao marcador': 'Retour au marque-page',
+  'Anterior': 'Précédent',
+  'Próximo': 'Suivant',
+  'Navegação e marcador': 'Navigation et marque-page',
+  'Página marcada': 'Page marquée',
+  'Marcador removido': 'Marque-page retiré',
+  'Modo leitura': 'Mode lecture',
+  'Modo rolagem': 'Mode défilement',
 };
 
 const frPhrases = <String, String>{
