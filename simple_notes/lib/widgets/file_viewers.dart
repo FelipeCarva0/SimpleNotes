@@ -16,7 +16,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../utils/format.dart';
+import '../utils/text_normalize.dart';
 import '../l10n/translations.dart';
+import 'highlighted_text.dart';
 
 // ---------------------------------------------------------------------
 // Fallback
@@ -988,36 +990,129 @@ List<(int, int)> textMatches(List<String> lines, String query) {
   return out;
 }
 
-/// Texto com ocorrências destacadas (amarelo; atual laranja).
+/// Texto com ocorrências destacadas (amarelo; atual laranja) e
+/// endereços de site clicáveis. Nomes de item do ZIP passam
+/// [linkify] falso para o toque continuar abrindo o item.
 Widget highlightedLine(
   String line,
   String query,
   int? currentStart,
-  TextStyle style,
-) {
-  if (query.isEmpty) return Text(line, style: style);
-  final q = query.toLowerCase();
-  final lower = line.toLowerCase();
-  final spans = <TextSpan>[];
-  var from = 0;
-  while (true) {
-    final at = lower.indexOf(q, from);
-    if (at < 0) break;
-    if (at > from) spans.add(TextSpan(text: line.substring(from, at)));
-    spans.add(
-      TextSpan(
-        text: line.substring(at, at + q.length),
-        style: TextStyle(
-          backgroundColor: at == currentStart
-              ? Colors.orange.withValues(alpha: 0.65)
-              : Colors.yellow.withValues(alpha: 0.55),
-        ),
-      ),
-    );
-    from = at + q.length;
+  TextStyle style, {
+  bool linkify = true,
+}) {
+  final matches = <MatchRange>[];
+  var currentMatch = -1;
+  if (query.isNotEmpty) {
+    final q = query.toLowerCase();
+    final lower = line.toLowerCase();
+    var from = 0;
+    while (true) {
+      final at = lower.indexOf(q, from);
+      if (at < 0) break;
+      if (at == currentStart) currentMatch = matches.length;
+      matches.add(MatchRange(at, at + q.length));
+      from = at + q.length;
+    }
   }
-  if (from < line.length) spans.add(TextSpan(text: line.substring(from)));
-  return Text.rich(TextSpan(children: spans), style: style);
+  return highlightedText(
+    line,
+    style,
+    SearchHighlight(matches: matches, currentMatch: currentMatch),
+    linkify: linkify,
+  );
+}
+
+/// Divide um trecho formatado de documento em segmentos que combinam
+/// formatação original, destaque da pesquisa e link clicável. Um
+/// `href` externo (HTML) torna o trecho inteiro clicável; sem ele,
+/// endereços escritos no texto são reconhecidos.
+List<LinkTextSegment> _richSegments({
+  required DocxRun run,
+  required TextStyle style,
+  required ColorScheme scheme,
+  required String query,
+  required int offset,
+  required bool isCurrentBlock,
+  required int currentStart,
+}) {
+  final text = run.text;
+  final hrefUri = externalUriForHref(run.href);
+  final links = hrefUri == null ? findTextLinks(text) : const <TextLinkRange>[];
+  final search = <MatchRange>[];
+  if (query.isNotEmpty) {
+    final q = query.toLowerCase();
+    final lower = text.toLowerCase();
+    var from = 0;
+    while (true) {
+      final at = lower.indexOf(q, from);
+      if (at < 0) break;
+      search.add(MatchRange(at, at + q.length));
+      from = at + q.length;
+    }
+  }
+
+  final boundaries = <int>{0, text.length};
+  for (final link in links) {
+    boundaries
+      ..add(link.start)
+      ..add(link.end);
+  }
+  for (final match in search) {
+    boundaries
+      ..add(match.start)
+      ..add(match.end);
+  }
+  final points = boundaries.toList()..sort();
+  final segments = <LinkTextSegment>[];
+
+  for (var i = 0; i + 1 < points.length; i++) {
+    final start = points[i];
+    final end = points[i + 1];
+    if (start >= end) continue;
+
+    Uri? uri = hrefUri;
+    if (uri == null) {
+      for (final link in links) {
+        if (start >= link.start && end <= link.end) {
+          uri = link.uri;
+          break;
+        }
+      }
+    }
+
+    MatchRange? match;
+    for (final candidate in search) {
+      if (start >= candidate.start && end <= candidate.end) {
+        match = candidate;
+        break;
+      }
+    }
+
+    var segmentStyle = style;
+    if (uri != null) {
+      segmentStyle = segmentStyle.copyWith(
+        color: scheme.primary,
+        decoration: TextDecoration.combine([
+          if (segmentStyle.decoration != null) segmentStyle.decoration!,
+          TextDecoration.underline,
+        ]),
+        decorationColor: scheme.primary,
+      );
+    }
+    if (match != null) {
+      final current = isCurrentBlock && offset + match.start == currentStart;
+      segmentStyle = segmentStyle.copyWith(
+        backgroundColor: current
+            ? Colors.orange.withValues(alpha: 0.65)
+            : Colors.yellow.withValues(alpha: 0.55),
+        color: Colors.black,
+      );
+    }
+    segments.add(
+      LinkTextSegment(text.substring(start, end), segmentStyle, uri: uri),
+    );
+  }
+  return segments;
 }
 
 /// Barra flutuante de pesquisa, igual à do PDF.
@@ -1535,8 +1630,14 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer>
                       data: data.text,
                       selectable: true,
                       padding: const EdgeInsets.all(16),
-                      // Sem INTERNET no app: não abre links nem baixa imagens.
+                      // O app segue sem INTERNET: o link abre no
+                      // navegador externo e imagens remotas não baixam.
                       onTapLink: (text, href, title) {
+                        final uri = externalUriForHref(href);
+                        if (uri != null) {
+                          openExternalLink(context, uri);
+                          return;
+                        }
                         if (href == null) return;
                         ScaffoldMessenger.of(context)
                           ..hideCurrentSnackBar()
@@ -2019,13 +2120,15 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                 : null,
             border: Border(right: BorderSide(color: borderColor)),
           ),
-          child: Text(
+          child: highlightedText(
             text.replaceAll('\n', ' ⏎ '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: head
+            head
                 ? const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)
                 : const TextStyle(fontSize: 13),
+            null,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            linkify: true,
           ),
         ),
       );
@@ -2491,12 +2594,14 @@ class DocxRun {
     this.italic = false,
     this.code = false,
     this.link = false,
+    this.href,
   });
   final String text;
   final bool bold;
   final bool italic;
   final bool code;
   final bool link;
+  final String? href;
 }
 
 sealed class DocxBlock {
@@ -2673,44 +2778,28 @@ class _DocxFileViewerState extends State<DocxFileViewer>
     required bool isCurrentBlock,
     required int currentStart,
   }) {
-    final spans = <TextSpan>[];
+    final scheme = Theme.of(context).colorScheme;
+    final segments = <LinkTextSegment>[];
     var offset = 0;
     for (final run in runs) {
       final style = base.copyWith(
         fontWeight: run.bold ? FontWeight.w700 : base.fontWeight,
         fontStyle: run.italic ? FontStyle.italic : base.fontStyle,
       );
-      if (query.isEmpty) {
-        spans.add(TextSpan(text: run.text, style: style));
-      } else {
-        final q = query.toLowerCase();
-        final lower = run.text.toLowerCase();
-        var from = 0;
-        while (true) {
-          final at = lower.indexOf(q, from);
-          if (at < 0) break;
-          if (at > from) {
-            spans.add(TextSpan(text: run.text.substring(from, at), style: style));
-          }
-          spans.add(
-            TextSpan(
-              text: run.text.substring(at, at + q.length),
-              style: style.copyWith(
-                backgroundColor: isCurrentBlock && offset + at == currentStart
-                    ? Colors.orange.withValues(alpha: 0.65)
-                    : Colors.yellow.withValues(alpha: 0.55),
-              ),
-            ),
-          );
-          from = at + q.length;
-        }
-        if (from < run.text.length) {
-          spans.add(TextSpan(text: run.text.substring(from), style: style));
-        }
-      }
+      segments.addAll(
+        _richSegments(
+          run: run,
+          style: style,
+          scheme: scheme,
+          query: query,
+          offset: offset,
+          isCurrentBlock: isCurrentBlock,
+          currentStart: currentStart,
+        ),
+      );
       offset += run.text.length;
     }
-    return Text.rich(TextSpan(children: spans));
+    return LinkifiedRichText(segments: segments);
   }
 
   @override
@@ -3246,10 +3335,8 @@ List<PptxSlide> parsePptx(List<int> bytes) {
     if (xml == null) continue;
 
     // Imagens deste slide.
-    final relPath = path.replaceFirst(
-      'ppt/slides/',
-      'ppt/slides/_rels/',
-    ) + '.rels';
+    final relPath =
+        '${path.replaceFirst('ppt/slides/', 'ppt/slides/_rels/')}.rels';
     final slideRels = read(relPath) ?? '';
     final imagePaths = <String, String>{};
     for (final m in RegExp(r'<Relationship [^>]*/>').allMatches(slideRels)) {
@@ -3650,7 +3737,7 @@ List<DocxBlock> parseHtml(
   void addText(String raw) {
     var text = _htmlDecode(raw);
     if (tableCell != null) {
-      tableCell!.write(text.replaceAll(RegExp(r'\s+'), ' '));
+      tableCell.write(text.replaceAll(RegExp(r'\s+'), ' '));
       return;
     }
     if (preDepth == 0) {
@@ -3665,6 +3752,7 @@ List<DocxBlock> parseHtml(
         italic: italicDepth > 0 || quoteDepth > 0,
         code: codeDepth > 0 || preDepth > 0,
         link: links.isNotEmpty,
+        href: links.isEmpty ? null : links.last.$1,
       ),
     );
   }
@@ -3673,7 +3761,7 @@ List<DocxBlock> parseHtml(
     final src = _htmlAttr(tag, 'src').trim();
     final alt = _htmlAttr(tag, 'alt').trim();
     if (tableCell != null) {
-      if (alt.isNotEmpty) tableCell!.write(' [$alt] ');
+      if (alt.isNotEmpty) tableCell.write(' [$alt] ');
       return;
     }
     flush();
@@ -3731,10 +3819,10 @@ List<DocxBlock> parseHtml(
         tableDepth--;
         if (tableDepth == 0) {
           if (tableCell != null && tableRow != null) {
-            tableRow!.add(tableCell!.toString().trim());
+            tableRow.add(tableCell.toString().trim());
           }
-          if (tableRow != null && tableRow!.isNotEmpty) {
-            tableRows.add(tableRow!);
+          if (tableRow != null && tableRow.isNotEmpty) {
+            tableRows.add(tableRow);
           }
           tableCell = null;
           tableRow = null;
@@ -3750,10 +3838,10 @@ List<DocxBlock> parseHtml(
           tableRow = <String>[];
         } else if (tableRow != null) {
           if (tableCell != null) {
-            tableRow!.add(tableCell!.toString().trim());
+            tableRow.add(tableCell.toString().trim());
             tableCell = null;
           }
-          if (tableRow!.isNotEmpty) tableRows.add(tableRow!);
+          if (tableRow.isNotEmpty) tableRows.add(tableRow);
           tableRow = null;
         }
       } else if (tag == 'td' || tag == 'th') {
@@ -3761,7 +3849,7 @@ List<DocxBlock> parseHtml(
           tableRow ??= <String>[];
           tableCell = StringBuffer();
         } else if (tableCell != null && tableRow != null) {
-          tableRow!.add(tableCell!.toString().trim());
+          tableRow.add(tableCell.toString().trim());
           tableCell = null;
         }
       } else if (tag == 'br' && !closing) {
@@ -3807,7 +3895,7 @@ List<DocxBlock> parseHtml(
           final text = start <= plain.length ? plain.substring(start) : '';
           if ((href.startsWith('http://') || href.startsWith('https://')) &&
               text.trim() != href) {
-            runs.add(DocxRun(' ($href)', italic: true));
+            runs.add(DocxRun(' ($href)', italic: true, link: true, href: href));
           }
         }
       case 'ul':
@@ -3953,7 +4041,7 @@ class _HtmlFileViewerState extends State<HtmlFileViewer>
     required int currentStart,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final spans = <TextSpan>[];
+    final segments = <LinkTextSegment>[];
     var offset = 0;
     for (final run in runs) {
       var style = base.copyWith(
@@ -3966,39 +4054,20 @@ class _HtmlFileViewerState extends State<HtmlFileViewer>
       if (run.code && !run.text.contains('\n')) {
         style = style.copyWith(backgroundColor: scheme.surfaceContainerHighest);
       }
-      if (query.isEmpty) {
-        spans.add(TextSpan(text: run.text, style: style));
-      } else {
-        final q = query.toLowerCase();
-        final lower = run.text.toLowerCase();
-        var from = 0;
-        while (true) {
-          final at = lower.indexOf(q, from);
-          if (at < 0) break;
-          if (at > from) {
-            spans.add(
-              TextSpan(text: run.text.substring(from, at), style: style),
-            );
-          }
-          spans.add(
-            TextSpan(
-              text: run.text.substring(at, at + q.length),
-              style: style.copyWith(
-                backgroundColor: isCurrentBlock && offset + at == currentStart
-                    ? Colors.orange.withValues(alpha: 0.65)
-                    : Colors.yellow.withValues(alpha: 0.55),
-              ),
-            ),
-          );
-          from = at + q.length;
-        }
-        if (from < run.text.length) {
-          spans.add(TextSpan(text: run.text.substring(from), style: style));
-        }
-      }
+      segments.addAll(
+        _richSegments(
+          run: run,
+          style: style,
+          scheme: scheme,
+          query: query,
+          offset: offset,
+          isCurrentBlock: isCurrentBlock,
+          currentStart: currentStart,
+        ),
+      );
       offset += run.text.length;
     }
-    return Text.rich(TextSpan(children: spans));
+    return LinkifiedRichText(segments: segments);
   }
 
   @override
@@ -4731,6 +4800,7 @@ class _ZipFileViewerState extends State<ZipFileViewer>
                                     ? currentStart
                                     : null,
                                 Theme.of(context).textTheme.bodyLarge!,
+                                linkify: false,
                               ),
                               subtitle: Text(
                                 subtitle,

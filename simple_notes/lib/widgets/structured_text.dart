@@ -164,7 +164,7 @@ class StructuredTextView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!hasStructuredContent(text)) {
-      return highlightedText(text, style, highlight);
+      return highlightedText(text, style, highlight, linkify: true);
     }
     final lines = text.split('\n');
     final children = <Widget>[];
@@ -216,13 +216,15 @@ class StructuredTextView extends StatelessWidget {
                         },
                   child: Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text(
+                    child: highlightedText(
                       label,
-                      style: style.copyWith(
+                      style.copyWith(
                         decoration: done
                             ? TextDecoration.lineThrough
                             : null,
                       ),
+                      null,
+                      linkify: true,
                     ),
                   ),
                 ),
@@ -272,7 +274,9 @@ class StructuredTextView extends StatelessWidget {
         continue;
       }
       if (lines[i].trim().isNotEmpty) {
-        children.add(highlightedText(lines[i], style, highlight));
+        children.add(
+          highlightedText(lines[i], style, highlight, linkify: true),
+        );
       }
       i++;
     }
@@ -315,11 +319,13 @@ class _TableBlock extends StatelessWidget {
                     horizontal: 8,
                     vertical: 5,
                   ),
-                  child: Text(
+                  child: highlightedText(
                     c < rows[r].length ? rows[r][c] : '',
-                    style: r == 0
+                    r == 0
                         ? style.copyWith(fontWeight: FontWeight.w700)
                         : style,
+                    null,
+                    linkify: true,
                   ),
                 ),
             ],

@@ -55,6 +55,9 @@ dependencies:
   local_auth: ^2.3.0
   flutter_secure_storage: ^9.2.2
   share_plus: ^12.0.0
+  # Direta para abrir links externos; já era transitiva nesta versão,
+  # nenhum pacote novo entra na árvore.
+  url_launcher: ^6.3.3
   archive: ^4.1.0
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

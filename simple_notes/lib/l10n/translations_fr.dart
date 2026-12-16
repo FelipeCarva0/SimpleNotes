@@ -198,6 +198,7 @@ const frTranslations = <String, String>{
   'Nunca': 'Jamais',
   'Não foi possível abrir a galeria.': 'Impossible d’ouvrir la galerie.',
   'Não foi possível abrir o arquivo.': 'Impossible d’ouvrir le fichier.',
+  'Não foi possível abrir o link.': 'Impossible d’ouvrir le lien.',
   'Não foi possível atualizar as configurações.':
       'Impossible de mettre à jour les réglages.',
   'Não foi possível carregar as anotações': 'Impossible de charger les entrées',

@@ -10,6 +10,8 @@ import '../storage/media_storage.dart';
 import '../utils/file_kind.dart';
 import '../utils/text_encoding.dart';
 import '../widgets/file_viewers.dart' show UnsupportedView;
+import '../widgets/highlighted_text.dart'
+    show externalUriForHref, openExternalLink;
 import '../l10n/translations.dart';
 
 /// Sprint 11 (RF15) — editor de texto/Markdown/código. Tela separada do
@@ -392,6 +394,14 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
                   selectable: true,
                   padding: const EdgeInsets.all(16),
                   onTapLink: (text, href, title) {
+                    // Mesmo comportamento do visualizador: site abre
+                    // no navegador externo; âncora/caminho relativo
+                    // só mostra o destino, sem sair do app.
+                    final uri = externalUriForHref(href);
+                    if (uri != null) {
+                      openExternalLink(context, uri);
+                      return;
+                    }
                     if (href == null) return;
                     ScaffoldMessenger.of(context)
                       ..hideCurrentSnackBar()

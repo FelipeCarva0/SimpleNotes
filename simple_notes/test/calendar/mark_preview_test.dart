@@ -42,13 +42,17 @@ void main() {
           originalName: 'arquivo_123.pdf',
         ),
       ),
-      'Nota fiscal.pdf',
+      'Documento PDF',
     );
     expect(
-      calendarMessageTitle(
-        message(type: MessageType.documento, originalName: 'relatorio.pdf'),
-      ),
-      'relatorio.pdf',
+      calendarMessageTitle(message(text: '- [ ] leite\n- [x] pão')),
+      'Lista de tarefas',
     );
+    expect(
+      calendarMessageTitle(message(text: '| A | B |\n| --- | --- |\n| 1 | 2 |')),
+      'Tabela',
+    );
+    expect(calendarMessageTitle(message(type: MessageType.imagem)), 'Foto');
+    expect(calendarMessageTitle(message(type: MessageType.folha)), 'Folha');
   });
 }

@@ -15,6 +15,7 @@ import '../screens/folha_editor_screen.dart';
 import '../utils/file_kind.dart';
 import '../utils/format.dart';
 import 'file_viewers.dart';
+import 'highlighted_text.dart';
 import '../l10n/translations.dart';
 import 'structured_text.dart';
 
@@ -114,9 +115,13 @@ class MessageContentView extends ConsumerWidget {
                       .read(conversationRepositoryProvider)
                       .updateMessageContent(message.id, newText),
                 )
-              : SelectableText(
+              : highlightedText(
                   text,
-                  style: Theme.of(context).textTheme.bodyLarge,
+                  Theme.of(context).textTheme.bodyLarge ??
+                      const TextStyle(),
+                  null,
+                  linkify: true,
+                  selectable: true,
                 ),
         ),
       );

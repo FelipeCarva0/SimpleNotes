@@ -280,6 +280,7 @@ const _en = <String, String>{
   'Nunca': 'Never',
   'Não foi possível abrir a galeria.': 'Could not open the gallery.',
   'Não foi possível abrir o arquivo.': 'Could not open the file.',
+  'Não foi possível abrir o link.': 'Could not open the link.',
   'Não foi possível atualizar as configurações.':
       'Could not update the settings.',
   'Não foi possível carregar as anotações': 'Could not load the entries',

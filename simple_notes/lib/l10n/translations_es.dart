@@ -181,6 +181,7 @@ const esTranslations = <String, String>{
   'Nunca': 'Nunca',
   'Não foi possível abrir a galeria.': 'No se pudo abrir la galería.',
   'Não foi possível abrir o arquivo.': 'No se pudo abrir el archivo.',
+  'Não foi possível abrir o link.': 'No se pudo abrir el enlace.',
   'Não foi possível atualizar as configurações.': 'No se pudieron actualizar los ajustes.',
   'Não foi possível carregar as anotações': 'No se pudieron cargar las anotaciones',
   'Não foi possível carregar as notas': 'No se pudieron cargar las notas',
