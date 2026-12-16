@@ -105,7 +105,11 @@ class MessageBubble extends ConsumerWidget {
         ? const EdgeInsets.fromLTRB(24, 8, 12, 8)
         : const EdgeInsets.symmetric(horizontal: 12, vertical: 8);
 
-    final maxFactor = 0.70;
+    final screenSize = MediaQuery.sizeOf(context);
+    final maxFactor =
+        screenSize.width > screenSize.height && screenSize.width >= 560
+        ? 0.62
+        : 0.70;
 
     return LayoutBuilder(
       builder: (context, constraints) {

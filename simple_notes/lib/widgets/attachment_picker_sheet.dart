@@ -26,11 +26,10 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (context) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+    builder: (context) {
+      final size = MediaQuery.sizeOf(context);
+      final isLandscape = size.width > size.height && size.width >= 560;
+      final tiles = <Widget>[
             _tile(context, Icons.photo_camera_outlined, tr('Tirar foto'),
                 AttachmentAction.camera),
             _tile(context, Icons.photo_library_outlined,
@@ -51,10 +50,33 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
                 tr('Lista de tarefas'), AttachmentAction.createChecklist),
             _tile(context, Icons.table_chart_outlined, tr('Tabela'),
                 AttachmentAction.createTable),
-          ],
+      ];
+      return SafeArea(
+        child: SingleChildScrollView(
+          // Na horizontal as opções vão em duas colunas lado a
+          // lado, para caberem sem rolar com a altura curta.
+          child: isLandscape
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: tiles.sublist(0, 5),
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: tiles.sublist(5),
+                      ),
+                    ),
+                  ],
+                )
+              : Column(mainAxisSize: MainAxisSize.min, children: tiles),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 

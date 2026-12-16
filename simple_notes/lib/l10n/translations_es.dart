@@ -242,6 +242,8 @@ const esTranslations = <String, String>{
   'Restaurar backup': 'Restaurar copia de seguridad',
   'Restaurar rascunho?': '¿Restaurar el borrador?',
   'Resultados': 'Resultados',
+  'Ordem de envio': 'Orden de envío',
+  'Ordem alfabética': 'Orden alfabético',
   'Retirar do envelope': 'Retirar del sobre',
   'Retirar do envelope…': 'Retirar del sobre…',
   'Salvar': 'Guardar',

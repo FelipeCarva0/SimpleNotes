@@ -38,6 +38,16 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _searchController = TextEditingController();
+
+  /// Ponto neutro não editável: ao sair da busca para navegar nas
+  /// opções (⋮ da nota, folha de ações, abrir a nota), o foco vai
+  /// para cá e o teclado encerra de vez — sem isto ele desce ao
+  /// abrir o menu e volta a subir durante a navegação.
+  final _blankFocus = FocusNode();
+
+  void _dismissKeyboard() {
+    FocusScope.of(context).requestFocus(_blankFocus);
+  }
   bool _searching = false;
   String _query = '';
 
@@ -97,6 +107,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _showActionsSheet(Conversation c) async {
+    _dismissKeyboard();
     final value = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -133,6 +144,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _blankFocus.dispose();
     super.dispose();
   }
 
@@ -222,6 +234,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// Abertura de nota. Sprint 8: usa `runUnlockFlow` (biometria
   /// primeiro se houver enrolamento; senha como fallback).
   Future<void> _openConversation(Conversation conversation) async {
+    _dismissKeyboard();
     final repo = ref.read(conversationRepositoryProvider);
 
     if (conversation.protegidoPorSenha && !repo.isUnlocked(conversation.id)) {
@@ -845,7 +858,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         children: [
           Scaffold(
             appBar: _buildAppBar(),
-            body: summariesAsync.when(
+            body: Focus(
+              focusNode: _blankFocus,
+              child: summariesAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (error, _) {
                 debugPrint('Falha ao carregar notas: $error');
@@ -979,6 +994,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     if (c.fixadaEm != null)
                                       const Icon(Icons.push_pin, size: 18),
                                     PopupMenuButton<String>(
+                                      onOpened: _dismissKeyboard,
                                       tooltip: tr('Opções'),
                                       icon: const Icon(
                                         Icons.more_vert,
@@ -1073,6 +1089,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       // título longo em várias linhas estouraria.
                       singleLineTitle: isLandscape,
                       onOpen: _openConversation,
+                      onMenuOpened: _dismissKeyboard,
                       onLongPress: () => _showActionsSheet(c),
                       onRename: _renameConversation,
                       onDelete: _deleteConversation,
@@ -1123,6 +1140,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   itemBuilder: (context, index) => tileAt(index),
                 );
               },
+              ),
             ),
             floatingActionButton: _searching
                 ? null
@@ -1145,6 +1163,7 @@ class _ConversationTile extends StatelessWidget {
   final bool detailsMode;
   final bool singleLineTitle;
   final Future<void> Function(Conversation) onOpen;
+  final VoidCallback onMenuOpened;
   final VoidCallback onLongPress;
   final void Function(String id, String titulo) onRename;
   final void Function(String id, String titulo) onDelete;
@@ -1161,6 +1180,7 @@ class _ConversationTile extends StatelessWidget {
     required this.detailsMode,
     this.singleLineTitle = false,
     required this.onOpen,
+    required this.onMenuOpened,
     required this.onLongPress,
     required this.onRename,
     required this.onDelete,
@@ -1250,6 +1270,7 @@ class _ConversationTile extends StatelessWidget {
       onTap: () => onOpen(conversation),
       onLongPress: onLongPress,
       trailing: PopupMenuButton<String>(
+        onOpened: onMenuOpened,
         onSelected: (value) {
           switch (value) {
             case 'rename':

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 /// Converte uma [Color] opaca em hex `'#RRGGBB'` (maiúsculas), o mesmo
 /// formato gravado em `Tags.cor` (ver `lib/utils/tag_colors.dart`).
@@ -320,11 +321,21 @@ class _ColorWheelDialogState extends State<_ColorWheelDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height && size.width >= 560;
+    // Na horizontal a roda encolhe pra caber inteira (disco +
+    // brilho + amostra) abaixo do cabeçalho padrão, sem cortar a
+    // parte de baixo nem precisar rolar.
+    final wheelSize = isLandscape
+        ? (size.height - 170).clamp(140.0, 220.0)
+        : 220.0;
+    return LandscapeFormDialog(
+      icon: Icons.palette_outlined,
       title: Text(widget.title),
-      content: SingleChildScrollView(
+      content: Center(
         child: ColorWheel(
           initialColor: widget.initialColor,
+          size: wheelSize,
           onChanged: (color) => setState(() => _color = color),
         ),
       ),

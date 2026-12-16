@@ -36,6 +36,7 @@ class InlineTextEditor extends StatelessWidget {
       autofocus: true,
       enabled: enabled,
       maxLines: null,
+      scrollPadding: const EdgeInsets.only(bottom: 24),
       keyboardType: TextInputType.multiline,
       textCapitalization: TextCapitalization.sentences,
       style: textStyle,

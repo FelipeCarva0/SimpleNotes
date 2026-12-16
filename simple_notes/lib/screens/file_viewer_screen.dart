@@ -18,6 +18,7 @@ import '../l10n/translations.dart';
 
 /// Ponto único de entrada para abrir o anexo de uma anotação.
 Future<void> openFileViewer(BuildContext context, Message message) {
+  FocusManager.instance.primaryFocus?.unfocus();
   return Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => FileViewerScreen(message: message)));
@@ -181,6 +182,8 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
               onPressed: () => _edit(current),
             ),
           PopupMenuButton<String>(
+            onOpened: () =>
+                FocusManager.instance.primaryFocus?.unfocus(),
             onSelected: (value) {
               if (value == 'pdf-search') {
                 pdfSearchSignal.value++;
@@ -489,6 +492,8 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
             onPressed: _saving ? null : _save,
           ),
           PopupMenuButton<String>(
+            onOpened: () =>
+                FocusManager.instance.primaryFocus?.unfocus(),
             onSelected: (value) {
               if (value == 'pdf-search') {
                 pdfSearchSignal.value++;

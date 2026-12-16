@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 class CreateDocumentRequest {
   final String name;
@@ -78,19 +79,25 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height && size.width >= 560;
+    return LandscapeFormDialog(
+      icon: Icons.note_add_outlined,
       title: Text(tr('Criar documento')),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              tr('Crie um arquivo de texto UTF-8 com a extensão escolhida. ') +
-              tr('Você poderá editá-lo depois.'),
-            ),
-            const SizedBox(height: 16),
-            TextField(
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            tr('Crie um arquivo de texto UTF-8 com a extensão escolhida. ') +
+            tr('Você poderá editá-lo depois.'),
+          ),
+          const SizedBox(height: 16),
+          // Na horizontal Nome e Extensão ficam lado a lado, como
+          // Senha | Confirmar senha; na vertical empilham.
+          LandscapeFieldPair(
+            firstFlex: 3,
+            first: TextField(
               key: const ValueKey('document-name'),
               controller: _nameController,
               autofocus: true,
@@ -106,8 +113,7 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
                 if (_nameError != null) setState(() => _nameError = null);
               },
             ),
-            const SizedBox(height: 8),
-            TextField(
+            second: TextField(
               key: const ValueKey('document-extension'),
               controller: _extensionController,
               maxLength: 16,
@@ -125,23 +131,26 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
                 }
               },
             ),
-            const SizedBox(height: 8),
-            TextField(
-              key: const ValueKey('document-content'),
-              controller: _contentController,
-              minLines: 4,
-              maxLines: 7,
-              keyboardType: TextInputType.multiline,
-              textAlignVertical: TextAlignVertical.top,
-              decoration: InputDecoration(
-                labelText: tr('Conteúdo inicial (opcional)'),
-                hintText: tr('Escreva o conteúdo do documento'),
-                border: OutlineInputBorder(),
-                alignLabelWithHint: true,
-              ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('document-content'),
+            controller: _contentController,
+            // Na horizontal o conteúdo começa mais baixo: com o
+            // teclado aberto, 4 linhas mínimas empurravam o campo
+            // pra trás dos botões.
+            minLines: isLandscape ? 2 : 4,
+            maxLines: 7,
+            keyboardType: TextInputType.multiline,
+            textAlignVertical: TextAlignVertical.top,
+            decoration: InputDecoration(
+              labelText: tr('Conteúdo inicial (opcional)'),
+              hintText: tr('Escreva o conteúdo do documento'),
+              border: OutlineInputBorder(),
+              alignLabelWithHint: true,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
       actions: [
         TextButton(
@@ -152,4 +161,5 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
       ],
     );
   }
+
 }

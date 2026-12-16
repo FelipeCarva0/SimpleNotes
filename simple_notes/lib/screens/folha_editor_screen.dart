@@ -20,6 +20,7 @@ import '../providers/conversation_providers.dart';
 import '../repositories/new_message.dart';
 import '../widgets/color_wheel.dart';
 import '../l10n/translations.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 /// Ponto único de entrada para abrir uma folha existente no editor.
 /// Devolve true se a folha foi salva (para quem abriu atualizar a
@@ -29,6 +30,7 @@ Future<bool?> openFolhaEditor(
   BuildContext context, {
   required Message message,
 }) {
+  FocusManager.instance.primaryFocus?.unfocus();
   return Navigator.of(context).push<bool>(
     MaterialPageRoute(
       builder: (_) => FolhaEditorScreen(
@@ -115,10 +117,10 @@ class _TextEditDialogState extends State<_TextEditDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return LandscapeFormDialog(
+      icon: Icons.text_fields_outlined,
       title: Text(widget.title),
-      content: SingleChildScrollView(
-        child: Column(
+      content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -175,7 +177,6 @@ class _TextEditDialogState extends State<_TextEditDialog> {
               ],
             ),
           ],
-        ),
       ),
       actions: [
         TextButton(

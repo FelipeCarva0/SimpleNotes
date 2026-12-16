@@ -40,8 +40,68 @@ class SearchResultsScreen extends ConsumerStatefulWidget {
       _SearchResultsScreenState();
 }
 
+enum _SortMode { sent, alpha }
+
 class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
   late MessageFilter _filter = widget.initialFilter;
+
+  // Ordem da lista: por envio (posição na nota) ou alfabética pelo
+  // texto/nome exibido. Tocar no ícone da ordem ativa inverte a
+  // lista; tocar no outro troca a ordem.
+  _SortMode _sortMode = _SortMode.sent;
+  bool _sortAscending = true;
+
+  void _tapSort(_SortMode mode) {
+    setState(() {
+      if (_sortMode == mode) {
+        _sortAscending = !_sortAscending;
+      } else {
+        _sortMode = mode;
+        _sortAscending = true;
+      }
+    });
+  }
+
+  List<SearchHit> _sorted(List<SearchHit> hits) {
+    final sorted = [...hits];
+    sorted.sort((a, b) {
+      final cmp = _sortMode == _SortMode.sent
+          ? a.index.compareTo(b.index)
+          : shownText(a.message)
+                .toLowerCase()
+                .compareTo(shownText(b.message).toLowerCase());
+      final tie = cmp != 0 ? cmp : a.index.compareTo(b.index);
+      return _sortAscending ? tie : -tie;
+    });
+    return sorted;
+  }
+
+  Widget _sortButton(_SortMode mode, IconData icon, String tooltip) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = _sortMode == mode;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: () => _tapSort(mode),
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(icon, color: active ? scheme.primary : null),
+          if (active)
+            Positioned(
+              right: -6,
+              bottom: -4,
+              child: Icon(
+                _sortAscending
+                    ? Icons.arrow_upward
+                    : Icons.arrow_downward,
+                size: 12,
+                color: scheme.primary,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   // Modo seleção (4.6) — só quando o filtro tem faixa de datas.
   bool _selecting = false;
@@ -295,7 +355,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
             );
           },
           data: (messages) {
-            final hits = _hits ?? const <SearchHit>[];
+            final hits = _sorted(_hits ?? const <SearchHit>[]);
             if (_computing) {
               return const Center(child: CircularProgressIndicator());
             }
@@ -384,6 +444,16 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     return AppBar(
       title: Text(tr('Resultados')),
       actions: [
+        _sortButton(
+          _SortMode.sent,
+          Icons.schedule_outlined,
+          tr('Ordem de envio'),
+        ),
+        _sortButton(
+          _SortMode.alpha,
+          Icons.sort_by_alpha,
+          tr('Ordem alfabética'),
+        ),
         if (_rangeMode)
           IconButton(
             icon: const Icon(Icons.checklist),

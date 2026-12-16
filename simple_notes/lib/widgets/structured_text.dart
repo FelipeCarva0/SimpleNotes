@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/translations.dart';
 import 'highlighted_text.dart';
+import 'landscape_form_dialog.dart';
 
 /// Texto estruturado dentro da anotação: lista de tarefas
 /// (checklist) e tabela, guardados como texto comum na própria
@@ -863,10 +864,9 @@ class _TableScreenState extends State<_TableScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr('Tabela')),
-        actions: [
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height && size.width >= 560;
+    final actions = <Widget>[
           IconButton(
             tooltip: tr('Desfazer'),
             icon: const Icon(Icons.undo),
@@ -885,16 +885,24 @@ class _TableScreenState extends State<_TableScreen> {
           // Salvar sempre visível: alternar pra Visualizar pra ver
           // como está ficando não pode esconder o caminho de salvar
           // (na criação, voltar sem salvar perdia a tabela).
-          TextButton(
+          FilledButton(
             onPressed: _save,
             child: Text(tr('Salvar')),
           ),
-        ],
-      ),
+    ];
+    return Scaffold(
+      appBar: isLandscape
+          ? landscapeFormAppBar(
+              context,
+              icon: Icons.table_chart_outlined,
+              title: Text(tr('Tabela')),
+              actions: actions,
+            )
+          : AppBar(title: Text(tr('Tabela')), actions: actions),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: EdgeInsets.fromLTRB(16, isLandscape ? 4 : 8, 16, isLandscape ? 4 : 8),
             child: SegmentedButton<bool>(
               segments: [
                 ButtonSegment(
@@ -1021,23 +1029,32 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      insetPadding: const EdgeInsets.all(12),
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height && size.width >= 560;
+    final visibleHeight = size.height - MediaQuery.viewInsetsOf(context).bottom;
+    return LandscapeFormDialog(
+      icon: Icons.checklist_outlined,
       title: Text(tr('Lista de tarefas')),
       content: SizedBox(
         width: double.maxFinite,
-        height: (MediaQuery.sizeOf(context).height -
-                MediaQuery.viewInsetsOf(context).bottom -
-                150)
-            .clamp(80.0, MediaQuery.sizeOf(context).height * 0.65),
+        // Na horizontal o formulário é tela cheia: a lista usa a
+        // altura visível menos o cabeçalho padrão (53) e o respiro
+        // do corpo (28). A conta antiga, feita pro diálogo, reservava
+        // 150 e deixava a lista com só 80px com o teclado aberto.
+        height: isLandscape
+            ? (visibleHeight - 81).clamp(80.0, size.height)
+            : (visibleHeight - 150).clamp(80.0, size.height * 0.65),
         child: SingleChildScrollView(
           controller: _scrollController,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               for (var i = 0; i < _items.length; i++)
-                Row(
+                // Margem mínima embaixo de cada campo: sem ela os
+                // itens ficavam colados um no outro.
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
                   children: [
                     Checkbox(
                       value: _done[i],
@@ -1080,6 +1097,7 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
                             },
                     ),
                   ],
+                  ),
                 ),
               Align(
                 alignment: Alignment.centerLeft,

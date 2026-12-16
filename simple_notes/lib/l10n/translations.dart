@@ -347,6 +347,8 @@ const _en = <String, String>{
   'Restaurar backup': 'Restore backup',
   'Restaurar rascunho?': 'Restore draft?',
   'Resultados': 'Results',
+  'Ordem de envio': 'Order sent',
+  'Ordem alfabética': 'Alphabetical order',
   'Retirar do envelope': 'Remove from envelope',
   'Retirar do envelope…': 'Remove from envelope…',
   'Salvar': 'Save',

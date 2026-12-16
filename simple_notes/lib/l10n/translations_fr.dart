@@ -265,6 +265,8 @@ const frTranslations = <String, String>{
   'Restaurar backup': 'Restaurer la sauvegarde',
   'Restaurar rascunho?': 'Restaurer le brouillon ?',
   'Resultados': 'Résultats',
+  'Ordem de envio': "Ordre d'envoi",
+  'Ordem alfabética': 'Ordre alphabétique',
   'Retirar do envelope': 'Retirer de l’enveloppe',
   'Retirar do envelope…': 'Retirer de l’enveloppe…',
   'Salvar': 'Enregistrer',

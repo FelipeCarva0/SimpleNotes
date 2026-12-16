@@ -38,6 +38,7 @@ import '../widgets/envelope_picker_sheet.dart';
 import '../repositories/new_message.dart';
 import 'destination_picker_screen.dart';
 import '../repositories/conversation_repository.dart';
+import '../widgets/landscape_form_dialog.dart';
 import '../services/share_service.dart';
 import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
 import 'calendar_screen.dart';
@@ -77,6 +78,12 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
   final _controller = TextEditingController();
+
+  /// Foco neutro (não editável): ao abrir folha/diálogo que não é de
+  /// texto (tag, detalhes, anexar), o foco vai pra cá. Sem isso, o
+  /// campo de escrita guardava o foco e, ao fechar a folha, o
+  /// teclado subia de novo sozinho.
+  final _blankFocus = FocusNode();
   final _composerUndo = UndoHistoryController();
   final _itemScrollController = ItemScrollController();
   String? _highlightedId;
@@ -110,6 +117,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Edição inline (item 1): id da anotação de texto cujo balão/linha
   /// está virado em campo editável no lugar. `null` = ninguém editando.
   String? _editingMessageId;
+
+  /// Marca a anotação em edição pra rolar o campo até a borda do
+  /// teclado com [Scrollable.ensureVisible] (alinhamento 1.0 =
+  /// parte de baixo da área visível). O scrollTo por índice da
+  /// lista invertida não descia o campo o bastante.
+  final _editingItemKey = GlobalKey();
 
   /// Controller do campo de edição (no balão/linha), criado ao começar
   /// a editar com o texto atual da anotação e descartado ao
@@ -152,6 +165,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   void _enterSelection(Message message) {
     if (_selecting) return;
+    // Segurar a anotação sai da escrita para navegar nas opções:
+    // encerra o teclado (mesma regra dos 3 pontinhos), senão ele
+    // fica sobre a lista e volta a subir durante a seleção.
+    _dismissKeyboard();
     _searchSession.close();
     setState(() {
       _selecting = true;
@@ -450,6 +467,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Future<void> _onAttachPressed() async {
     if (_sendingAttachment) return;
+    _dismissKeyboard();
 
     final action = await showAttachmentPickerSheet(context);
     if (action == null || !mounted) return;
@@ -571,8 +589,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
     final newName = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => LandscapeFormDialog(
+        icon: Icons.drive_file_rename_outline,
         title: Text(tr('Renomear arquivo')),
         content: TextField(controller: controller, autofocus: true),
         actions: [
@@ -1004,6 +1022,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     if (!_moveActive) {
       if (d.offsetFromOrigin.distance < 12) return; // ainda é só uma segurada
+      _dismissKeyboard();
       setState(() {
         _moveActive = true;
         _moveId = message.id;
@@ -1414,8 +1433,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     var enteredName = '';
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => LandscapeFormDialog(
+        icon: Icons.create_new_folder_outlined,
         title: Text(tr('Novo envelope')),
         content: TextField(
           autofocus: true,
@@ -2383,6 +2402,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Future<void> _tagMany() async {
     if (_selectedIds.isEmpty) return;
+    _dismissKeyboard();
     final choice = await showTagPickerManySheet(
       context,
       conversationId: widget.conversationId,
@@ -2485,6 +2505,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// RF05 — abre o sheet "Pesquisar" e executa o modo escolhido.
   /// RF05 — abre o sheet "Pesquisar" e executa o modo escolhido.
   Future<void> _openSearchMenu() async {
+    _dismissKeyboard();
     final request = await showSearchOptionsSheet(context);
     if (request == null || !mounted) return;
 
@@ -2671,6 +2692,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
 
     _controller.dispose();
+    _blankFocus.dispose();
     _composerUndo.dispose();
     _editController?.dispose();
     _move.dispose();
@@ -2684,6 +2706,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// balão vira o campo editável e o salvar persiste via
   /// [_saveInlineEdit]. Não abre mais outra tela nem pop-up.
   Future<void> _editMessage(Message message) async {
+    // Envelope/lista/tabela abrem formulário próprio: o foco sai do
+    // campo de escrita antes, para o teclado não voltar sozinho
+    // quando o formulário fechar. Texto comum segue para a edição
+    // inline, que precisa do teclado.
+    if (message.tipo == MessageType.envelope ||
+        (message.tipo == MessageType.texto &&
+            (isTableText(message.conteudoTexto ?? '') ||
+                isChecklistText(message.conteudoTexto ?? '')))) {
+      _dismissKeyboard();
+    }
     final isEnvelope = message.tipo == MessageType.envelope;
     if (isEnvelope) {
       final controller = TextEditingController(
@@ -2691,8 +2723,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
       final newContent = await showDialog<String>(
         context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
+        builder: (context) => LandscapeFormDialog(
+          icon: Icons.drive_file_rename_outline,
           title: Text(tr('Renomear envelope')),
           content: TextField(controller: controller, autofocus: true),
           actions: [
@@ -2765,6 +2797,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         (_) => previous.dispose(),
       );
     }
+    // Abaixa a anotação em edição até a borda inferior dela
+    // encostar na borda superior do teclado: mede a distância
+    // entre a parte de baixo do item e a parte de baixo da área
+    // da lista (que termina onde o teclado começa) e rola
+    // exatamente essa distância. Repete durante a animação do
+    // teclado, que muda a altura no meio do caminho.
+    for (final delay in const [300, 650, 1050]) {
+      Future.delayed(Duration(milliseconds: delay), () {
+        if (!mounted || _editingMessageId != message.id) return;
+        _alignEditingToKeyboard();
+      });
+    }
+  }
+
+  void _alignEditingToKeyboard() {
+    final item = _editingItemKey.currentContext?.findRenderObject();
+    final area = _listAreaKey.currentContext?.findRenderObject();
+    if (item is! RenderBox || !item.hasSize) return;
+    if (area is! RenderBox || !area.hasSize) return;
+    final itemBottom = item.localToGlobal(Offset(0, item.size.height)).dy;
+    final areaBottom = area.localToGlobal(Offset(0, area.size.height)).dy;
+    final delta = areaBottom - itemBottom;
+    if (delta.abs() < 2) return;
+    // Lista invertida: offset positivo mostra anotações mais
+    // antigas, ou seja, desce o conteúdo na tela.
+    unawaited(
+      _scrollOffsetController.animateScroll(
+        offset: delta,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      ),
+    );
   }
 
   /// Encerra a edição inline (salvou ou cancelou): a barra de edição
@@ -2823,8 +2887,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// automático.
 
   /// RF04 — abre o sheet de tag da anotação.
+  void _dismissKeyboard() {
+    FocusScope.of(context).requestFocus(_blankFocus);
+  }
+
   void _openTagPicker(Message message) {
     if (!mounted) return;
+    _dismissKeyboard();
     showTagPickerSheet(
       context,
       message: message,
@@ -2852,16 +2921,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return () => _editMessage(message);
     }
     if (message.tipo == MessageType.envelope) {
-      return () => Navigator.push<void>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ChatScreen(
-            conversationId: widget.conversationId,
-            envelopeId: message.id,
-            searchSession: _searchSession,
+      return () {
+        _dismissKeyboard();
+        Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              conversationId: widget.conversationId,
+              envelopeId: message.id,
+              searchSession: _searchSession,
+            ),
           ),
-        ),
-      );
+        );
+      };
     }
     // Sprint 23: a folha abre o editor de desenho. No modo Padrão o
     // toque é tratado pelo próprio balão (`MessageBubble`); no Caderno
@@ -2879,6 +2951,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   void _openDetails(Message message, int windowIndex, Tag? tag) {
+    _dismissKeyboard();
     if (!mounted) return;
 
     // Total real; nunca menor que o que já está carregado (o contador
@@ -2926,7 +2999,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         (envelope.conteudoTexto ?? 'Envelope', envelope.id),
     ];
 
+    final size = MediaQuery.sizeOf(context);
     return AppBar(
+      toolbarHeight: size.width > size.height && size.width >= 560 ? 48 : null,
       title: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
@@ -3019,14 +3094,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           // Menu de seleção
           selectionItems: _buildSelectionMenuItems(notebook: notebook),
           onSelectionSelected: _onSelectionMenuSelected,
+          onOpened: _dismissKeyboard,
         ),
+      ],
+    );
+  }
+
+  /// Na horizontal, "Editando anotação" e Cancelar/Salvar moram no
+  /// cabeçalho: a barra embaixo comia a pouca altura que sobra com
+  /// o teclado aberto. Na vertical a barra continua embaixo.
+  PreferredSizeWidget _buildEditingAppBar() {
+    final scheme = Theme.of(context).colorScheme;
+    return AppBar(
+      toolbarHeight: 48,
+      leading: Icon(Icons.edit_outlined, color: scheme.primary),
+      title: Text(tr('Editando anotação')),
+      actions: [
+        TextButton.icon(
+          onPressed: _savingEdit ? null : _cancelInlineEdit,
+          icon: const Icon(Icons.close),
+          label: Text(tr('Cancelar')),
+        ),
+        const SizedBox(width: 8),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _editController!,
+          builder: (context, value, _) {
+            final dirty = value.text != (_editingInitialText ?? '');
+            return FilledButton.icon(
+              onPressed: (dirty && !_savingEdit) ? _saveInlineEdit : null,
+              icon: _savingEdit
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check),
+              label: Text(tr('Salvar')),
+            );
+          },
+        ),
+        const SizedBox(width: 12),
       ],
     );
   }
 
   PreferredSizeWidget _buildSelectionAppBar({required bool notebook}) {
     final count = _selectedIds.length;
+    final size = MediaQuery.sizeOf(context);
     return AppBar(
+      toolbarHeight: size.width > size.height && size.width >= 560 ? 48 : null,
       leading: IconButton(
         icon: const Icon(Icons.close),
         tooltip: tr('Cancelar seleção'),
@@ -3035,6 +3151,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       title: Text(tr('$count selecionada${count == 1 ? '' : 's'}')),
       actions: [
         PopupMenuButton<String>(
+          onOpened: _dismissKeyboard,
           icon: const Icon(Icons.checklist),
           tooltip: tr('Ações ($count)'),
           itemBuilder: (_) => _buildSelectionMenuItems(notebook: notebook),
@@ -3068,7 +3185,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   PreferredSizeWidget _buildSearchAppBar() {
     final total = _searchSession.totalOccurrences;
     final current = _searchSession.currentOccurrenceFlat;
+    final size = MediaQuery.sizeOf(context);
     return AppBar(
+      toolbarHeight: size.width > size.height && size.width >= 560 ? 48 : null,
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         tooltip: tr('Fechar busca'),
@@ -3139,6 +3258,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           orElse: () => const <String>{},
         );
 
+    final screenSize = MediaQuery.sizeOf(context);
+    final isLandscape =
+        screenSize.width > screenSize.height && screenSize.width >= 560;
+    // Na horizontal as anotações vivem numa coluna centrada de no
+    // máximo 820px: balão/linha e campo de escrita alinhados, sem
+    // linhas de texto atravessando a tela inteira.
+    final sidePadding = isLandscape
+        ? ((screenSize.width - 820) / 2).clamp(8.0, double.infinity)
+        : 8.0;
     final tagsById = <String, Tag>{
       for (final tag
           in ref
@@ -3169,8 +3297,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ? _buildSearchAppBar()
             : _selecting
             ? _buildSelectionAppBar(notebook: notebook)
+            : _editingMessageId != null && _editController != null
+            ? _buildEditingAppBar()
             : _buildNormalAppBar(conversationAsync, notebook: notebook),
-        body: Column(
+        body: Focus(
+          focusNode: _blankFocus,
+          child: Column(
           children: [
             if (_automaticTitle)
               MaterialBanner(
@@ -3216,12 +3348,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           scrollOffsetController: _scrollOffsetController,
                           itemPositionsListener: _positionsListener,
                           reverse: true,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 12,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: sidePadding,
+                            vertical: isLandscape ? 8 : 12,
                           ),
-                          itemCount: _ordered.length,
+                          itemCount:
+                              _ordered.length +
+                              (_editingMessageId != null ? 1 : 0),
                           itemBuilder: (context, displayIndex) {
+                            if (displayIndex >= _ordered.length) {
+                              return SizedBox(
+                                height: MediaQuery.sizeOf(context).height,
+                              );
+                            }
                             final index = _ordered.length - 1 - displayIndex;
                             final message = _ordered[index];
                             final dimmed = _moveActive && message.id == _moveId;
@@ -3243,6 +3382,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                   )
                                 : null;
                             return _ItemProbe(
+                              key: isEditing ? _editingItemKey : null,
                               index: index,
                               registry: _probes,
                               keepAlive: _moveActive && message.id == _moveId,
@@ -3325,7 +3465,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             // Troca com animação simples e rápida: fade + altura,
             // ancorada embaixo. O rascunho de nova anotação vive em
             // [_controller] e volta intacto ao sair da edição.
-            AnimatedSwitcher(
+            Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: isLandscape ? 820 : double.infinity,
+                ),
+                child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
               transitionBuilder: (child, animation) => FadeTransition(
                 opacity: animation,
@@ -3336,14 +3481,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 ),
               ),
               child: _editingMessageId != null && _editController != null
-                  ? _EditBar(
-                      key: const ValueKey('edit-bar'),
-                      controller: _editController!,
-                      initialText: _editingInitialText ?? '',
-                      saving: _savingEdit,
-                      onSave: _saveInlineEdit,
-                      onCancel: _cancelInlineEdit,
-                    )
+                  ? const SizedBox.shrink(key: ValueKey('edit-header'))
                   : _Composer(
                       key: const ValueKey('composer'),
                       controller: _controller,
@@ -3355,8 +3493,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           ? null
                           : _onAttachPressed,
                     ),
+                ),
+              ),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -3435,9 +3576,11 @@ class _Composer extends StatefulWidget {
 class _ComposerState extends State<_Composer> {
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height && size.width >= 560;
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+        padding: EdgeInsets.fromLTRB(8, isLandscape ? 4 : 8, 8, isLandscape ? 4 : 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -3452,7 +3595,10 @@ class _ComposerState extends State<_Composer> {
                 undoController: widget.undoController,
                 enabled: widget.enabled,
                 minLines: 1,
-                maxLines: 6,
+                // Na horizontal o campo cresce menos: com o teclado
+                // aberto, 6 linhas comiam a tela das anotações.
+                maxLines: isLandscape ? 3 : 6,
+                scrollPadding: const EdgeInsets.only(bottom: 24),
                 textInputAction: TextInputAction.newline,
                 inputFormatters: [ListContinuationFormatter()],
                 decoration: InputDecoration(
@@ -3491,71 +3637,6 @@ class _ComposerState extends State<_Composer> {
 ///   escuta o [controller] para reagir a cada tecla sem reconstruir
 ///   a tela inteira;
 /// - Durante o salvamento ([saving]), mostra progresso no Salvar e
-///   desativa os dois botões; em erro, a edição continua aberta.
-class _EditBar extends StatelessWidget {
-  final TextEditingController controller;
-  final String initialText;
-  final bool saving;
-  final VoidCallback onSave;
-  final VoidCallback onCancel;
-
-  const _EditBar({
-    super.key,
-    required this.controller,
-    required this.initialText,
-    required this.saving,
-    required this.onSave,
-    required this.onCancel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-        child: Row(
-          children: [
-            Icon(Icons.edit_outlined, color: scheme.primary),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                tr('Editando anotação'),
-                style: Theme.of(context).textTheme.titleSmall,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            TextButton.icon(
-              onPressed: saving ? null : onCancel,
-              icon: const Icon(Icons.close),
-              label: Text(tr('Cancelar')),
-            ),
-            const SizedBox(width: 8),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: controller,
-              builder: (context, value, _) {
-                final dirty = value.text != initialText;
-                return FilledButton.icon(
-                  onPressed: (dirty && !saving) ? onSave : null,
-                  icon: saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check),
-                  label: Text(tr('Salvar')),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _Drop {
   final int? index;
   final double? lineY; // Y global da linha de inserção
@@ -3590,6 +3671,7 @@ class _ItemProbe extends StatefulWidget {
   final Widget child;
 
   const _ItemProbe({
+    super.key,
     required this.index,
     required this.registry,
     required this.keepAlive,
@@ -3718,6 +3800,11 @@ class _AnimatedMoreMenu extends StatefulWidget {
   final List<PopupMenuEntry<String>> selectionItems;
   final void Function(String) onSelectionSelected;
 
+  /// Chamado ao abrir o menu: encerra o teclado de vez (foco
+  /// neutro), senão ele descia ao abrir e voltava a subir durante
+  /// a navegação pelas opções.
+  final VoidCallback? onOpened;
+
   const _AnimatedMoreMenu({
     required this.selecting,
     required this.selectedCount,
@@ -3725,6 +3812,7 @@ class _AnimatedMoreMenu extends StatefulWidget {
     required this.onNormalSelected,
     required this.selectionItems,
     required this.onSelectionSelected,
+    this.onOpened,
   });
 
   @override
@@ -3772,6 +3860,7 @@ class _AnimatedMoreMenuState extends State<_AnimatedMoreMenu>
           color: isSelection ? scheme.primary : null,
         ),
         tooltip: isSelection ? tr('Ações (${widget.selectedCount})') : tr('Mais'),
+        onOpened: widget.onOpened,
         onSelected: isSelection
             ? widget.onSelectionSelected
             : widget.onNormalSelected,

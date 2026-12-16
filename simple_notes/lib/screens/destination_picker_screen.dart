@@ -7,6 +7,7 @@ import '../security/unlock_flow.dart';
 import '../utils/text_normalize.dart';
 import '../widgets/app_state_view.dart';
 import '../l10n/translations.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 /// Sprint 7 (7.4) — escolha da Nota de destino para encaminhar (e,
 /// no bloco 7.6, para receber compartilhamento externo).
@@ -58,8 +59,8 @@ class _DestinationPickerScreenState
     final controller = TextEditingController();
     final titulo = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => LandscapeFormDialog(
+        icon: Icons.note_add_outlined,
         title: Text(tr('Nova nota')),
         content: TextField(
           controller: controller,

@@ -19,6 +19,7 @@ import '../utils/format.dart';
 import '../utils/text_normalize.dart';
 import '../l10n/translations.dart';
 import 'highlighted_text.dart';
+import 'landscape_form_dialog.dart';
 
 // ---------------------------------------------------------------------
 // Fallback
@@ -890,8 +891,8 @@ class _GoToPageDialogState extends State<_GoToPageDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
+  Widget build(BuildContext context) => LandscapeFormDialog(
+    icon: Icons.menu_book_outlined,
     title: Text(tr('Ir para a página')),
     content: TextField(
       controller: _controller,
@@ -1923,6 +1924,8 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                   ),
                   if (!_raw)
                     PopupMenuButton<String>(
+                      onOpened: () =>
+                          FocusManager.instance.primaryFocus?.unfocus(),
                       icon: const Icon(Icons.tune),
                       tooltip: tr('Opções da tabela'),
                       onSelected: (v) {

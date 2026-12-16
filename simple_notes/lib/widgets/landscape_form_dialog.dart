@@ -60,10 +60,16 @@ class LandscapeFieldPair extends StatelessWidget {
   final Widget first;
   final Widget second;
 
+  /// Proporção das colunas na horizontal (ex.: Nome 3 | Extensão 1).
+  final int firstFlex;
+  final int secondFlex;
+
   const LandscapeFieldPair({
     super.key,
     required this.first,
     required this.second,
+    this.firstFlex = 1,
+    this.secondFlex = 1,
   });
 
   @override
@@ -83,9 +89,9 @@ class LandscapeFieldPair extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(child: first),
+        Expanded(flex: firstFlex, child: first),
         const SizedBox(width: 12),
-        Expanded(child: second),
+        Expanded(flex: secondFlex, child: second),
       ],
     );
   }

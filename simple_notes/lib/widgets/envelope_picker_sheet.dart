@@ -5,6 +5,7 @@ import '../providers/conversation_providers.dart';
 import '../repositories/new_message.dart';
 import '../utils/text_normalize.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 /// Folha de seleção de envelope (buscar, criar novo, escolher da
 /// árvore). Devolve o id do envelope escolhido, ou `null` se a folha
@@ -176,8 +177,8 @@ class _EnvelopePickerSheetState<T>
     var enteredName = '';
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => LandscapeFormDialog(
+        icon: Icons.create_new_folder_outlined,
         title: Text(tr('Novo envelope')),
         content: TextField(
           autofocus: true,

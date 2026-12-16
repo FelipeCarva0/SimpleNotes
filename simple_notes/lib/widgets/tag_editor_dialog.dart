@@ -5,6 +5,7 @@ import '../providers/tag_providers.dart';
 import '../repositories/tag_repository.dart';
 import '../utils/tag_colors.dart';
 import 'color_wheel.dart';
+import 'landscape_form_dialog.dart';
 import '../l10n/translations.dart';
 
 /// Cria uma Tag (nome + cor da paleta). Se o nome normalizado já existir,
@@ -151,32 +152,36 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return LandscapeFormDialog(
+      icon: Icons.label_outline,
       title: Text(widget.title),
-      content: SingleChildScrollView(
-        child: Column(
+      content: LandscapeFieldPair(
+        firstFlex: 2,
+        secondFlex: 3,
+        first: TextField(
+          controller: _controller,
+          autofocus: true,
+          enabled: !_saving,
+          maxLength: 30,
+          textCapitalization: TextCapitalization.characters,
+          decoration: InputDecoration(
+            labelText: tr('Nome'),
+            helperText: widget.helper ?? tr('Salvo em maiúsculas'),
+            helperMaxLines: 2,
+            errorText: _error,
+            counterText: '',
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: (_) => _save(),
+        ),
+        // Na horizontal Nome e Cor ficam lado a lado; na vertical
+        // a cor volta pra baixo do nome, como sempre.
+        second: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              enabled: !_saving,
-              maxLength: 30,
-              textCapitalization: TextCapitalization.characters,
-              decoration: InputDecoration(
-                labelText: tr('Nome'),
-                helperText: widget.helper ?? tr('Salvo em maiúsculas'),
-                helperMaxLines: 2,
-                errorText: _error,
-                counterText: '',
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-              onSubmitted: (_) => _save(),
-            ),
-            const SizedBox(height: 16),
             Text(tr('Cor'), style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 8),
             Wrap(

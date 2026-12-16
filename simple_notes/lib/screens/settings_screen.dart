@@ -8,6 +8,7 @@ import '../widgets/color_wheel.dart';
 import 'calendar_settings_screen.dart';
 import 'terms_about_screens.dart';
 import '../l10n/translations.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -632,9 +633,8 @@ class _StyleNameDialogState extends State<_StyleNameDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = widget.strings;
-    return AlertDialog(
-      scrollable: true,
-      icon: const Icon(Icons.bookmark_add_outlined),
+    return LandscapeFormDialog(
+      icon: Icons.bookmark_add_outlined,
       title: Text(strings.saveAsNewStyle),
       content: TextField(
         controller: _controller,

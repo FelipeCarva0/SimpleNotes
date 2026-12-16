@@ -158,8 +158,8 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     var enteredMinutes = '';
     final minutes = await showDialog<int>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => LandscapeFormDialog(
+        icon: Icons.timer_outlined,
         title: Text(tr('Antecedência personalizada')),
         content: TextField(
           keyboardType: TextInputType.number,
