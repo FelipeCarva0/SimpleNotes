@@ -77,6 +77,7 @@ class _BiometricUnlockDialogState extends State<_BiometricUnlockDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Row(
         children: [
           const Icon(Icons.lock_outline),

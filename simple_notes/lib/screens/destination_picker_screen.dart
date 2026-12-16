@@ -59,6 +59,7 @@ class _DestinationPickerScreenState
     final titulo = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Nova nota')),
         content: TextField(
           controller: controller,

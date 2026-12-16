@@ -29,28 +29,88 @@ class _MainShellState extends State<MainShell> {
     };
   }
 
+  void _select(int index) {
+    // Trocar de aba é trocar de tela, mas não é navegação:
+    // sem isto o aviso de uma aba vazava pras outras. O
+    // observador de rotas (top_notices.dart) cuida das
+    // telas empilhadas; aqui é a aba.
+    if (index != _index) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+    }
+    setState(() {
+      _index = index;
+      _visited.add(index);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    // Horizontal: a navegação vira trilho lateral e devolve a
+    // altura que a barra inferior ocupava para o conteúdo.
+    final isLandscape = size.width > size.height && size.width >= 560;
+    final tabs = IndexedStack(
+      index: _index,
+      children: [_tab(0), _tab(1), _tab(2)],
+    );
+    if (isLandscape) {
+      // Com o teclado aberto a altura visível pode cair abaixo do
+      // que os 3 destinos com rótulo ocupam (~192): o trilho
+      // achata (sem rótulos) em vez de estourar.
+      final visibleHeight =
+          size.height - MediaQuery.viewInsetsOf(context).bottom;
+      final compactRail = visibleHeight < 260;
+      return Scaffold(
+        body: Row(
+          children: [
+            // Rolável: com o teclado aberto a altura encolhe e o
+            // trilho não pode estourar por baixo.
+            SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: MediaQuery.sizeOf(context).height -
+                      MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                child: IntrinsicHeight(
+                  child: NavigationRail(
+                    selectedIndex: _index,
+                    onDestinationSelected: _select,
+                    minWidth: compactRail ? 64 : 80,
+                    labelType: compactRail
+                        ? NavigationRailLabelType.none
+                        : NavigationRailLabelType.all,
+                    destinations: [
+                      NavigationRailDestination(
+                        icon: Icon(Icons.calendar_month_outlined),
+                        selectedIcon: Icon(Icons.calendar_month),
+                        label: Text(tr('Calendário')),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.chat_bubble_outline),
+                        selectedIcon: Icon(Icons.chat_bubble),
+                        label: Text(tr('Notas')),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.person_outline),
+                        selectedIcon: Icon(Icons.person),
+                        label: Text(tr('Eu')),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: tabs),
+          ],
+        ),
+      );
+    }
     return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: [_tab(0), _tab(1), _tab(2)],
-      ),
+      body: tabs,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (index) {
-          // Trocar de aba é trocar de tela, mas não é navegação:
-          // sem isto o aviso de uma aba vazava pras outras. O
-          // observador de rotas (top_notices.dart) cuida das
-          // telas empilhadas; aqui é a aba.
-          if (index != _index) {
-            ScaffoldMessenger.of(context).clearSnackBars();
-          }
-          setState(() {
-            _index = index;
-            _visited.add(index);
-          });
-        },
+        onDestinationSelected: _select,
         destinations: [
           NavigationDestination(
             icon: Icon(Icons.calendar_month_outlined),

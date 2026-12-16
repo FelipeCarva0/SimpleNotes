@@ -123,6 +123,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
         context: context,
         barrierDismissible: false,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text(tr('Restaurar rascunho?')),
           content: Text(
             tr('Há uma edição não salva deste arquivo. O arquivo original ') +
@@ -241,6 +242,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Alterações não salvas')),
         content: Text(tr('Deseja salvar as alterações neste arquivo?')),
         actions: [

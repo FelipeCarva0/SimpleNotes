@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../calendar/calendar_mark.dart';
 import '../l10n/translations.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 class CalendarMarkEditorResult {
   final CalendarMarkDraft draft;
@@ -100,52 +101,65 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     _reminderOffsets = widget.reminderOffsets.toSet();
   }
 
+  final _blankFocus = FocusNode();
+
+  void _dismissKeyboard() => _blankFocus.requestFocus();
+
   @override
   void dispose() {
     _titleController.dispose();
     _descriptionController.dispose();
     _intervalController.dispose();
     _countController.dispose();
+    _blankFocus.dispose();
     super.dispose();
   }
 
   Future<void> _chooseDate() async {
+    _dismissKeyboard();
     final date = await showDatePicker(
       context: context,
       initialDate: _date,
       firstDate: DateTime(1900),
       lastDate: DateTime(2200),
     );
+    _dismissKeyboard();
     if (date != null) setState(() => _date = CalendarMark.dateOnly(date));
   }
 
   Future<void> _chooseTime() async {
+    _dismissKeyboard();
     final initial = _timeMinutes == null
         ? TimeOfDay.now()
         : TimeOfDay(hour: _timeMinutes! ~/ 60, minute: _timeMinutes! % 60);
     final time = await showTimePicker(context: context, initialTime: initial);
+    _dismissKeyboard();
     if (time != null) {
       setState(() => _timeMinutes = time.hour * 60 + time.minute);
     }
   }
 
   Future<void> _chooseUntil() async {
+    _dismissKeyboard();
     final until = await showDatePicker(
       context: context,
       initialDate: _recurrenceUntil ?? _date,
       firstDate: _date,
       lastDate: DateTime(2200),
     );
+    _dismissKeyboard();
     if (until != null) {
       setState(() => _recurrenceUntil = CalendarMark.dateOnly(until));
     }
   }
 
   Future<void> _addCustomReminder() async {
+    _dismissKeyboard();
     var enteredMinutes = '';
     final minutes = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Antecedência personalizada')),
         content: TextField(
           keyboardType: TextInputType.number,
@@ -168,6 +182,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
         ],
       ),
     );
+    _dismissKeyboard();
     if (minutes == null) return;
     if (minutes < 0) {
       setState(() => _error = tr('A antecedência precisa ser zero ou maior.'));
@@ -252,309 +267,432 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
   Widget build(BuildContext context) {
     final linked = _isLinked;
     final screenSize = MediaQuery.sizeOf(context);
+    final isLandscape =
+        screenSize.width > screenSize.height && screenSize.width >= 560;
+    final title = widget.mark == null
+        ? tr('Nova marcação')
+        : tr('Editar marcação');
+
+    // Campos agrupados para os dois formatos: na vertical uma
+    // coluna rolável; na horizontal, tela cheia em duas colunas
+    // roláveis (principal | repetição e lembretes), para o teclado
+    // não esconder o campo em edição.
+    final mainFields = <Widget>[
+      TextField(
+        controller: _titleController,
+        autofocus: !linked,
+        scrollPadding: const EdgeInsets.only(bottom: 24),
+        decoration: InputDecoration(
+          isDense: isLandscape,
+          contentPadding: isLandscape
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+              : null,
+          labelText: tr('Título'),
+          hintText: linked
+              ? tr('Vazio usa o formato da anotação')
+              : null,
+        ),
+        textCapitalization: TextCapitalization.sentences,
+      ),
+      SizedBox(height: isLandscape ? 8 : 12),
+      if (!linked) ...[
+        TextField(
+          controller: _descriptionController,
+          scrollPadding: const EdgeInsets.only(bottom: 24),
+          decoration: InputDecoration(
+            isDense: isLandscape,
+            contentPadding: isLandscape
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+                : null,
+            labelText: tr('Descrição'),
+          ),
+          minLines: isLandscape ? 1 : 2,
+          maxLines: isLandscape ? 3 : 4,
+        ),
+        SizedBox(height: isLandscape ? 8 : 12),
+      ],
+      ListTile(
+        dense: isLandscape,
+        visualDensity: isLandscape ? VisualDensity.compact : null,
+        minTileHeight: isLandscape ? 44 : null,
+        contentPadding: EdgeInsets.zero,
+        // ITEM 5 — ícone identificador à esquerda (antes era
+        // trailing; o toque na linha continua abrindo o seletor).
+        leading: const Icon(Icons.calendar_month),
+        title: Text(tr('Data')),
+        subtitle: Text(_dateLabel(context, _date)),
+        onTap: _chooseDate,
+      ),
+      ListTile(
+        dense: isLandscape,
+        visualDensity: isLandscape ? VisualDensity.compact : null,
+        minTileHeight: isLandscape ? 44 : null,
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.schedule_outlined),
+        title: Text(tr('Horário')),
+        subtitle: Text(
+          _timeMinutes == null
+              ? tr('Usar horário padrão')
+              : MaterialLocalizations.of(context).formatTimeOfDay(
+                  TimeOfDay(
+                    hour: _timeMinutes! ~/ 60,
+                    minute: _timeMinutes! % 60,
+                  ),
+                ),
+        ),
+        trailing: Wrap(
+          children: [
+            if (_timeMinutes != null)
+              IconButton(
+                tooltip: tr('Remover horário'),
+                onPressed: () {
+                  _dismissKeyboard();
+                  setState(() => _timeMinutes = null);
+                },
+                icon: const Icon(Icons.clear),
+              ),
+            IconButton(
+              tooltip: tr('Escolher horário'),
+              onPressed: _chooseTime,
+              icon: const Icon(Icons.schedule),
+            ),
+          ],
+        ),
+      ),
+    ];
+    final recurrenceFields = <Widget>[
+      DropdownButtonFormField<RecurrenceType>(
+        initialValue: _recurrenceType,
+        isDense: isLandscape,
+        onTap: _dismissKeyboard,
+        decoration: InputDecoration(
+          isDense: isLandscape,
+          contentPadding: isLandscape
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+              : null,
+          labelText: tr('Repetir'),
+        ),
+        items: [
+          DropdownMenuItem(
+            value: RecurrenceType.none,
+            child: Row(
+              children: [
+                Icon(Icons.block_outlined),
+                SizedBox(width: 12),
+                Text(tr('Nunca')),
+              ],
+            ),
+          ),
+          DropdownMenuItem(
+            value: RecurrenceType.daily,
+            child: Row(
+              children: [
+                Icon(Icons.today_outlined),
+                SizedBox(width: 12),
+                Text(tr('Todo dia')),
+              ],
+            ),
+          ),
+          DropdownMenuItem(
+            value: RecurrenceType.weekly,
+            child: Row(
+              children: [
+                Icon(Icons.date_range_outlined),
+                SizedBox(width: 12),
+                Text(tr('Toda semana')),
+              ],
+            ),
+          ),
+          DropdownMenuItem(
+            value: RecurrenceType.monthly,
+            child: Row(
+              children: [
+                Icon(Icons.calendar_view_month_outlined),
+                SizedBox(width: 12),
+                Text(tr('Todo mês')),
+              ],
+            ),
+          ),
+          DropdownMenuItem(
+            value: RecurrenceType.yearly,
+            child: Row(
+              children: [
+                Icon(Icons.event_repeat_outlined),
+                SizedBox(width: 12),
+                Text(tr('Todo ano')),
+              ],
+            ),
+          ),
+        ],
+        onChanged: (value) {
+          if (value != null) setState(() => _recurrenceType = value);
+        },
+      ),
+      if (_recurrenceType != RecurrenceType.none) ...[
+        const SizedBox(height: 16),
+        TextField(
+          controller: _intervalController,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            isDense: isLandscape,
+            contentPadding: isLandscape
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+                : null,
+            labelText: tr('Repetir a cada'),
+            suffixText: tr('intervalo(s)'),
+          ),
+        ),
+        if (_recurrenceType == RecurrenceType.weekly)
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 12),
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 6,
+              children: [
+                for (var weekday = 1; weekday <= 7; weekday++)
+                  FilterChip(
+                    label: Text(
+                      const [
+                        'S',
+                        'T',
+                        'Q',
+                        'Q',
+                        'S',
+                        'S',
+                        'D',
+                      ][weekday - 1],
+                    ),
+                    selected:
+                        (_recurrenceDays & (1 << (weekday - 1))) != 0,
+                    onSelected: (selected) {
+                      _dismissKeyboard();
+                      setState(() {
+                      final bit = 1 << (weekday - 1);
+                      _recurrenceDays = selected
+                          ? _recurrenceDays | bit
+                          : _recurrenceDays & ~bit;
+                      });
+                    },
+                  ),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: DropdownButtonFormField<int>(
+            initialValue: _recurrenceEndMode,
+            isDense: isLandscape,
+            onTap: _dismissKeyboard,
+            decoration: InputDecoration(
+              isDense: isLandscape,
+              contentPadding: isLandscape
+                  ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+                  : null,
+              labelText: tr('Termina'),
+            ),
+            items: [
+              DropdownMenuItem(
+                value: 0,
+                child: Row(
+                  children: [
+                    Icon(Icons.block_outlined),
+                    SizedBox(width: 12),
+                    Text(tr('Nunca')),
+                  ],
+                ),
+              ),
+              DropdownMenuItem(
+                value: 1,
+                child: Row(
+                  children: [
+                    Icon(Icons.event_outlined),
+                    SizedBox(width: 12),
+                    Text(tr('Em uma data')),
+                  ],
+                ),
+              ),
+              DropdownMenuItem(
+                value: 2,
+                child: Row(
+                  children: [
+                    Icon(Icons.repeat_outlined),
+                    SizedBox(width: 12),
+                    Text(tr('Após N vezes')),
+                  ],
+                ),
+              ),
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() {
+                _recurrenceEndMode = value;
+                _recurrenceUntil = value == 1
+                    ? (_recurrenceUntil ?? _date)
+                    : null;
+                if (value == 2 && _countController.text.isEmpty) {
+                  _countController.text = '1';
+                }
+                if (value != 2) _countController.clear();
+              });
+            },
+          ),
+        ),
+        if (_recurrenceUntil != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              // ITEM 5 — ícone identificador à esquerda.
+              leading: const Icon(Icons.event_outlined),
+              title: Text(tr('Data final')),
+              subtitle: Text(_dateLabel(context, _recurrenceUntil!)),
+              onTap: _chooseUntil,
+            ),
+          ),
+        if (_recurrenceEndMode == 2)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: TextField(
+              controller: _countController,
+              keyboardType: TextInputType.number,
+              scrollPadding: const EdgeInsets.only(bottom: 24),
+              decoration: InputDecoration(
+                isDense: isLandscape,
+                contentPadding: isLandscape
+                    ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+                    : null,
+                labelText: tr('Número de ocorrências'),
+              ),
+            ),
+          ),
+      ],
+    ];
+    final reminderFields = <Widget>[
+      SizedBox(height: isLandscape ? 8 : 12),
+      Text(tr('Lembretes'), style: Theme.of(context).textTheme.titleSmall),
+      Wrap(
+        spacing: 4,
+        runSpacing: 6,
+        children: [
+          for (final offset in const [0, 10, 60, 1440, 10080])
+            FilterChip(
+              // ITEM 5 — ícone identificador em cada opção.
+              avatar: const Icon(Icons.alarm_outlined, size: 18),
+              label: Text(_reminderLabel(offset)),
+              selected: _reminderOffsets.contains(offset),
+              onSelected: (selected) {
+                _dismissKeyboard();
+                setState(() {
+                if (selected) {
+                  _reminderOffsets.add(offset);
+                } else {
+                  _reminderOffsets.remove(offset);
+                }
+                });
+              },
+            ),
+          ActionChip(
+            avatar: const Icon(Icons.add_alarm_outlined, size: 18),
+            label: Text(tr('Personalizado')),
+            onPressed: _addCustomReminder,
+          ),
+          for (final offset in _reminderOffsets.difference({
+            0,
+            10,
+            60,
+            1440,
+            10080,
+          }))
+            InputChip(
+              avatar: const Icon(Icons.alarm_outlined, size: 18),
+              label: Text(_reminderLabel(offset)),
+              selected: true,
+              onDeleted: () {
+                _dismissKeyboard();
+                setState(() => _reminderOffsets.remove(offset));
+              },
+            ),
+        ],
+      ),
+      if (_error != null) ...[
+        const SizedBox(height: 8),
+        Text(
+          _error!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      ],
+    ];
+
+    if (isLandscape) {
+      return Dialog.fullscreen(
+        child: Scaffold(
+          appBar: landscapeFormAppBar(
+            context,
+            icon: Icons.event_note_outlined,
+            title: Text(title),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('Cancelar')),
+              ),
+              FilledButton(
+                onPressed: _save,
+                child: Text(tr('Salvar')),
+              ),
+            ],
+          ),
+          // Tocar fora de um campo abaixa o teclado; os toques nos
+          // próprios campos/botões continuam valendo normalmente.
+          body: Focus(
+            focusNode: _blankFocus,
+            child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: _dismissKeyboard,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  children: mainFields,
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  children: [...recurrenceFields, ...reminderFields],
+                ),
+              ),
+              ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       scrollable: true,
       actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       actionsOverflowButtonSpacing: 8,
-      title: Text(widget.mark == null ? tr('Nova marcação') : tr('Editar marcação')),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+      title: Text(title),
+      content: Focus(
+        focusNode: _blankFocus,
+        child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _dismissKeyboard,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
         child: SizedBox(
           width: screenSize.width > 452 ? 420 : screenSize.width - 64,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _titleController,
-                autofocus: !linked,
-                scrollPadding: const EdgeInsets.only(bottom: 260),
-                decoration: InputDecoration(
-                  labelText: tr('Título'),
-                  hintText: linked
-                      ? tr('Vazio usa o formato da anotação')
-                      : null,
-                ),
-                textCapitalization: TextCapitalization.sentences,
+                children: [...mainFields, ...recurrenceFields, ...reminderFields],
               ),
-              const SizedBox(height: 12),
-              if (!linked) ...[
-                TextField(
-                  controller: _descriptionController,
-                  scrollPadding: const EdgeInsets.only(bottom: 260),
-                  decoration: InputDecoration(labelText: tr('Descrição')),
-                  minLines: 2,
-                  maxLines: 4,
-                ),
-                const SizedBox(height: 12),
-              ],
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                // ITEM 5 — ícone identificador à esquerda (antes era
-                // trailing; o toque na linha continua abrindo o seletor).
-                leading: const Icon(Icons.calendar_month),
-                title: Text(tr('Data')),
-                subtitle: Text(_dateLabel(context, _date)),
-                onTap: _chooseDate,
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.schedule_outlined),
-                title: Text(tr('Horário')),
-                subtitle: Text(
-                  _timeMinutes == null
-                      ? tr('Usar horário padrão')
-                      : MaterialLocalizations.of(context).formatTimeOfDay(
-                          TimeOfDay(
-                            hour: _timeMinutes! ~/ 60,
-                            minute: _timeMinutes! % 60,
-                          ),
-                        ),
-                ),
-                trailing: Wrap(
-                  children: [
-                    if (_timeMinutes != null)
-                      IconButton(
-                        tooltip: tr('Remover horário'),
-                        onPressed: () => setState(() => _timeMinutes = null),
-                        icon: const Icon(Icons.clear),
-                      ),
-                    IconButton(
-                      tooltip: tr('Escolher horário'),
-                      onPressed: _chooseTime,
-                      icon: const Icon(Icons.schedule),
-                    ),
-                  ],
-                ),
-              ),
-              DropdownButtonFormField<RecurrenceType>(
-                initialValue: _recurrenceType,
-                decoration: InputDecoration(labelText: tr('Repetir')),
-                items: [
-                  DropdownMenuItem(
-                    value: RecurrenceType.none,
-                    child: Row(
-                      children: [
-                        Icon(Icons.block_outlined),
-                        SizedBox(width: 12),
-                        Text(tr('Nunca')),
-                      ],
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: RecurrenceType.daily,
-                    child: Row(
-                      children: [
-                        Icon(Icons.today_outlined),
-                        SizedBox(width: 12),
-                        Text(tr('Todo dia')),
-                      ],
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: RecurrenceType.weekly,
-                    child: Row(
-                      children: [
-                        Icon(Icons.date_range_outlined),
-                        SizedBox(width: 12),
-                        Text(tr('Toda semana')),
-                      ],
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: RecurrenceType.monthly,
-                    child: Row(
-                      children: [
-                        Icon(Icons.calendar_view_month_outlined),
-                        SizedBox(width: 12),
-                        Text(tr('Todo mês')),
-                      ],
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: RecurrenceType.yearly,
-                    child: Row(
-                      children: [
-                        Icon(Icons.event_repeat_outlined),
-                        SizedBox(width: 12),
-                        Text(tr('Todo ano')),
-                      ],
-                    ),
-                  ),
-                ],
-                onChanged: (value) {
-                  if (value != null) setState(() => _recurrenceType = value);
-                },
-              ),
-              if (_recurrenceType != RecurrenceType.none) ...[
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _intervalController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: tr('Repetir a cada'),
-                    suffixText: tr('intervalo(s)'),
-                  ),
-                ),
-                if (_recurrenceType == RecurrenceType.weekly)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 12),
-                    child: Wrap(
-                      spacing: 4,
-                      runSpacing: 6,
-                      children: [
-                        for (var weekday = 1; weekday <= 7; weekday++)
-                          FilterChip(
-                            label: Text(
-                              const [
-                                'S',
-                                'T',
-                                'Q',
-                                'Q',
-                                'S',
-                                'S',
-                                'D',
-                              ][weekday - 1],
-                            ),
-                            selected:
-                                (_recurrenceDays & (1 << (weekday - 1))) != 0,
-                            onSelected: (selected) => setState(() {
-                              final bit = 1 << (weekday - 1);
-                              _recurrenceDays = selected
-                                  ? _recurrenceDays | bit
-                                  : _recurrenceDays & ~bit;
-                            }),
-                          ),
-                      ],
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _recurrenceEndMode,
-                    decoration: InputDecoration(labelText: tr('Termina')),
-                    items: [
-                      DropdownMenuItem(
-                        value: 0,
-                        child: Row(
-                          children: [
-                            Icon(Icons.block_outlined),
-                            SizedBox(width: 12),
-                            Text(tr('Nunca')),
-                          ],
-                        ),
-                      ),
-                      DropdownMenuItem(
-                        value: 1,
-                        child: Row(
-                          children: [
-                            Icon(Icons.event_outlined),
-                            SizedBox(width: 12),
-                            Text(tr('Em uma data')),
-                          ],
-                        ),
-                      ),
-                      DropdownMenuItem(
-                        value: 2,
-                        child: Row(
-                          children: [
-                            Icon(Icons.repeat_outlined),
-                            SizedBox(width: 12),
-                            Text(tr('Após N vezes')),
-                          ],
-                        ),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      if (value == null) return;
-                      setState(() {
-                        _recurrenceEndMode = value;
-                        _recurrenceUntil = value == 1
-                            ? (_recurrenceUntil ?? _date)
-                            : null;
-                        if (value == 2 && _countController.text.isEmpty) {
-                          _countController.text = '1';
-                        }
-                        if (value != 2) _countController.clear();
-                      });
-                    },
-                  ),
-                ),
-                if (_recurrenceUntil != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      // ITEM 5 — ícone identificador à esquerda.
-                      leading: const Icon(Icons.event_outlined),
-                      title: Text(tr('Data final')),
-                      subtitle: Text(_dateLabel(context, _recurrenceUntil!)),
-                      onTap: _chooseUntil,
-                    ),
-                  ),
-                if (_recurrenceEndMode == 2)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: TextField(
-                      controller: _countController,
-                      keyboardType: TextInputType.number,
-                      scrollPadding: const EdgeInsets.only(bottom: 260),
-                      decoration: InputDecoration(
-                        labelText: tr('Número de ocorrências'),
-                      ),
-                    ),
-                  ),
-              ],
-              const SizedBox(height: 12),
-              Text(tr('Lembretes'), style: Theme.of(context).textTheme.titleSmall),
-              Wrap(
-                spacing: 4,
-                runSpacing: 6,
-                children: [
-                  for (final offset in const [0, 10, 60, 1440, 10080])
-                    FilterChip(
-                      // ITEM 5 — ícone identificador em cada opção.
-                      avatar: const Icon(Icons.alarm_outlined, size: 18),
-                      label: Text(_reminderLabel(offset)),
-                      selected: _reminderOffsets.contains(offset),
-                      onSelected: (selected) => setState(() {
-                        if (selected) {
-                          _reminderOffsets.add(offset);
-                        } else {
-                          _reminderOffsets.remove(offset);
-                        }
-                      }),
-                    ),
-                  ActionChip(
-                    avatar: const Icon(Icons.add_alarm_outlined, size: 18),
-                    label: Text(tr('Personalizado')),
-                    onPressed: _addCustomReminder,
-                  ),
-                  for (final offset in _reminderOffsets.difference({
-                    0,
-                    10,
-                    60,
-                    1440,
-                    10080,
-                  }))
-                    InputChip(
-                      avatar: const Icon(Icons.alarm_outlined, size: 18),
-                      label: Text(_reminderLabel(offset)),
-                      selected: true,
-                      onDeleted: () =>
-                          setState(() => _reminderOffsets.remove(offset)),
-                    ),
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),

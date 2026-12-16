@@ -177,6 +177,7 @@ class _EnvelopePickerSheetState<T>
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Novo envelope')),
         content: TextField(
           autofocus: true,
@@ -220,7 +221,9 @@ class _EnvelopePickerSheetState<T>
   @override
   Widget build(BuildContext context) {
     final options = _options();
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.8;
+    final media = MediaQuery.of(context);
+    final maxHeight =
+        (media.size.height - media.viewInsets.bottom - 24).clamp(160.0, media.size.height * 0.8);
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(

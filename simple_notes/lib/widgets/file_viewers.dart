@@ -891,6 +891,7 @@ class _GoToPageDialogState extends State<_GoToPageDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text(tr('Ir para a página')),
     content: TextField(
       controller: _controller,
@@ -2249,7 +2250,10 @@ class _CsvFileViewerState extends State<CsvFileViewer>
       builder: (_) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.6,
+            maxHeight: (MediaQuery.sizeOf(context).height -
+                    MediaQuery.viewInsetsOf(context).bottom -
+                    24)
+                .clamp(120.0, MediaQuery.sizeOf(context).height * 0.6),
           ),
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),

@@ -24,6 +24,7 @@ enum AttachmentAction {
 Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
   return showModalBottomSheet<AttachmentAction>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: true,
     builder: (context) => SafeArea(
       child: SingleChildScrollView(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 Future<String?> showTextInputDialog(
   BuildContext context, {
@@ -49,7 +50,8 @@ class _TextInputDialogState extends State<_TextInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return LandscapeFormDialog(
+      icon: Icons.edit_outlined,
       title: Text(widget.title),
       content: TextField(
         controller: _controller,

@@ -46,6 +46,7 @@ class _AudioRecorderDialogState extends State<_AudioRecorderDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text(tr('Gravando áudio')),
       content: Row(
         mainAxisSize: MainAxisSize.min,

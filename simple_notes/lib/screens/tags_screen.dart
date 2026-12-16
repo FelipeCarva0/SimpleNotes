@@ -22,6 +22,7 @@ class TagsScreen extends ConsumerWidget {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Excluir tag?')),
         content: Text(
           count == 0

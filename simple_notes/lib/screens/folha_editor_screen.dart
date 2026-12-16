@@ -1561,6 +1561,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Alterações não salvas')),
         content: Text(tr('Deseja salvar as alterações nesta folha?')),
         actions: [

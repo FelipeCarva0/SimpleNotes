@@ -72,7 +72,9 @@ class _TagPickerManySheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tagsAsync = ref.watch(tagsStreamProvider(conversationId));
-    final maxHeight = MediaQuery.of(context).size.height * 0.75;
+    final media = MediaQuery.of(context);
+    final maxHeight =
+        (media.size.height - media.viewInsets.bottom - 24).clamp(160.0, media.size.height * 0.75);
 
     return SafeArea(
       child: ConstrainedBox(

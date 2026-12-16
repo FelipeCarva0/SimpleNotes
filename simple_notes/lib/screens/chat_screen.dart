@@ -572,6 +572,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final newName = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Renomear arquivo')),
         content: TextField(controller: controller, autofocus: true),
         actions: [
@@ -1263,6 +1264,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text(tr('Modo de visualização')),
           content: RadioGroup<int?>(
             groupValue: selected,
@@ -1340,6 +1342,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text(tr('Nome de foto, vídeo, folha e áudio')),
           content: RadioGroup<int?>(
             groupValue: selected,
@@ -1412,6 +1415,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Novo envelope')),
         content: TextField(
           autofocus: true,
@@ -1536,6 +1540,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final moveToParent = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Retirar do envelope')),
         content: Text(tr('Escolha onde colocar os itens retirados.')),
         actions: [
@@ -1609,6 +1614,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final moveToParent = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text(tr('Esvaziar envelope?')),
           content: Text(
             '${childIds.length} '
@@ -2183,6 +2189,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text(tr('Compartilhar de nota protegida?')),
           content: Text(
             '${tr('Os textos e nomes dos arquivos serão enviados para outro ')}'
@@ -2439,6 +2446,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text('${tr('Excluir')} $count ${count == 1 ? tr('anotação') : tr('anotações')}?'),
         content: Text(
           containsEnvelope
@@ -2684,6 +2692,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final newContent = await showDialog<String>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text(tr('Renomear envelope')),
           content: TextField(controller: controller, autofocus: true),
           actions: [

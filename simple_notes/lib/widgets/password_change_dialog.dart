@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../security/password_crypto.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 /// RF08 — troca a senha de uma nota protegida.
 /// Devolve `(oldPassword, newPassword)` se confirmar, ou null se cancelar.
@@ -66,10 +67,10 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return LandscapeFormDialog(
+      icon: Icons.vpn_key_outlined,
       title: Text(tr('Trocar senha')),
-      content: SingleChildScrollView(
-        child: Column(
+      content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -85,33 +86,33 @@ class _PasswordChangeDialogState extends State<_PasswordChangeDialog> {
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _newPwd,
-              obscureText: _obscure,
-              decoration: InputDecoration(
-                labelText: tr('Nova senha'),
-                border: OutlineInputBorder(),
-                suffixIcon: Icon(Icons.lock_outline),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _confirm,
-              obscureText: _obscure,
-              decoration: InputDecoration(
-                labelText: tr('Confirmar nova senha'),
-                border: const OutlineInputBorder(),
-                errorText: _error,
-                suffixIcon: IconButton(
-                  icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                  tooltip: _obscure ? 'Mostrar senhas' : 'Ocultar senhas',
-                ),
-              ),
-              onSubmitted: (_) => _submit(),
+            LandscapeFieldPair(
+              first: TextField(
+                            controller: _newPwd,
+                            obscureText: _obscure,
+                            decoration: InputDecoration(
+                              labelText: tr('Nova senha'),
+                              border: OutlineInputBorder(),
+                              suffixIcon: Icon(Icons.lock_outline),
+                            ),
+                          ),
+              second: TextField(
+                            controller: _confirm,
+                            obscureText: _obscure,
+                            decoration: InputDecoration(
+                              labelText: tr('Confirmar nova senha'),
+                              border: const OutlineInputBorder(),
+                              errorText: _error,
+                              suffixIcon: IconButton(
+                                icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
+                                onPressed: () => setState(() => _obscure = !_obscure),
+                                tooltip: _obscure ? 'Mostrar senhas' : 'Ocultar senhas',
+                              ),
+                            ),
+                            onSubmitted: (_) => _submit(),
+                          ),
             ),
           ],
-        ),
       ),
       actions: [
         TextButton(

@@ -58,34 +58,160 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
   }) {
     final size = MediaQuery.of(context).size;
     final topPadding = MediaQuery.of(context).padding.top;
+    final isLandscape = size.width > size.height && size.width >= 560;
     // Flutuante com margem inferior calculada pra encostar no topo.
-    final bottomMargin = (size.height - topPadding - 140).clamp(
-      16.0,
-      size.height,
-    );
+    // Na horizontal a reserva é menor: a altura é pouca e o aviso
+    // tem que ficar colado no topo, não no meio da tela.
+    final bottomMargin = (size.height - topPadding - (isLandscape ? 76 : 140))
+        .clamp(16.0, size.height);
     return super.showSnackBar(
       SnackBar(
-        content: snackBar.content,
-        action: snackBar.action,
+        content: isLandscape
+            ? _LandscapeNotice(
+                content: snackBar.content,
+                action: snackBar.action,
+                showCloseIcon: snackBar.showCloseIcon ?? false,
+                backgroundColor: snackBar.backgroundColor,
+                shape: snackBar.shape,
+                elevation: snackBar.elevation,
+                closeIconColor: snackBar.closeIconColor,
+                onAction: () => hideCurrentSnackBar(
+                  reason: SnackBarClosedReason.action,
+                ),
+                onClose: () => hideCurrentSnackBar(
+                  reason: SnackBarClosedReason.dismiss,
+                ),
+              )
+            : snackBar.content,
+        action: isLandscape ? null : snackBar.action,
         // Teto de 4 segundos pra qualquer aviso.
         duration: snackBar.duration > const Duration(seconds: 4)
             ? const Duration(seconds: 4)
             : snackBar.duration,
-        backgroundColor: snackBar.backgroundColor,
-        elevation: snackBar.elevation,
-        shape: snackBar.shape,
+        // Na horizontal o cartão visível é desenhado dentro do
+        // conteúdo (fundo transparente aqui) para poder entrar da
+        // direita para a esquerda; o SnackBar continua cuidando de
+        // duração, fila e arrastar para dispensar.
+        backgroundColor:
+            isLandscape ? Colors.transparent : snackBar.backgroundColor,
+        elevation: isLandscape ? 0 : snackBar.elevation,
+        shape: isLandscape
+            ? const RoundedRectangleBorder()
+            : snackBar.shape,
         behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.only(left: 16, right: 16, bottom: bottomMargin),
-        padding: snackBar.padding,
-        width: snackBar.width,
-        showCloseIcon: snackBar.showCloseIcon,
+        // Horizontal: aviso centrado na metade direita, ocupando
+        // 27,5% da largura total (margens 61,25% + 11,25%).
+        margin: isLandscape
+            ? EdgeInsets.only(
+                left: size.width * 0.6125,
+                right: size.width * 0.1125,
+                bottom: bottomMargin,
+              )
+            : EdgeInsets.only(left: 16, right: 16, bottom: bottomMargin),
+        padding: isLandscape ? EdgeInsets.zero : snackBar.padding,
+        width: isLandscape ? null : snackBar.width,
+        showCloseIcon: isLandscape ? false : snackBar.showCloseIcon,
         closeIconColor: snackBar.closeIconColor,
         onVisible: snackBar.onVisible,
         dismissDirection: DismissDirection.horizontal,
         clipBehavior: snackBar.clipBehavior,
         hitTestBehavior: snackBar.hitTestBehavior,
       ),
-      snackBarAnimationStyle: snackBarAnimationStyle,
+      // Sem a animação vertical padrão na horizontal: quem anima
+      // é o cartão, da direita para a esquerda.
+      snackBarAnimationStyle: isLandscape
+          ? const AnimationStyle(
+              duration: Duration.zero,
+              reverseDuration: Duration.zero,
+            )
+          : snackBarAnimationStyle,
+    );
+  }
+}
+
+/// Cartão do aviso na horizontal: mesmo visual do SnackBar do tema,
+/// entrando da direita para a esquerda até o centro da metade
+/// direita da tela.
+class _LandscapeNotice extends StatelessWidget {
+  final Widget content;
+  final SnackBarAction? action;
+  final bool showCloseIcon;
+  final Color? backgroundColor;
+  final ShapeBorder? shape;
+  final double? elevation;
+  final Color? closeIconColor;
+  final VoidCallback onAction;
+  final VoidCallback onClose;
+
+  const _LandscapeNotice({
+    required this.content,
+    required this.action,
+    required this.showCloseIcon,
+    required this.backgroundColor,
+    required this.shape,
+    required this.elevation,
+    required this.closeIconColor,
+    required this.onAction,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final snackTheme = theme.snackBarTheme;
+    return TweenAnimationBuilder<Offset>(
+      tween: Tween(begin: const Offset(1.6, 0), end: Offset.zero),
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+      builder: (context, offset, child) =>
+          FractionalTranslation(translation: offset, child: child),
+      child: Material(
+        color: backgroundColor ??
+            snackTheme.backgroundColor ??
+            theme.colorScheme.inverseSurface,
+        elevation: elevation ?? snackTheme.elevation ?? 6,
+        shape: shape ??
+            snackTheme.shape ??
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: DefaultTextStyle.merge(
+                  style: snackTheme.contentTextStyle ??
+                      TextStyle(color: theme.colorScheme.onInverseSurface),
+                  child: content,
+                ),
+              ),
+              if (action != null)
+                TextButton(
+                  onPressed: () {
+                    action!.onPressed();
+                    onAction();
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: action!.textColor ??
+                        snackTheme.actionTextColor ??
+                        theme.colorScheme.inversePrimary,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(action!.label),
+                ),
+              if (showCloseIcon)
+                IconButton(
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close, size: 20),
+                  color: closeIconColor ??
+                      snackTheme.closeIconColor ??
+                      theme.colorScheme.onInverseSurface,
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

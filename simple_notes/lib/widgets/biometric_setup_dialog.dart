@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 Future<bool?> showBiometricSetupDialog(
   BuildContext context, {
@@ -64,7 +65,8 @@ class _BiometricSetupDialogState extends State<_BiometricSetupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return LandscapeFormDialog(
+      icon: Icons.fingerprint,
       title: Text(
         _configured ? tr('Biometria configurada') : tr('Configurar biometria'),
       ),

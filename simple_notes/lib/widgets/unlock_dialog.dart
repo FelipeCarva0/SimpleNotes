@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 /// Sprint 8 — diálogo de senha com contrato **rico** (não só a string).
 ///
@@ -102,18 +103,11 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Row(
-        children: [
-          const Icon(Icons.lock_outline),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              widget.conversationTitle,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
+    return LandscapeFormDialog(
+      icon: Icons.lock_open_outlined,
+      title: Text(
+        widget.conversationTitle,
+        overflow: TextOverflow.ellipsis,
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,

@@ -28,9 +28,11 @@ Future<void> createCalendarMarksForMessages(
   if (messages.isEmpty) return;
   final dateChoice = await showModalBottomSheet<_MessageMarkDateChoice>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: true,
     builder: (context) => SafeArea(
-      child: Wrap(
+      child: SingleChildScrollView(
+        child: Wrap(
         children: [
           ListTile(title: Text(tr('Quando marcar?'))),
           ListTile(
@@ -54,7 +56,8 @@ Future<void> createCalendarMarksForMessages(
             title: Text(tr('Escolher data')),
             onTap: () => Navigator.pop(context, const _MessageMarkDateChoice()),
           ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -425,6 +428,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Excluir marcação?')),
         content: Text(tr('Esta ação não pode ser desfeita.')),
         actions: [
@@ -498,6 +502,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     // rótulos dom/seg/ter... com a fonte maior. Acompanham a escala,
     // com teto para o calendário não deformar.
     final fontScale = MediaQuery.textScalerOf(context).scale(1);
+    final screenSize = MediaQuery.sizeOf(context);
+    final isLandscape =
+        screenSize.width > screenSize.height && screenSize.width >= 560;
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.isTab,
@@ -513,12 +520,16 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: null,
-        onPressed: _createStandalone,
-        icon: const Icon(Icons.add),
-        label: Text(tr('Nova marcação')),
-      ),
+      // Na horizontal o botão entra no painel esquerdo, para não
+      // cobrir marcações nem o calendário.
+      floatingActionButton: isLandscape
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: null,
+              onPressed: _createStandalone,
+              icon: const Icon(Icons.add),
+              label: Text(tr('Nova marcação')),
+            ),
       body: marksAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) {
@@ -537,8 +548,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         },
         data: (marks) {
           _openInitialMarkIfRequested(marks);
-          return Column(
-            children: [
+          final occurrences = _occurrencesFor(marks, _selectedDay);
+          final daysOfWeekHeight = 20 * fontScale.clamp(1.0, 2.0);
+
+          Widget calendar(double rowHeight, {bool sixWeeks = false}) =>
               TableCalendar<CalendarMarkOccurrence>(
                 locale: switch (AppStrings.currentCode) {
                   'en' => 'en_US',
@@ -549,13 +562,16 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                 // 20 = altura de linha do texto padrão; escala com a
                 // fonte para os dias da semana não cortarem (o padrão
                 // da biblioteca é 16 fixo). Linha do dia escala com
-                // teto menor, só para o número respirar.
-                daysOfWeekHeight: 20 * fontScale.clamp(1.0, 2.0),
-                rowHeight: 52 * fontScale.clamp(1.0, 1.25),
+                // teto menor, só para o número respirar. Na horizontal
+                // a altura da linha é calculada para o mês inteiro
+                // caber na altura disponível, sem rolagem.
+                daysOfWeekHeight: daysOfWeekHeight,
+                rowHeight: rowHeight,
                 firstDay: DateTime(1900),
                 lastDay: DateTime(2200),
                 focusedDay: _focusedDay,
                 calendarFormat: CalendarFormat.month,
+                sixWeekMonthsEnforced: sixWeeks,
                 availableCalendarFormats: {CalendarFormat.month: tr('Mês')},
                 selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
                 eventLoader: (day) => _occurrencesFor(marks, day),
@@ -568,8 +584,22 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                 headerStyle: const HeaderStyle(
                   titleCentered: true,
                   formatButtonVisible: false,
+                  headerPadding: EdgeInsets.zero,
+                  leftChevronPadding: EdgeInsets.all(8),
+                  rightChevronPadding: EdgeInsets.all(8),
+                  titleTextStyle: TextStyle(fontSize: 16),
                 ),
                 calendarStyle: CalendarStyle(
+                  defaultTextStyle: TextStyle(
+                    fontSize: rowHeight < 24 ? 11 : 14,
+                  ),
+                  weekendTextStyle: TextStyle(
+                    fontSize: rowHeight < 24 ? 11 : 14,
+                  ),
+                  outsideTextStyle: TextStyle(
+                    fontSize: rowHeight < 24 ? 11 : 14,
+                  ),
+                  markerSize: rowHeight < 24 ? 4 : 6,
                   markerDecoration: BoxDecoration(
                     color: scheme.primary,
                     shape: BoxShape.circle,
@@ -591,15 +621,101 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: _DayMarkList(
-                  occurrences: _occurrencesFor(marks, _selectedDay),
-                  onTap: _showDetails,
+              );
+
+          if (!isLandscape) {
+            return Column(
+              children: [
+                calendar(52 * fontScale.clamp(1.0, 1.25)),
+                const Divider(height: 1),
+                Expanded(
+                  child: _DayMarkList(
+                    occurrences: occurrences,
+                    onTap: _showDetails,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            );
+          }
+
+          // Horizontal: avisos/marcações da data selecionada à
+          // esquerda, calendário à direita. Os dois lados ocupam a
+          // altura toda; a lista rola sozinha e o mês cabe inteiro.
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              // Cabeçalho compacto do mês (~56) + dias da semana + 6 semanas.
+              final rowHeight =
+                  ((constraints.maxHeight - 56 - daysOfWeekHeight) / 6)
+                      .clamp(8.0, 52.0 * fontScale.clamp(1.0, 1.25));
+              // Com o teclado aberto atrás do formulário, a altura
+              // pode cair para ~118: o painel esquerdo achata o
+              // título e o botão para não estourar.
+              final compactPanel = constraints.maxHeight < 200;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            compactPanel ? 6 : 12,
+                            16,
+                            compactPanel ? 0 : 4,
+                          ),
+                          child: Text(
+                            MaterialLocalizations.of(
+                              context,
+                            ).formatMediumDate(_selectedDay),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: compactPanel
+                                ? Theme.of(context).textTheme.titleSmall
+                                : Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        Expanded(
+                          child: _DayMarkList(
+                            occurrences: occurrences,
+                            onTap: _showDetails,
+                          ),
+                        ),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            compactPanel ? 4 : 8,
+                            16,
+                            compactPanel ? 8 : 12,
+                          ),
+                          child: FilledButton.icon(
+                            onPressed: _createStandalone,
+                            style: compactPanel
+                                ? FilledButton.styleFrom(
+                                    minimumSize: const Size.fromHeight(36),
+                                    visualDensity: VisualDensity.compact,
+                                  )
+                                : null,
+                            icon: const Icon(Icons.add),
+                            label: Text(tr('Nova marcação')),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    flex: 6,
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: calendar(rowHeight, sixWeeks: true),
+                    ),
+                  ),
+                ],
+              );
+            },
           );
         },
       ),

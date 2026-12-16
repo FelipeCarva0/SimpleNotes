@@ -193,6 +193,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text('${tr('Excluir')} $count ${count == 1 ? tr('anotação') : tr('anotações')}?'),
         content: Text(
           containsEnvelope

@@ -99,7 +99,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _showActionsSheet(Conversation c) async {
     final value = await showModalBottomSheet<String>(
       context: context,
-      showDragHandle: true,
+      isScrollControlled: true,
+    showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -195,6 +196,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Excluir nota?')),
         content: Text(
           tr('Isso vai apagar "$titulo" e todo o seu conteúdo permanentemente.'),
@@ -398,6 +400,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text(tr('Desativar biometria?')),
           content: Text(
             tr('A senha continuará funcionando para abrir esta nota.'),
@@ -427,6 +430,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Fazer backup')),
         content: Text(
           '${tr('A mídia será exportada em claro dentro do arquivo ZIP. ')}'
@@ -475,6 +479,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         builder: (context, setDialogState) {
           dialogProgress = setDialogState;
           return AlertDialog(
+            scrollable: true,
             title: Text(tr('Criando backup')),
             content: Text(
               _backupTotal == 0
@@ -545,6 +550,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           return PopScope(
             canPop: false,
             child: AlertDialog(
+              scrollable: true,
               title: Text(tr('Restaurando backup')),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -671,7 +677,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     String? level; // null = raiz ("Ordenar"/"Exibir"); 'sort' | 'mode'.
     await showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
+      isScrollControlled: true,
+    showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           Widget optionTile({
@@ -766,8 +773,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   PreferredSizeWidget _buildAppBar() {
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height && size.width >= 560;
     if (!_searching) {
       return AppBar(
+        toolbarHeight: isLandscape ? 48 : null,
         title: const Text('Envelo Notes'),
         actions: [
           IconButton(
@@ -790,6 +800,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     return AppBar(
+      toolbarHeight: isLandscape ? 48 : null,
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         tooltip: tr('Fechar busca'),
@@ -907,10 +918,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 }
                 if (conversationListMode ==
                     ConversationListMode.grid) {
+                  final size = MediaQuery.sizeOf(context);
+                  final isLandscape =
+                      size.width > size.height && size.width >= 560;
                   return GridView.builder(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
+                      // Horizontal: mais colunas para usar a largura
+                      // sem esticar os cartões.
+                      crossAxisCount: isLandscape
+                          ? (size.width / 240).floor().clamp(3, 5)
+                          : 2,
                       // A célula cresce em altura com o tamanho da
                       // fonte (textScaler): com proporção fixa, título
                       // + prévia estouravam a célula ("overflowed")
@@ -1039,9 +1057,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     },
                   );
                 }
-                return ListView.builder(
-                  itemCount: conversations.length,
-                  itemBuilder: (context, index) {
+                final size = MediaQuery.sizeOf(context);
+                final isLandscape =
+                    size.width > size.height && size.width >= 560;
+                Widget tileAt(int index) {
                     final summary = conversations[index];
                     final c = summary.conversation;
                     return _ConversationTile(
@@ -1050,6 +1069,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       detailsMode:
                           conversationListMode ==
                           ConversationListMode.details,
+                      // Na horizontal a célula tem altura fixa:
+                      // título longo em várias linhas estouraria.
+                      singleLineTitle: isLandscape,
                       onOpen: _openConversation,
                       onLongPress: () => _showActionsSheet(c),
                       onRename: _renameConversation,
@@ -1068,7 +1090,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             );
                       },
                     );
-                  },
+                }
+
+                // Horizontal: lista e detalhes em duas colunas,
+                // para a largura não virar linhas esticadas.
+                if (isLandscape) {
+                  return GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
+                    gridDelegate:
+                        SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          // A altura acompanha a fonte do sistema:
+                          // fixa, título + subtítulo estouravam com
+                          // fonte maior.
+                          mainAxisExtent:
+                              (conversationListMode ==
+                                          ConversationListMode.details
+                                      ? 88
+                                      : 72) *
+                                  MediaQuery.textScalerOf(context)
+                                      .scale(1)
+                                      .clamp(1.0, 1.3),
+                          crossAxisSpacing: 8,
+                        ),
+                    itemCount: conversations.length,
+                    itemBuilder: (context, index) => tileAt(index),
+                  );
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 88),
+                  itemCount: conversations.length,
+                  itemBuilder: (context, index) => tileAt(index),
                 );
               },
             ),
@@ -1091,6 +1143,7 @@ class _ConversationTile extends StatelessWidget {
   final Conversation conversation;
   final ConversationSummary summary;
   final bool detailsMode;
+  final bool singleLineTitle;
   final Future<void> Function(Conversation) onOpen;
   final VoidCallback onLongPress;
   final void Function(String id, String titulo) onRename;
@@ -1106,6 +1159,7 @@ class _ConversationTile extends StatelessWidget {
     required this.conversation,
     required this.summary,
     required this.detailsMode,
+    this.singleLineTitle = false,
     required this.onOpen,
     required this.onLongPress,
     required this.onRename,
@@ -1169,7 +1223,11 @@ class _ConversationTile extends StatelessWidget {
           ],
         ),
       ),
-      title: Text(conversation.titulo),
+      title: Text(
+        conversation.titulo,
+        maxLines: singleLineTitle ? 1 : null,
+        overflow: singleLineTitle ? TextOverflow.ellipsis : null,
+      ),
       subtitle: detailsMode && formatIcon != null
           ? Row(
               children: [

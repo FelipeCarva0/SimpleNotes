@@ -1022,11 +1022,15 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       insetPadding: const EdgeInsets.all(12),
       title: Text(tr('Lista de tarefas')),
       content: SizedBox(
         width: double.maxFinite,
-        height: MediaQuery.sizeOf(context).height * 0.65,
+        height: (MediaQuery.sizeOf(context).height -
+                MediaQuery.viewInsetsOf(context).bottom -
+                150)
+            .clamp(80.0, MediaQuery.sizeOf(context).height * 0.65),
         child: SingleChildScrollView(
           controller: _scrollController,
           child: Column(

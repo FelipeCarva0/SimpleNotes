@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../security/password_crypto.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 /// RF08 — define uma senha nova para uma nota (ativar a proteção).
 /// Devolve a senha digitada (String) se confirmar, ou null se cancelar.
@@ -63,10 +64,10 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return LandscapeFormDialog(
+      icon: Icons.lock_outline,
       title: Text(tr('Definir senha')),
-      content: SingleChildScrollView(
-        child: Column(
+      content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -75,38 +76,38 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
               tr('seus metadados serão cifrados. Guarde a senha: não há ') + tr('recuperação.'),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _pwd,
-              autofocus: true,
-              obscureText: _obscure,
-              enabled: !_saving,
-              decoration: InputDecoration(
-                labelText: tr('Senha'),
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                  tooltip: _obscure ? tr('Mostrar senha') : tr('Ocultar senha'),
-                ),
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _confirm,
-              obscureText: _obscure,
-              enabled: !_saving,
-              decoration: InputDecoration(
-                labelText: tr('Confirmar senha'),
-                border: const OutlineInputBorder(),
-                errorText: _error,
-              ),
-              onSubmitted: (_) => _submit(),
+            LandscapeFieldPair(
+              first: TextField(
+                            controller: _pwd,
+                            autofocus: true,
+                            obscureText: _obscure,
+                            enabled: !_saving,
+                            decoration: InputDecoration(
+                              labelText: tr('Senha'),
+                              border: const OutlineInputBorder(),
+                              suffixIcon: IconButton(
+                                icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
+                                onPressed: () => setState(() => _obscure = !_obscure),
+                                tooltip: _obscure ? tr('Mostrar senha') : tr('Ocultar senha'),
+                              ),
+                            ),
+                            onChanged: (_) {
+                              if (_error != null) setState(() => _error = null);
+                            },
+                          ),
+              second: TextField(
+                            controller: _confirm,
+                            obscureText: _obscure,
+                            enabled: !_saving,
+                            decoration: InputDecoration(
+                              labelText: tr('Confirmar senha'),
+                              border: const OutlineInputBorder(),
+                              errorText: _error,
+                            ),
+                            onSubmitted: (_) => _submit(),
+                          ),
             ),
           ],
-        ),
       ),
       actions: [
         TextButton(

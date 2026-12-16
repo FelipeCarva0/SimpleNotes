@@ -375,6 +375,7 @@ class SettingsScreen extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         icon: const Icon(Icons.restart_alt),
         title: Text(tr('Voltar configuração padrão?')),
         content: Text(
@@ -632,6 +633,7 @@ class _StyleNameDialogState extends State<_StyleNameDialog> {
   Widget build(BuildContext context) {
     final strings = widget.strings;
     return AlertDialog(
+      scrollable: true,
       icon: const Icon(Icons.bookmark_add_outlined),
       title: Text(strings.saveAsNewStyle),
       content: TextField(
