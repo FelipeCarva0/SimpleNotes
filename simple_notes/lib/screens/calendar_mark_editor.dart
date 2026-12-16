@@ -626,7 +626,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     if (isLandscape) {
       return Dialog.fullscreen(
         child: Scaffold(
-          appBar: landscapeFormAppBar(
+          appBar: standardFormAppBar(
             context,
             icon: Icons.event_note_outlined,
             title: Text(title),
@@ -672,11 +672,8 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
       );
     }
 
-    return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      scrollable: true,
-      actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-      actionsOverflowButtonSpacing: 8,
+    return LandscapeFormDialog(
+      icon: Icons.event_note_outlined,
       title: Text(title),
       content: Focus(
         focusNode: _blankFocus,

@@ -14,6 +14,7 @@ import '../widgets/tag_picker_many_sheet.dart';
 import '../widgets/search_options_sheet.dart';
 import '../widgets/app_state_view.dart';
 import '../l10n/translations.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 /// RF05/4.5/4.6 — lista de resultados de busca dentro de uma Nota.
 ///
@@ -103,7 +104,8 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     );
   }
 
-  // Modo seleção (4.6) — só quando o filtro tem faixa de datas.
+  // Modo seleção múltipla: segurar um resultado ou tocar no ícone
+  // de seleção; operações em lote na barra do topo.
   bool _selecting = false;
   final Set<String> _selectedIds = {};
   List<SearchHit>? _hits;
@@ -111,7 +113,6 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
   final Map<MessageFilter, List<SearchHit>> _hitsCache = {};
   List<Message>? _messagesByIdSource;
   Map<String, Message> _messagesByIdCache = const {};
-  bool get _rangeMode => _filter.from != null || _filter.to != null;
 
   void _exitSelection() {
     setState(() {
@@ -144,8 +145,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
 
     setState(() {
       _filter = updated;
-      // Se a faixa de datas saiu do filtro, o modo seleção perde sentido.
-      if (!_rangeMode) _exitSelection();
+      _exitSelection();
     });
     _recomputeHits();
   }
@@ -252,8 +252,8 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     if (!mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.delete_outline,
         title: Text('${tr('Excluir')} $count ${count == 1 ? tr('anotação') : tr('anotações')}?'),
         content: Text(
           containsEnvelope
@@ -406,7 +406,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
                       Navigator.pop(context, hit);
                     }
                   },
-                  onLongPress: _rangeMode && !_selecting
+                  onLongPress: !_selecting
                       ? () {
                           setState(() {
                             _selecting = true;
@@ -454,12 +454,11 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
           Icons.sort_by_alpha,
           tr('Ordem alfabética'),
         ),
-        if (_rangeMode)
-          IconButton(
-            icon: const Icon(Icons.checklist),
-            tooltip: tr('Selecionar'),
-            onPressed: () => setState(() => _selecting = true),
-          ),
+        IconButton(
+          icon: const Icon(Icons.checklist),
+          tooltip: tr('Selecionar'),
+          onPressed: () => setState(() => _selecting = true),
+        ),
         IconButton(
           icon: const Icon(Icons.filter_alt_outlined),
           tooltip: tr('Filtros'),
@@ -485,6 +484,17 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
       ),
       title: Text(tr('$count selecionada${count == 1 ? '' : 's'}')),
       actions: [
+        IconButton(
+          icon: const Icon(Icons.select_all),
+          tooltip: tr('Selecionar tudo'),
+          onPressed: () => setState(() {
+            _selectedIds
+              ..clear()
+              ..addAll((_hits ?? const <SearchHit>[]).map(
+                (hit) => hit.message.id,
+              ));
+          }),
+        ),
         IconButton(
           icon: const Icon(Icons.label_outline),
           tooltip: tr('Definir tag'),

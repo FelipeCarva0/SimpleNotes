@@ -375,9 +375,8 @@ class SettingsScreen extends ConsumerWidget {
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        icon: const Icon(Icons.restart_alt),
+      builder: (ctx) => StandardDialog(
+        icon: Icons.restart_alt,
         title: Text(tr('Voltar configuração padrão?')),
         content: Text(
           tr('Tema, cores, tamanho da fonte, visualização e demais ') +

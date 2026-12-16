@@ -13,6 +13,7 @@ import '../widgets/file_viewers.dart' show UnsupportedView;
 import '../widgets/highlighted_text.dart'
     show externalUriForHref, openExternalLink;
 import '../l10n/translations.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 /// Sprint 11 (RF15) — editor de texto/Markdown/código. Tela separada do
 /// visualizador (invariante 47). Salvar só troca os bytes e o tamanho
@@ -122,8 +123,8 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
       final restore = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          scrollable: true,
+        builder: (context) => StandardDialog(
+          icon: Icons.history,
           title: Text(tr('Restaurar rascunho?')),
           content: Text(
             tr('Há uma edição não salva deste arquivo. O arquivo original ') +
@@ -241,8 +242,8 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
   Future<void> _confirmExit() async {
     final choice = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.save_outlined,
         title: Text(tr('Alterações não salvas')),
         content: Text(tr('Deseja salvar as alterações neste arquivo?')),
         actions: [

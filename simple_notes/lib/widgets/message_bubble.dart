@@ -42,7 +42,6 @@ class MessageBubble extends ConsumerWidget {
   /// Pinta o balão e desenha um ícone de check no canto.
   final bool selected;
   final bool moveTarget;
-  final GlobalKey? hitTargetKey;
   final bool calendarMarked;
 
   /// Sprint 21 (RF25) — ocultar o nome (legenda) de foto, vídeo,
@@ -77,7 +76,6 @@ class MessageBubble extends ConsumerWidget {
     this.selectionMode = false,
     this.selected = false,
     this.moveTarget = false,
-    this.hitTargetKey,
     this.calendarMarked = false,
     this.hideMediaName = false,
     this.mediaThumbnail = true,
@@ -129,7 +127,6 @@ class MessageBubble extends ConsumerWidget {
                 // repassamos o que veio de fora.
                 onTap: selectionMode ? onTap : onTap,
                 child: Container(
-                  key: hitTargetKey,
                   constraints: BoxConstraints(
                     maxWidth: constraints.maxWidth * maxFactor,
                   ),

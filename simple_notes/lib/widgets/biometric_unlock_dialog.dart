@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 /// Sprint 8 — diálogo de desbloqueio por biometria. Dispara o sensor
 /// nativo **automaticamente** ao abrir (via `initState` + postFrame) e
@@ -76,20 +77,9 @@ class _BiometricUnlockDialogState extends State<_BiometricUnlockDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return AlertDialog(
-      scrollable: true,
-      title: Row(
-        children: [
-          const Icon(Icons.lock_outline),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              widget.conversationTitle,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
+    return StandardDialog(
+      icon: Icons.fingerprint,
+      title: Text(widget.conversationTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

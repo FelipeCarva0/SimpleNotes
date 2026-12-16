@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 
 /// Diálogo exibido durante a gravação de áudio.
 /// Retorna true = parar e enviar; false/null = cancelar.
@@ -45,8 +46,8 @@ class _AudioRecorderDialogState extends State<_AudioRecorderDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
+    return StandardDialog(
+      icon: Icons.mic_none,
       title: Text(tr('Gravando áudio')),
       content: Row(
         mainAxisSize: MainAxisSize.min,

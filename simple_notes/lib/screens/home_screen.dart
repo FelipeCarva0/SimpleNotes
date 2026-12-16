@@ -22,6 +22,7 @@ import '../widgets/structured_text.dart';
 import '../database/tables.dart' show MessageType;
 import '../folha/folha_thumbnail.dart';
 import '../models/message.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 /// RF06 — tela inicial: lista de todas as Notas, com busca por título
 /// (RF06.1) e o CRUD de Nota (RF01).
@@ -207,8 +208,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _deleteConversation(String id, String titulo) async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.delete_outline,
         title: Text(tr('Excluir nota?')),
         content: Text(
           tr('Isso vai apagar "$titulo" e todo o seu conteúdo permanentemente.'),
@@ -412,8 +413,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
       final confirm = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
+        builder: (context) => StandardDialog(
+          icon: Icons.fingerprint,
           title: Text(tr('Desativar biometria?')),
           content: Text(
             tr('A senha continuará funcionando para abrir esta nota.'),
@@ -442,8 +443,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _backupConversation(Conversation conversation) async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.backup_outlined,
         title: Text(tr('Fazer backup')),
         content: Text(
           '${tr('A mídia será exportada em claro dentro do arquivo ZIP. ')}'
@@ -491,8 +492,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
           dialogProgress = setDialogState;
-          return AlertDialog(
-            scrollable: true,
+          return StandardDialog(
+            icon: Icons.backup_outlined,
             title: Text(tr('Criando backup')),
             content: Text(
               _backupTotal == 0
@@ -562,8 +563,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           updateProgress = setDialogState;
           return PopScope(
             canPop: false,
-            child: AlertDialog(
-              scrollable: true,
+            child: StandardDialog(
+              icon: Icons.settings_backup_restore,
               title: Text(tr('Restaurando backup')),
               content: Column(
                 mainAxisSize: MainAxisSize.min,

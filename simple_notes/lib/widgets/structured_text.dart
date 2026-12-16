@@ -891,14 +891,12 @@ class _TableScreenState extends State<_TableScreen> {
           ),
     ];
     return Scaffold(
-      appBar: isLandscape
-          ? landscapeFormAppBar(
-              context,
-              icon: Icons.table_chart_outlined,
-              title: Text(tr('Tabela')),
-              actions: actions,
-            )
-          : AppBar(title: Text(tr('Tabela')), actions: actions),
+      appBar: standardFormAppBar(
+        context,
+        icon: Icons.table_chart_outlined,
+        title: Text(tr('Tabela')),
+        actions: actions,
+      ),
       body: Column(
         children: [
           Padding(

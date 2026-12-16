@@ -309,66 +309,65 @@ class _ForwardOptionsDialogState extends State<_ForwardOptionsDialog> {
     final showWarning =
         widget.sourceProtected && !widget.destinationProtected;
 
-    return AlertDialog(
+    return StandardDialog(
+      icon: Icons.forward_to_inbox_outlined,
       title: Text('${tr('Encaminhar')} $n ${n == 1 ? tr('anotação') : tr('anotações')}'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CheckboxListTile(
-              value: _keepDate,
-              onChanged: (v) => setState(() => _keepDate = v ?? false),
-              // ITEM 5 — ícone identificador à esquerda.
-              secondary: const Icon(Icons.event_outlined),
-              title: Text(tr('Manter data original')),
-              subtitle: Text(
-                tr('Desligado: as anotações recebem a data de hoje.'),
-              ),
-              contentPadding: EdgeInsets.zero,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CheckboxListTile(
+            value: _keepDate,
+            onChanged: (v) => setState(() => _keepDate = v ?? false),
+            // ITEM 5 — ícone identificador à esquerda.
+            secondary: const Icon(Icons.event_outlined),
+            title: Text(tr('Manter data original')),
+            subtitle: Text(
+              tr('Desligado: as anotações recebem a data de hoje.'),
             ),
-            CheckboxListTile(
-              value: _carryTag,
-              onChanged: (v) => setState(() => _carryTag = v ?? false),
-              secondary: const Icon(Icons.label_outline),
-              title: Text(tr('Levar tag')),
-              subtitle: Text(
-                tr('Recria a tag da origem no destino (nome + cor).'),
-              ),
-              contentPadding: EdgeInsets.zero,
+            contentPadding: EdgeInsets.zero,
+          ),
+          CheckboxListTile(
+            value: _carryTag,
+            onChanged: (v) => setState(() => _carryTag = v ?? false),
+            secondary: const Icon(Icons.label_outline),
+            title: Text(tr('Levar tag')),
+            subtitle: Text(
+              tr('Recria a tag da origem no destino (nome + cor).'),
             ),
-            if (showWarning) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.warning_amber_outlined,
-                      color: Theme.of(context).colorScheme.onErrorContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        tr('Os nomes e textos ficarão sem criptografia na ') +
-                        tr('nota de destino.'),
-                        style: TextStyle(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.onErrorContainer,
-                        ),
+            contentPadding: EdgeInsets.zero,
+          ),
+          if (showWarning) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_outlined,
+                    color: Theme.of(context).colorScheme.onErrorContainer,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tr('Os nomes e textos ficarão sem criptografia na ') +
+                      tr('nota de destino.'),
+                      style: TextStyle(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onErrorContainer,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
       actions: [
         TextButton(

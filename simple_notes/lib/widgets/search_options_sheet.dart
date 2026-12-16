@@ -54,7 +54,6 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
 
   bool get _needsText => _mode == SearchMode.wordInConversation;
 
-  @override
   Widget _option(
     BuildContext context, {
     required IconData icon,
@@ -99,36 +98,42 @@ class _SearchOptionsSheetState extends State<_SearchOptionsSheet> {
     final size = MediaQuery.sizeOf(context);
     final isLandscape = size.width > size.height && size.width >= 560;
     final options = <Widget>[
-      ListTile(
-                leading: const Icon(Icons.event_outlined),
-                title: Text(tr('Ir para uma data')),
-                subtitle: Text(tr('Vai para a primeira anotação do dia')),
-                onTap: () => Navigator.pop<SearchRequest>(context, (
-                  mode: SearchMode.goToDate,
-                  query: null,
-                )),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.search),
-                title: Text(tr('Palavra na nota')),
-                subtitle: Text(
-                  tr('Destaca e permite saltar entre as ocorrências'),
-                ),
-                selected: _mode == SearchMode.wordInConversation,
-                onTap: () =>
-                    setState(() => _mode = SearchMode.wordInConversation),
-              ),
-              ListTile(
-                leading: const Icon(Icons.list_alt_outlined),
-                title: Text(tr('Pesquisa avançada')),
-                subtitle: Text(tr('Filtre por data, texto, tipo ou tag')),
-                selected: _mode == SearchMode.resultsList,
-                onTap: () => Navigator.pop<SearchRequest>(context, (
-                  mode: SearchMode.resultsList,
-                  query: null,
-                )),
-              ),
+      // Mesmo cartão da horizontal (ícone, título, descrição e
+      // destaque da selecionada), empilhado na vertical.
+      for (final option in [
+        _option(
+          context,
+          icon: Icons.event_outlined,
+          title: tr('Ir para uma data'),
+          subtitle: tr('Vai para a primeira anotação do dia'),
+          selected: false,
+          onTap: () => Navigator.pop<SearchRequest>(context, (
+            mode: SearchMode.goToDate,
+            query: null,
+          )),
+        ),
+        _option(
+          context,
+          icon: Icons.search,
+          title: tr('Palavra na nota'),
+          subtitle: tr('Destaca e permite saltar entre as ocorrências'),
+          selected: _mode == SearchMode.wordInConversation,
+          onTap: () =>
+              setState(() => _mode = SearchMode.wordInConversation),
+        ),
+        _option(
+          context,
+          icon: Icons.list_alt_outlined,
+          title: tr('Pesquisa avançada'),
+          subtitle: tr('Filtre por data, texto, tipo ou tag'),
+          selected: _mode == SearchMode.resultsList,
+          onTap: () => Navigator.pop<SearchRequest>(context, (
+            mode: SearchMode.resultsList,
+            query: null,
+          )),
+        ),
+      ])
+        SizedBox(width: double.infinity, child: option),
     ];
     return SafeArea(
       child: Padding(
@@ -485,23 +490,37 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
             children: [
               Row(
                 children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.tune_outlined,
+                      size: 18,
+                      color: theme.colorScheme.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       tr('Filtros'),
-                      style: theme.textTheme.titleMedium,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  if (isLandscape) ...[
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text(tr('Cancelar')),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _apply,
-                      child: Text(tr('Aplicar')),
-                    ),
-                  ],
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(tr('Cancelar')),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _apply,
+                    child: Text(tr('Aplicar')),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -512,7 +531,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                   labelText: tr('Palavra ou frase'),
                   hintText: tr('Ignora maiúsculas e acentos'),
                   border: OutlineInputBorder(),
-                  isDense: isLandscape,
+                  isDense: true,
                 ),
                 onSubmitted: (_) => _apply(),
               ),
@@ -539,24 +558,6 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                 tag,
                 const SizedBox(height: 16),
                 datas,
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: Text(tr('Cancelar')),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: _apply,
-                        child: Text(tr('Aplicar')),
-                      ),
-                    ),
-                  ],
-                ),
               ],
             ],
           ),

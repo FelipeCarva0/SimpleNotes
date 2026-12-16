@@ -19,6 +19,7 @@ import '../widgets/app_state_view.dart';
 import '../widgets/message_content_view.dart';
 import '../l10n/translations.dart';
 import '../l10n/app_strings.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 Future<void> createCalendarMarksForMessages(
   BuildContext context,
@@ -329,9 +330,14 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
   Future<OccurrenceChangeScope?> _chooseScope({required bool deleting}) =>
       showDialog<OccurrenceChangeScope>(
         context: context,
-        builder: (context) => SimpleDialog(
+        builder: (context) => StandardDialog(
+          icon: deleting ? Icons.delete_outline : Icons.edit_outlined,
           title: Text(deleting ? tr('Excluir recorrência') : tr('Editar recorrência')),
-          children: [
+          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
             // ITEM 5 — ícone identificador em cada opção.
             SimpleDialogOption(
               onPressed: () =>
@@ -376,7 +382,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                 ],
               ),
             ),
-          ],
+            ],
+          ),
         ),
       );
 
@@ -427,8 +434,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     if (scope == null || !mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.delete_outline,
         title: Text(tr('Excluir marcação?')),
         content: Text(tr('Esta ação não pode ser desfeita.')),
         actions: [
@@ -956,33 +963,32 @@ class _CalendarMarkDetailsDialog extends StatelessWidget {
               minute: mark.timeMinutes! % 60,
             ),
           );
-    return AlertDialog(
+    return StandardDialog(
+      icon: Icons.event_note_outlined,
       title: Text(
         mark.title ?? (message == null ? tr('Marcação') : tr('Marcação de anotação')),
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(time == null ? date : '$date · $time'),
-            if (conversation != null) ...[
-              const SizedBox(height: 8),
-              Text('${tr('Nota')}: ${conversation!.titulo}'),
-            ],
-            if (message != null) ...[
-              const SizedBox(height: 8),
-              // Sprint 22 (RF26): conteúdo completo da anotação no
-              // pop-up, pelo widget reutilizável. A anotação só chega
-              // aqui após o desbloqueio (invariante 58).
-              MessageContentView(message: message!),
-            ],
-            if (mark.description?.isNotEmpty == true) ...[
-              const SizedBox(height: 8),
-              Text(mark.description!),
-            ],
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(time == null ? date : '$date · $time'),
+          if (conversation != null) ...[
+            const SizedBox(height: 8),
+            Text('${tr('Nota')}: ${conversation!.titulo}'),
           ],
-        ),
+          if (message != null) ...[
+            const SizedBox(height: 8),
+            // Sprint 22 (RF26): conteúdo completo da anotação no
+            // pop-up, pelo widget reutilizável. A anotação só chega
+            // aqui após o desbloqueio (invariante 58).
+            MessageContentView(message: message!),
+          ],
+          if (mark.description?.isNotEmpty == true) ...[
+            const SizedBox(height: 8),
+            Text(mark.description!),
+          ],
+        ],
       ),
       actions: [
         TextButton(onPressed: onDelete, child: Text(tr('Excluir'))),

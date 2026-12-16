@@ -7,6 +7,7 @@ import '../widgets/tag_chip.dart';
 import '../widgets/tag_editor_dialog.dart';
 import '../widgets/app_state_view.dart';
 import '../l10n/translations.dart';
+import '../widgets/landscape_form_dialog.dart';
 
 /// RF04 — gerenciamento global de Tags: criar, renomear, trocar cor e
 /// excluir. Excluir só remove a Tag; as anotações permanecem.
@@ -21,8 +22,8 @@ class TagsScreen extends ConsumerWidget {
 
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.label_off_outlined,
         title: Text(tr('Excluir tag?')),
         content: Text(
           count == 0

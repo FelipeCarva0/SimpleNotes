@@ -51,7 +51,6 @@ class ChatMessageRow extends StatelessWidget {
 
   /// Esta anotação é alvo de soltar num envelope durante o mover.
   final bool moveTarget;
-  final GlobalKey? hitTargetKey;
   final bool calendarMarked;
 
   /// Toque em seleção (alternar marcação). `null` fora da seleção.
@@ -97,7 +96,6 @@ class ChatMessageRow extends StatelessWidget {
     required this.hideMediaName,
     this.mediaThumbnail = true,
     required this.moveTarget,
-    this.hitTargetKey,
     required this.calendarMarked,
     this.onTap,
     this.onContentTap,
@@ -173,7 +171,6 @@ class ChatMessageRow extends StatelessWidget {
       selectionMode: selecting,
       selected: selected,
       moveTarget: moveTarget,
-      hitTargetKey: hitTargetKey,
       calendarMarked: calendarMarked,
       hideMediaName: hideMediaName,
       mediaThumbnail: mediaThumbnail,

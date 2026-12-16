@@ -96,7 +96,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String? _moveId;
   Set<String>? _moveSelectedIds;
   final ValueNotifier<_MoveVisual?> _move = ValueNotifier(null);
-  final Map<String, GlobalKey> _envelopeTargetKeys = {};
   final _scrollOffsetController = ScrollOffsetController();
   Timer? _autoScrollTimer;
   Offset? _lastPointer;
@@ -118,11 +117,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// está virado em campo editável no lugar. `null` = ninguém editando.
   String? _editingMessageId;
 
-  /// Marca a anotação em edição pra rolar o campo até a borda do
-  /// teclado com [Scrollable.ensureVisible] (alinhamento 1.0 =
-  /// parte de baixo da área visível). O scrollTo por índice da
-  /// lista invertida não descia o campo o bastante.
-  final _editingItemKey = GlobalKey();
+  // Sem GlobalKey no item em edição: a lista posicionável constrói
+  // o mesmo item duas vezes (medição), e a chave duplicada quebrava
+  // o layout da nota. A medição usa o registro [_probes].
 
   /// Controller do campo de edição (no balão/linha), criado ao começar
   /// a editar com o texto atual da anotação e descartado ao
@@ -380,7 +377,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _ids
         ..clear()
         ..addAll(sorted.map((m) => m.id));
-      _envelopeTargetKeys.removeWhere((id, _) => !_ids.contains(id));
       _preloading = false;
       _paginationReady =
           true; // só depois da 1ª emissão (evita o "vazio" falso)
@@ -924,16 +920,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Onde a anotação em movimento cairia com o dedo em [globalY]:
   /// índice final e Y (global) da linha de inserção.
   _Drop? _computeDrop(Offset global, List<Message> messages) {
-    for (final envelope in messages) {
+    // Sem GlobalKey nos envelopes: a lista posicionável constrói o
+    // mesmo item duas vezes (medição) e a chave duplicada quebrava
+    // o layout. A posição vem do registro de itens [_probes].
+    final envelopeRects = _itemRects();
+    for (var i = 0; i < messages.length; i++) {
+      final envelope = messages[i];
       if (envelope.tipo != MessageType.envelope) continue;
-      final renderObject = _envelopeTargetKeys[envelope.id]?.currentContext
-          ?.findRenderObject();
-      if (renderObject is! RenderBox ||
-          !renderObject.attached ||
-          !renderObject.hasSize) {
-        continue;
-      }
-      final rect = renderObject.localToGlobal(Offset.zero) & renderObject.size;
+      final rect = envelopeRects[i];
+      if (rect == null) continue;
       final center = Rect.fromCenter(
         center: rect.center,
         width: rect.width * 0.8,
@@ -1282,8 +1277,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final result = await showDialog<({bool confirmed, int? value})>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          scrollable: true,
+        builder: (context, setDialogState) => StandardDialog(
+          icon: Icons.view_agenda_outlined,
           title: Text(tr('Modo de visualização')),
           content: RadioGroup<int?>(
             groupValue: selected,
@@ -1360,8 +1355,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final result = await showDialog<({bool confirmed, int? value})>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          scrollable: true,
+        builder: (context, setDialogState) => StandardDialog(
+          icon: Icons.visibility_outlined,
           title: Text(tr('Nome de foto, vídeo, folha e áudio')),
           content: RadioGroup<int?>(
             groupValue: selected,
@@ -1558,8 +1553,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (_selectedIds.isEmpty || widget.envelopeId == null) return;
     final moveToParent = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.folder_off_outlined,
         title: Text(tr('Retirar do envelope')),
         content: Text(tr('Escolha onde colocar os itens retirados.')),
         actions: [
@@ -1632,8 +1627,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
       final moveToParent = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
+        builder: (context) => StandardDialog(
+          icon: Icons.delete_sweep_outlined,
           title: Text(tr('Esvaziar envelope?')),
           content: Text(
             '${childIds.length} '
@@ -2207,8 +2202,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (sourceConv?.protegidoPorSenha == true) {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
+        builder: (context) => StandardDialog(
+          icon: Icons.share_outlined,
           title: Text(tr('Compartilhar de nota protegida?')),
           content: Text(
             '${tr('Os textos e nomes dos arquivos serão enviados para outro ')}'
@@ -2465,8 +2460,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
+      builder: (context) => StandardDialog(
+        icon: Icons.delete_outline,
         title: Text('${tr('Excluir')} $count ${count == 1 ? tr('anotação') : tr('anotações')}?'),
         content: Text(
           containsEnvelope
@@ -2812,7 +2807,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   void _alignEditingToKeyboard() {
-    final item = _editingItemKey.currentContext?.findRenderObject();
+    final editingIndex = _ordered.indexWhere(
+      (m) => m.id == _editingMessageId,
+    );
+    if (editingIndex < 0) return;
+    _ItemProbeState? probe;
+    for (final candidate in _probes) {
+      if (candidate.index == editingIndex && candidate.mounted) {
+        probe = candidate;
+        break;
+      }
+    }
+    final item = probe?.context.findRenderObject();
     final area = _listAreaKey.currentContext?.findRenderObject();
     if (item is! RenderBox || !item.hasSize) return;
     if (area is! RenderBox || !area.hasSize) return;
@@ -3374,15 +3380,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 message.id == _editingMessageId;
                             final canDrag =
                                 (!_selecting || isSelected) && !isEditing;
-                            final envelopeTargetKey =
-                                message.tipo == MessageType.envelope
-                                ? _envelopeTargetKeys.putIfAbsent(
-                                    message.id,
-                                    GlobalKey.new,
-                                  )
-                                : null;
                             return _ItemProbe(
-                              key: isEditing ? _editingItemKey : null,
                               index: index,
                               registry: _probes,
                               keepAlive: _moveActive && message.id == _moveId,
@@ -3403,7 +3401,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 mediaThumbnail: mediaThumbnail,
                                 moveTarget:
                                     _move.value?.envelopeTargetId == message.id,
-                                hitTargetKey: envelopeTargetKey,
                                 calendarMarked: calendarMarkedMessageIds
                                     .contains(message.id),
                                 onTap: _selecting
@@ -3671,7 +3668,6 @@ class _ItemProbe extends StatefulWidget {
   final Widget child;
 
   const _ItemProbe({
-    super.key,
     required this.index,
     required this.registry,
     required this.keepAlive,
