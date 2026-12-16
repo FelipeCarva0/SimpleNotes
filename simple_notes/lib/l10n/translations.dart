@@ -668,6 +668,11 @@ const _en = <String, String>{
   'Marcador removido': 'Bookmark removed',
   'Modo leitura': 'Reading mode',
   'Modo rolagem': 'Scroll mode',
+  'Capítulo': 'Chapter',
+  'Pasta vazia': 'Empty folder',
+  'itens': 'items',
+  'Arquivo grande demais para pré-visualizar.': 'File too large to preview.',
+  'Não foi possível abrir este item do ZIP.': 'Could not open this ZIP item.',
 };
 
 /// Mapas em inglês expostos para o teste de cobertura

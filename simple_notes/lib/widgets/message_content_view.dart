@@ -352,6 +352,10 @@ class _DocumentContentView extends StatelessWidget {
         return Icons.picture_as_pdf_outlined;
       case FileKind.presentation:
         return Icons.slideshow_outlined;
+      case FileKind.zip:
+        return Icons.folder_zip_outlined;
+      case FileKind.html:
+        return Icons.language_outlined;
       case FileKind.markdown:
       case FileKind.text:
       case FileKind.code:

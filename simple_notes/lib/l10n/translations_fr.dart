@@ -586,6 +586,11 @@ const frTranslations = <String, String>{
   'Marcador removido': 'Marque-page retiré',
   'Modo leitura': 'Mode lecture',
   'Modo rolagem': 'Mode défilement',
+  'Capítulo': 'Chapitre',
+  'Pasta vazia': 'Dossier vide',
+  'itens': 'éléments',
+  'Arquivo grande demais para pré-visualizar.': 'Fichier trop volumineux pour l\'aperçu.',
+  'Não foi possível abrir este item do ZIP.': 'Impossible d\'ouvrir cet élément du ZIP.',
 };
 
 const frPhrases = <String, String>{

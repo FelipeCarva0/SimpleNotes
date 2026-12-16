@@ -331,6 +331,9 @@ class MessageBubble extends ConsumerWidget {
       case 'xlsx':
       case 'csv':
         return Icons.table_chart_outlined;
+      case 'html':
+      case 'htm':
+        return Icons.language_outlined;
       case 'zip':
       case 'rar':
         return Icons.folder_zip_outlined;

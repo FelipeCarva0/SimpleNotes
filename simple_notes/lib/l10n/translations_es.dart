@@ -555,6 +555,11 @@ const esTranslations = <String, String>{
   'Marcador removido': 'Marcador eliminado',
   'Modo leitura': 'Modo lectura',
   'Modo rolagem': 'Modo desplazamiento',
+  'Capítulo': 'Capítulo',
+  'Pasta vazia': 'Carpeta vacía',
+  'itens': 'elementos',
+  'Arquivo grande demais para pré-visualizar.': 'Archivo demasiado grande para previsualizar.',
+  'Não foi possível abrir este item do ZIP.': 'No se pudo abrir este elemento del ZIP.',
 };
 
 const esPhrases = <String, String>{

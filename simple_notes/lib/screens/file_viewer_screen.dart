@@ -198,6 +198,11 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
                 FileKind.markdown,
                 FileKind.csv,
                 FileKind.xlsx,
+                FileKind.docx,
+                FileKind.epub,
+                FileKind.pptx,
+                FileKind.zip,
+                FileKind.html,
               }.contains(fileKindOf(current)))
                 PopupMenuItem(
                   value: 'pdf-search',
@@ -334,6 +339,11 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         onOpenExternal: ext,
       ),
       FileKind.xlsx => XlsxFileViewer(file: f, onOpenExternal: ext),
+      FileKind.docx => DocxFileViewer(file: f, onOpenExternal: ext),
+      FileKind.epub => EpubFileViewer(file: f, onOpenExternal: ext),
+      FileKind.pptx => PptxFileViewer(file: f, onOpenExternal: ext),
+      FileKind.zip => ZipFileViewer(file: f, onOpenExternal: ext),
+      FileKind.html => HtmlFileViewer(file: f, onOpenExternal: ext),
       FileKind.text => TextFileViewer(file: f, onOpenExternal: ext),
       FileKind.code => TextFileViewer(
         file: f,
@@ -480,13 +490,42 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
           ),
           PopupMenuButton<String>(
             onSelected: (value) {
-              if (value == 'pdf-reading') {
+              if (value == 'pdf-search') {
+                pdfSearchSignal.value++;
+              } else if (value == 'pdf-reading') {
                 pdfReadingModeSignal.value = !pdfReadingModeSignal.value;
               } else {
                 _openExternal();
               }
             },
             itemBuilder: (_) => [
+              // Arquivo aberto pelo "Abrir com" também pesquisa:
+              // mesmos tipos de texto da tela da nota.
+              if (const {
+                FileKind.pdf,
+                FileKind.text,
+                FileKind.code,
+                FileKind.markdown,
+                FileKind.csv,
+                FileKind.xlsx,
+                FileKind.docx,
+                FileKind.epub,
+                FileKind.pptx,
+                FileKind.zip,
+                FileKind.html,
+              }.contains(fileKindOf(_message)))
+                PopupMenuItem(
+                  value: 'pdf-search',
+                  child: ListTile(
+                    leading: Icon(Icons.search),
+                    title: Text(
+                      fileKindOf(_message) == FileKind.pdf
+                          ? tr('Pesquisar no PDF')
+                          : tr('Pesquisar'),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
               if (widget.name.toLowerCase().endsWith('.pdf'))
                 PopupMenuItem(
                   value: 'pdf-reading',

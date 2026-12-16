@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_highlight/flutter_highlight.dart';
@@ -355,6 +356,15 @@ final pdfReadingModeSignal = ValueNotifier<bool>(false);
 /// gota de seleção ou selecionar texto segurando o dedo demora
 /// mais que isso, e sem esse limite o gesto de seleção também
 /// virava a página ao soltar o dedo.
+/// Próximo índice da pesquisa em fila circular. Sem resultado atual
+/// (-1), próximo vai pro primeiro e anterior vai pro último — a
+/// conta direta `(-1 - 1) % total` cairia no penúltimo.
+int nextMatchIndex(int current, int delta, int total) {
+  if (total <= 0) return -1;
+  if (current < 0) return delta < 0 ? total - 1 : 0;
+  return (current + delta) % total;
+}
+
 int pdfReadingSwipeDirection(Offset delta, Duration duration) {
   if (duration > const Duration(milliseconds: 450)) return 0;
   if (delta.dx.abs() <= 40) return 0;
@@ -556,7 +566,7 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
     final searcher = _searcher;
     if (searcher == null || searcher.matches.isEmpty) return;
     final total = searcher.matches.length;
-    _matchIndex = (_matchIndex + delta) % total;
+    _matchIndex = nextMatchIndex(_matchIndex, delta, total);
     // Vai pra página do resultado sem mexer no zoom: o salto
     // padrão do buscador recalcula o zoom pra caber o trecho com
     // margem, e em alguns PDFs isso vira zoom out.
@@ -1151,7 +1161,7 @@ mixin FileSearchState<T extends StatefulWidget> on State<T> {
   /// Avança em fila circular e devolve o novo índice (ou -1).
   int stepMatch(int delta, int total) {
     if (total == 0) return -1;
-    setState(() => matchIndex = (matchIndex + delta) % total);
+    setState(() => matchIndex = nextMatchIndex(matchIndex, delta, total));
     return matchIndex;
   }
 }
@@ -1498,7 +1508,13 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer>
                   ),
                 ],
                 selected: {_raw},
-                onSelectionChanged: (s) => setState(() => _raw = s.first),
+                onSelectionChanged: (s) {
+                  setState(() => _raw = s.first);
+                  // A pesquisa anda sobre o texto bruto; voltar pro
+                  // renderizado com a barra aberta deixaria o
+                  // anterior/próximo sem onde rolar.
+                  if (!s.first && searching) closeSearch();
+                },
               ),
             ),
             if (data.truncated)
@@ -1678,6 +1694,37 @@ List<(int, int)> tableMatches(List<List<String>> rows, String query) {
   return out;
 }
 
+const _tableMinColWidth = 64.0;
+const _tableMaxColWidth = 280.0;
+const _tableCellPad = 10.0;
+const _tableNumberColWidth = 48.0;
+
+/// Larguras das colunas pela amostra (cabeçalho + 200 primeiras
+/// linhas). Compartilhado entre a tabela e o salto da pesquisa,
+/// pra os dois concordarem onde cada coluna começa.
+List<double> tableColumnWidths(
+  List<List<String>> all, {
+  required bool header,
+  required int colCount,
+}) {
+  final head = header && all.isNotEmpty ? all.first : null;
+  final body = header && all.isNotEmpty ? all.sublist(1) : all;
+  final sample = <List<String>>[?head, ...body.take(200)];
+  return List<double>.generate(colCount, (c) {
+    var longest = 0;
+    for (final r in sample) {
+      if (c < r.length) longest = math.max(longest, r[c].length);
+    }
+    final w = longest * 8.0 + _tableCellPad * 2;
+    return w.clamp(_tableMinColWidth, _tableMaxColWidth).toDouble();
+  });
+}
+
+/// Onde a coluna [col] começa na rolagem horizontal da tabela.
+double tableColumnOffset(List<double> widths, int col) =>
+    _tableNumberColWidth +
+    widths.take(col).fold<double>(0, (a, b) => a + b);
+
 class CsvFileViewer extends StatefulWidget {
   final File file;
   final bool isTsv;
@@ -1696,6 +1743,8 @@ class CsvFileViewer extends StatefulWidget {
 class _CsvFileViewerState extends State<CsvFileViewer>
     with FileSearchState {
   final _rowScroll = ScrollController();
+  final _colScroll = ScrollController();
+  final _rawScroll = ItemScrollController();
 
   @override
   void initState() {
@@ -1707,6 +1756,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
   void dispose() {
     disposeSearch();
     _rowScroll.dispose();
+    _colScroll.dispose();
     super.dispose();
   }
 
@@ -1714,11 +1764,9 @@ class _CsvFileViewerState extends State<CsvFileViewer>
   bool _header = true;
   String? _delimiter; // null = automático
 
-  static const _minColWidth = 64.0;
-  static const _maxColWidth = 280.0;
   static const _rowHeight = 36.0;
-  static const _cellPad = 10.0;
-  static const _numberColWidth = 48.0;
+  static const _cellPad = _tableCellPad;
+  static const _numberColWidth = _tableNumberColWidth;
 
   String _label(String d) => switch (d) {
         ',' => tr('Vírgula ( , )'),
@@ -1737,7 +1785,10 @@ class _CsvFileViewerState extends State<CsvFileViewer>
         final delimiter = _delimiter ?? autoDelimiter;
 
         final rows = parseCsv(data.text, delimiter);
-        final matches = tableMatches(rows, query);
+        // Na tabela a pesquisa anda por célula; no texto bruto,
+        // por ocorrência na linha (igual ao txt).
+        final matches =
+            _raw ? textMatches(data.lines, query) : tableMatches(rows, query);
         return Stack(
           children: [
             Column(
@@ -1762,7 +1813,10 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                         ),
                       ],
                       selected: {_raw},
-                      onSelectionChanged: (s) => setState(() => _raw = s.first),
+                      onSelectionChanged: (s) => setState(() {
+                        _raw = s.first;
+                        matchIndex = -1;
+                      }),
                     ),
                   ),
                   if (!_raw)
@@ -1771,6 +1825,9 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                       tooltip: tr('Opções da tabela'),
                       onSelected: (v) {
                         setState(() {
+                          // Delimitador/cabeçalho mudam as células:
+                          // o resultado atual pode não existir mais.
+                          matchIndex = -1;
                           if (v == 'header') {
                             _header = !_header;
                           } else if (v == 'auto') {
@@ -1827,7 +1884,16 @@ class _CsvFileViewerState extends State<CsvFileViewer>
               _Banner(tr('Arquivo grande: mostrando apenas o primeiro 1 MB.')),
             Expanded(
               child: _raw
-                  ? _PlainLines(data: data, lineNumbers: false, query: query)
+                  ? _PlainLines(
+                      data: data,
+                      lineNumbers: false,
+                      query: query,
+                      currentMatch:
+                          matchIndex >= 0 && matchIndex < matches.length
+                              ? matches[matchIndex]
+                              : null,
+                      scrollController: _rawScroll,
+                    )
                   : buildDataTable(
                       context,
                       rows,
@@ -1838,6 +1904,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                               ? matches[matchIndex]
                               : null,
                       rowController: _rowScroll,
+                      colController: _colScroll,
                     ),
             ),
           ],
@@ -1849,13 +1916,42 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                 onChanged: setQuery,
                 onStep: (delta) {
                   final i = stepMatch(delta, matches.length);
-                  if (i >= 0 && _rowScroll.hasClients) {
+                  if (i < 0) return;
+                  if (_raw) {
+                    _rawScroll.scrollTo(
+                      index: matches[i].$1,
+                      duration: const Duration(milliseconds: 250),
+                      alignment: 0.3,
+                    );
+                    return;
+                  }
+                  if (_rowScroll.hasClients) {
                     final row = matches[i].$1 - (_header ? 1 : 0);
                     _rowScroll.animateTo(
                       (row * 37.0).clamp(
                         0.0,
                         _rowScroll.position.maxScrollExtent,
                       ),
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOut,
+                    );
+                  }
+                  // Sem rolar pros lados, célula em coluna distante
+                  // ficava destacada fora da tela.
+                  if (_colScroll.hasClients) {
+                    final colCount = rows.fold<int>(
+                      0,
+                      (m, r) => math.max(m, r.length),
+                    );
+                    final widths = tableColumnWidths(
+                      rows,
+                      header: _header,
+                      colCount: math.min(colCount, _maxCsvColumns),
+                    );
+                    _colScroll.animateTo(
+                      (tableColumnOffset(widths, matches[i].$2) -
+                              _tableNumberColWidth)
+                          .clamp(0.0, _colScroll.position.maxScrollExtent),
                       duration: const Duration(milliseconds: 250),
                       curve: Curves.easeOut,
                     );
@@ -1869,9 +1965,6 @@ class _CsvFileViewerState extends State<CsvFileViewer>
     );
   }
 
-  Widget _buildTable(BuildContext context, String text, String delimiter) =>
-      buildDataTable(context, parseCsv(text, delimiter), header: _header);
-
   Widget buildDataTable(
     BuildContext context,
     List<List<String>> all, {
@@ -1879,6 +1972,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
     String query = '',
     (int, int)? currentCell,
     ScrollController? rowController,
+    ScrollController? colController,
   }) {
     if (all.isEmpty || (all.length == 1 && all.first.every((c) => c.isEmpty))) {
       return Center(child: Text(tr('Arquivo vazio.')));
@@ -1894,19 +1988,8 @@ class _CsvFileViewerState extends State<CsvFileViewer>
     final head = header ? all.first : null;
     final body = header ? all.sublist(1) : all;
 
-    // Larguras: calculadas pela amostra (cabeçalho + 200 primeiras linhas).
-    final sample = <List<String>>[
-      ?head,
-      ...body.take(200),
-    ];
-    final widths = List<double>.generate(colCount, (c) {
-      var longest = 0;
-      for (final r in sample) {
-        if (c < r.length) longest = math.max(longest, r[c].length);
-      }
-      final w = longest * 8.0 + _cellPad * 2;
-      return w.clamp(_minColWidth, _maxColWidth).toDouble();
-    });
+    final widths =
+        tableColumnWidths(all, header: header, colCount: colCount);
     final tableWidth =
         _numberColWidth + widths.fold<double>(0, (a, b) => a + b);
 
@@ -1925,7 +2008,8 @@ class _CsvFileViewerState extends State<CsvFileViewer>
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: _cellPad),
           decoration: BoxDecoration(
-            color: query.isNotEmpty &&
+            color: row >= 0 &&
+                    query.isNotEmpty &&
                     text.toLowerCase().contains(query.toLowerCase())
                 ? (currentCell != null &&
                         currentCell.$1 == row &&
@@ -1974,7 +2058,9 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                       : _columnName(c),
                   widths[c],
                   head: true,
-                  row: 0,
+                  // Sem cabeçalho, a linha de cima é só o nome da
+                  // coluna (A, B...): não é célula pesquisável.
+                  row: head != null ? 0 : -1,
                   col: c,
                 ),
             ],
@@ -2006,6 +2092,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
           _Banner(tr('Muitas colunas: mostrando as primeiras 200.')),
         Expanded(
           child: SingleChildScrollView(
+            controller: colController,
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: tableWidth,
@@ -2268,6 +2355,7 @@ class XlsxFileViewer extends StatefulWidget {
 class _XlsxFileViewerState extends State<XlsxFileViewer>
     with FileSearchState {
   final _rowScroll = ScrollController();
+  final _colScroll = ScrollController();
 
   @override
   void initState() {
@@ -2279,6 +2367,7 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
   void dispose() {
     disposeSearch();
     _rowScroll.dispose();
+    _colScroll.dispose();
     super.dispose();
   }
 
@@ -2318,7 +2407,12 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
                         child: ChoiceChip(
                           label: Text(sheets[i].name),
                           selected: i == _sheet,
-                          onSelected: (_) => setState(() => _sheet = i),
+                          onSelected: (_) => setState(() {
+                            _sheet = i;
+                            // Outra aba, outros resultados: o atual
+                            // da aba anterior não vale aqui.
+                            matchIndex = -1;
+                          }),
                         ),
                       ),
                   ],
@@ -2334,6 +2428,7 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
                     ? matches[matchIndex]
                     : null,
                 rowController: _rowScroll,
+                colController: _colScroll,
               ),
             ),
           ],
@@ -2345,7 +2440,8 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
                 onChanged: setQuery,
                 onStep: (delta) {
                   final i = stepMatch(delta, matches.length);
-                  if (i >= 0 && _rowScroll.hasClients) {
+                  if (i < 0) return;
+                  if (_rowScroll.hasClients) {
                     final row = matches[i].$1 - (_header ? 1 : 0);
                     _rowScroll.animateTo(
                       (row * 37.0).clamp(
@@ -2354,6 +2450,2325 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
                       ),
                       duration: const Duration(milliseconds: 250),
                       curve: Curves.easeOut,
+                    );
+                  }
+                  if (_colScroll.hasClients) {
+                    final colCount = sheet.rows.fold<int>(
+                      0,
+                      (m, r) => math.max(m, r.length),
+                    );
+                    final widths = tableColumnWidths(
+                      sheet.rows,
+                      header: _header,
+                      colCount: math.min(colCount, _maxCsvColumns),
+                    );
+                    _colScroll.animateTo(
+                      (tableColumnOffset(widths, matches[i].$2) -
+                              _tableNumberColWidth)
+                          .clamp(0.0, _colScroll.position.maxScrollExtent),
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOut,
+                    );
+                  }
+                },
+                onClose: closeSearch,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// DOCX (documento de texto formatado)
+// ---------------------------------------------------------------------
+
+class DocxRun {
+  const DocxRun(
+    this.text, {
+    this.bold = false,
+    this.italic = false,
+    this.code = false,
+    this.link = false,
+  });
+  final String text;
+  final bool bold;
+  final bool italic;
+  final bool code;
+  final bool link;
+}
+
+sealed class DocxBlock {
+  String get plainText;
+}
+
+class DocxParagraph extends DocxBlock {
+  DocxParagraph(this.runs, {this.heading = 0, this.listItem = false});
+  final List<DocxRun> runs;
+  final int heading; // 0 = normal, 1..3 = título
+  final bool listItem;
+  @override
+  String get plainText => runs.map((r) => r.text).join();
+}
+
+class DocxTable extends DocxBlock {
+  DocxTable(this.rows);
+  final List<List<String>> rows;
+  @override
+  String get plainText => rows.map((r) => r.join(' ')).join('\n');
+}
+
+class DocxImage extends DocxBlock {
+  DocxImage(this.bytes);
+  final List<int> bytes;
+  @override
+  String get plainText => '';
+}
+
+/// Lê um DOCX (zip de XML) sem pacote novo: parágrafos com
+/// negrito/itálico, títulos, itens de lista, tabelas e imagens.
+List<DocxBlock> parseDocx(List<int> bytes) {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  final files = {for (final f in zip.files) f.name: f};
+  String? read(String path) {
+    final f = files[path];
+    return f == null ? null : utf8.decode(f.content as List<int>);
+  }
+
+  // Imagens: rId -> caminho dentro do zip.
+  final imagePaths = <String, String>{};
+  final rels = read('word/_rels/document.xml.rels') ?? '';
+  for (final m in RegExp(r'<Relationship [^>]*/>').allMatches(rels)) {
+    final target = _attr(m.group(0)!, 'Target');
+    if (target.contains('media/')) {
+      imagePaths[_attr(m.group(0)!, 'Id')] =
+          target.startsWith('word/') ? target : 'word/$target';
+    }
+  }
+
+  final xml = read('word/document.xml');
+  if (xml == null) return const [];
+  final body =
+      RegExp(r'<w:body>(.*)</w:body>', dotAll: true).firstMatch(xml)?.group(1) ??
+          xml;
+
+  List<DocxRun> runsOf(String paragraphXml) {
+    final runs = <DocxRun>[];
+    for (final m
+        in RegExp(r'<w:r(?: [^>]*)?>(.*?)</w:r>', dotAll: true)
+            .allMatches(paragraphXml)) {
+      final inner = m.group(1)!;
+      final bold = inner.contains('<w:b/>') || inner.contains('<w:b ');
+      final italic = inner.contains('<w:i/>') || inner.contains('<w:i ');
+      final text = StringBuffer();
+      for (final part in RegExp(
+        r'<w:t(?: [^>]*)?>(.*?)</w:t>|<w:tab/>|<w:br[^>]*/>',
+        dotAll: true,
+      ).allMatches(inner)) {
+        final t = part.group(1);
+        if (t != null) {
+          text.write(_xmlDecode(t));
+        } else if (part.group(0)!.startsWith('<w:tab')) {
+          text.write('\t');
+        } else {
+          text.write('\n');
+        }
+      }
+      if (text.isNotEmpty) {
+        runs.add(DocxRun(text.toString(), bold: bold, italic: italic));
+      }
+    }
+    return runs;
+  }
+
+  DocxParagraph paragraphOf(String pXml) {
+    final style = RegExp(r'<w:pStyle w:val="([^"]*)"').firstMatch(pXml)?.group(1) ?? '';
+    var heading = 0;
+    final hm = RegExp(r'(?:Heading|Título|Titulo)\s*([1-6])', caseSensitive: false)
+        .firstMatch(style);
+    if (hm != null) heading = int.parse(hm.group(1)!).clamp(1, 3);
+    if (style.toLowerCase() == 'title') heading = 1;
+    return DocxParagraph(
+      runsOf(pXml),
+      heading: heading,
+      listItem: pXml.contains('<w:numPr>'),
+    );
+  }
+
+  final blocks = <DocxBlock>[];
+  // Percorre o corpo na ordem: tabela, parágrafo ou imagem.
+  final token = RegExp(
+    r'<w:tbl>(.*?)</w:tbl>|<w:p(?: [^>]*)?>(.*?)</w:p>|<a:blip r:embed="([^"]*)"',
+    dotAll: true,
+  );
+  for (final m in token.allMatches(body)) {
+    if (m.group(1) != null) {
+      final rows = <List<String>>[];
+      for (final tr in RegExp(r'<w:tr(?: [^>]*)?>(.*?)</w:tr>', dotAll: true)
+          .allMatches(m.group(1)!)) {
+        final cells = <String>[];
+        for (final tc in RegExp(r'<w:tc>(.*?)</w:tc>', dotAll: true)
+            .allMatches(tr.group(1)!)) {
+          cells.add(
+            RegExp(r'<w:p(?: [^>]*)?>(.*?)</w:p>', dotAll: true)
+                .allMatches(tc.group(1)!)
+                .map((p) => paragraphOf(p.group(0)!).plainText)
+                .join('\n'),
+          );
+        }
+        if (cells.isNotEmpty) rows.add(cells);
+      }
+      if (rows.isNotEmpty) blocks.add(DocxTable(rows));
+    } else if (m.group(2) != null) {
+      final p = paragraphOf(m.group(0)!);
+      // Imagem dentro do parágrafo.
+      final blip = RegExp(r'<a:blip r:embed="([^"]*)"').firstMatch(m.group(0)!);
+      if (blip != null) {
+        final path = imagePaths[blip.group(1)];
+        final f = path == null ? null : files[path];
+        if (f != null) blocks.add(DocxImage(f.content as List<int>));
+      }
+      if (p.plainText.trim().isNotEmpty) blocks.add(p);
+    }
+  }
+  return blocks;
+}
+
+class DocxFileViewer extends StatefulWidget {
+  final File file;
+  final VoidCallback onOpenExternal;
+  const DocxFileViewer({
+    super.key,
+    required this.file,
+    required this.onOpenExternal,
+  });
+
+  @override
+  State<DocxFileViewer> createState() => _DocxFileViewerState();
+}
+
+class _DocxFileViewerState extends State<DocxFileViewer>
+    with FileSearchState {
+  late final Future<List<DocxBlock>> _future =
+      widget.file.readAsBytes().then(parseDocx);
+  final _scroll = ItemScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    super.dispose();
+  }
+
+  Widget _richText(
+    BuildContext context,
+    List<DocxRun> runs,
+    TextStyle base, {
+    required bool isCurrentBlock,
+    required int currentStart,
+  }) {
+    final spans = <TextSpan>[];
+    var offset = 0;
+    for (final run in runs) {
+      final style = base.copyWith(
+        fontWeight: run.bold ? FontWeight.w700 : base.fontWeight,
+        fontStyle: run.italic ? FontStyle.italic : base.fontStyle,
+      );
+      if (query.isEmpty) {
+        spans.add(TextSpan(text: run.text, style: style));
+      } else {
+        final q = query.toLowerCase();
+        final lower = run.text.toLowerCase();
+        var from = 0;
+        while (true) {
+          final at = lower.indexOf(q, from);
+          if (at < 0) break;
+          if (at > from) {
+            spans.add(TextSpan(text: run.text.substring(from, at), style: style));
+          }
+          spans.add(
+            TextSpan(
+              text: run.text.substring(at, at + q.length),
+              style: style.copyWith(
+                backgroundColor: isCurrentBlock && offset + at == currentStart
+                    ? Colors.orange.withValues(alpha: 0.65)
+                    : Colors.yellow.withValues(alpha: 0.55),
+              ),
+            ),
+          );
+          from = at + q.length;
+        }
+        if (from < run.text.length) {
+          spans.add(TextSpan(text: run.text.substring(from), style: style));
+        }
+      }
+      offset += run.text.length;
+    }
+    return Text.rich(TextSpan(children: spans));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<DocxBlock>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final blocks = snapshot.data;
+        if (snapshot.hasError || blocks == null || blocks.isEmpty) {
+          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+        }
+        final texts = blocks.map((b) => b.plainText).toList();
+        final matches = textMatches(texts, query);
+        final theme = Theme.of(context).textTheme;
+        final scheme = Theme.of(context).colorScheme;
+
+        Widget blockWidget(int i) {
+          final block = blocks[i];
+          final isCurrent = matchIndex >= 0 &&
+              matchIndex < matches.length &&
+              matches[matchIndex].$1 == i;
+          final currentStart = isCurrent ? matches[matchIndex].$2 : -1;
+          return switch (block) {
+            DocxImage(:final bytes) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Image.memory(
+                  Uint8List.fromList(bytes),
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            DocxTable(:final rows) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Table(
+                  border: TableBorder.all(color: scheme.outlineVariant),
+                  children: [
+                    for (final row in rows)
+                      TableRow(
+                        children: [
+                          for (final cell in row)
+                            Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: highlightedLine(
+                                cell,
+                                query,
+                                null,
+                                theme.bodyMedium!,
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            DocxParagraph(:final runs, :final heading, :final listItem) =>
+              Padding(
+                padding: EdgeInsets.only(
+                  top: heading > 0 ? 16 : 4,
+                  bottom: 4,
+                  left: listItem ? 16 : 0,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (listItem) const Text('•  '),
+                    Expanded(
+                      child: _richText(
+                        context,
+                        runs,
+                        switch (heading) {
+                          1 => theme.headlineSmall!,
+                          2 => theme.titleLarge!,
+                          3 => theme.titleMedium!,
+                          _ => theme.bodyLarge!,
+                        },
+                        isCurrentBlock: isCurrent,
+                        currentStart: currentStart,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          };
+        }
+
+        return Stack(
+          children: [
+            SelectionArea(
+              child: ScrollablePositionedList.builder(
+                itemScrollController: _scroll,
+                padding: const EdgeInsets.all(16),
+                itemCount: blocks.length,
+                itemBuilder: (_, i) => blockWidget(i),
+              ),
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i >= 0) {
+                    _scroll.scrollTo(
+                      index: matches[i].$1,
+                      duration: const Duration(milliseconds: 250),
+                      alignment: 0.2,
+                    );
+                  }
+                },
+                onClose: closeSearch,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// EPUB (livro digital, capítulo por capítulo)
+// ---------------------------------------------------------------------
+
+class EpubChapter {
+  const EpubChapter(this.title, this.blocks, [this.path = '']);
+  final String title;
+  final List<DocxBlock> blocks;
+  final String path;
+}
+
+
+String _stripTags(String html) => _xmlDecode(
+      html
+          .replaceAll(RegExp(r'<br[^>]*/>'), '\n')
+          .replaceAll(RegExp(r'<[^>]+>'), ''),
+    ).replaceAll(RegExp(r'[ \t]+'), ' ').trim();
+
+/// Lê um EPUB (zip de XHTML) sem pacote novo: capítulos na ordem
+/// de leitura, títulos, parágrafos, listas e imagens.
+List<EpubChapter> parseEpub(List<int> bytes) {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  final files = {for (final f in zip.files) f.name: f};
+  String? read(String path) {
+    final f = files[path];
+    return f == null ? null : utf8.decode(f.content as List<int>, allowMalformed: true);
+  }
+
+  final container = read('META-INF/container.xml') ?? '';
+  final opfPath =
+      RegExp(r'full-path="([^"]*)"').firstMatch(container)?.group(1) ??
+          'content.opf';
+  final opf = read(opfPath) ?? '';
+  final base = opfPath.contains('/')
+      ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1)
+      : '';
+
+  final manifest = <String, String>{};
+  for (final m in RegExp(r'<item [^>]*/>').allMatches(opf)) {
+    manifest[_attr(m.group(0)!, 'id')] = _attr(m.group(0)!, 'href');
+  }
+  final spine = RegExp(r'<itemref [^>]*/>')
+      .allMatches(opf)
+      .map((m) => manifest[_attr(m.group(0)!, 'idref')])
+      .whereType<String>()
+      .toList();
+
+  String resolve(String from, String href) {
+    final clean = Uri.decodeComponent(href.split('#').first);
+    if (clean.startsWith('/')) return clean.substring(1);
+    final dir = from.contains('/')
+        ? from.substring(0, from.lastIndexOf('/') + 1)
+        : '';
+    final parts = <String>[];
+    for (final part in '$dir$clean'.split('/')) {
+      if (part == '..') {
+        if (parts.isNotEmpty) parts.removeLast();
+      } else if (part.isNotEmpty && part != '.') {
+        parts.add(part);
+      }
+    }
+    return parts.join('/');
+  }
+
+  final chapters = <EpubChapter>[];
+  for (final href in spine) {
+    final path = resolve(base, href);
+    final html = read(path);
+    if (html == null) continue;
+    final blocks = <DocxBlock>[];
+    var title = '';
+    final token = RegExp(
+      r'<(h[1-3]|p|li)(?: [^>]*)?>(.*?)</\1>|<img[^>]*src="([^"]*)"[^>]*>',
+      dotAll: true,
+      caseSensitive: false,
+    );
+    for (final m in token.allMatches(html)) {
+      if (m.group(3) != null) {
+        final imgPath = resolve(path, m.group(3)!);
+        final f = files[imgPath];
+        if (f != null) blocks.add(DocxImage(f.content as List<int>));
+        continue;
+      }
+      final tag = m.group(1)!.toLowerCase();
+      final inner = m.group(2)!;
+      final text = _stripTags(inner);
+      if (text.isEmpty) continue;
+      final heading = tag.startsWith('h') ? int.parse(tag[1]) : 0;
+      if (heading > 0 && title.isEmpty) title = text;
+      final bold = inner.contains('<b>') || inner.contains('<strong>');
+      final italic = inner.contains('<i>') || inner.contains('<em>');
+      blocks.add(
+        DocxParagraph(
+          [DocxRun(text, bold: bold && heading == 0, italic: italic)],
+          heading: heading,
+          listItem: tag == 'li',
+        ),
+      );
+    }
+    if (blocks.isNotEmpty) {
+      chapters.add(
+        EpubChapter(
+          title.isEmpty ? '${tr('Capítulo')} ${chapters.length + 1}' : title,
+          blocks,
+          path,
+        ),
+      );
+    }
+  }
+  return chapters;
+}
+
+class EpubFileViewer extends StatefulWidget {
+  final File file;
+  final VoidCallback onOpenExternal;
+  const EpubFileViewer({
+    super.key,
+    required this.file,
+    required this.onOpenExternal,
+  });
+
+  @override
+  State<EpubFileViewer> createState() => _EpubFileViewerState();
+}
+
+class _EpubFileViewerState extends State<EpubFileViewer>
+    with FileSearchState {
+  late final Future<List<EpubChapter>> _future =
+      widget.file.readAsBytes().then(parseEpub);
+  final _scroll = ItemScrollController();
+  final _positions = ItemPositionsListener.create();
+  int _chapter = 0;
+  int _initialBlock = 0;
+  bool _restored = false;
+  String? _lastSaved;
+
+  String get _posKey =>
+      'epub_pos_${Uri.encodeComponent(widget.file.path)}';
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+    _positions.itemPositions.addListener(_savePosition);
+    _restore();
+  }
+
+  Future<void> _restore() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_posKey);
+    if (!mounted) return;
+    final parts = (saved ?? '').split(':');
+    setState(() {
+      _chapter = int.tryParse(parts.first) ?? 0;
+      _initialBlock = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+      _restored = true;
+    });
+  }
+
+  void _savePosition() {
+    final positions = _positions.itemPositions.value;
+    if (positions.isEmpty || !_restored) return;
+    final first = positions
+        .where((p) => p.itemTrailingEdge > 0)
+        .fold<int>(1 << 30, (m, p) => p.index < m ? p.index : m);
+    if (first == 1 << 30) return;
+    final value = '$_chapter:$first';
+    if (value == _lastSaved) return;
+    _lastSaved = value;
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setString(_posKey, value),
+    );
+  }
+
+  @override
+  void dispose() {
+    _positions.itemPositions.removeListener(_savePosition);
+    disposeSearch();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<EpubChapter>>(
+      future: _future,
+      builder: (context, snapshot) {
+        // Só mostra o livro depois de ler o marca-página: senão a
+        // lista nasce no topo e o initialScrollIndex restaurado
+        // (mesmo capítulo) é ignorado, perdendo onde ele parou.
+        if (!_restored ||
+            snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final chapters = snapshot.data;
+        if (snapshot.hasError || chapters == null || chapters.isEmpty) {
+          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+        }
+        _chapter = _chapter.clamp(0, chapters.length - 1);
+        final chapter = chapters[_chapter];
+        _initialBlock =
+            _initialBlock.clamp(0, chapter.blocks.length - 1);
+
+        // Pesquisa no livro inteiro: (capítulo, bloco, posição).
+        final matches = <(int, int, int)>[];
+        if (query.isNotEmpty) {
+          for (var c = 0; c < chapters.length; c++) {
+            final texts =
+                chapters[c].blocks.map((b) => b.plainText).toList();
+            for (final m in textMatches(texts, query)) {
+              matches.add((c, m.$1, m.$2));
+            }
+          }
+        }
+        final current =
+            matchIndex >= 0 && matchIndex < matches.length
+                ? matches[matchIndex]
+                : null;
+
+        final theme = Theme.of(context).textTheme;
+        Widget blockWidget(int i) {
+          final block = chapter.blocks[i];
+          final isCurrent =
+              current != null && current.$1 == _chapter && current.$2 == i;
+          return switch (block) {
+            DocxImage(:final bytes) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Image.memory(
+                  Uint8List.fromList(bytes),
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            DocxTable() => const SizedBox.shrink(),
+            DocxParagraph(:final runs, :final heading, :final listItem) =>
+              Padding(
+                padding: EdgeInsets.only(
+                  top: heading > 0 ? 16 : 4,
+                  bottom: 4,
+                  left: listItem ? 16 : 0,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (listItem) const Text('•  '),
+                    Expanded(
+                      child: highlightedLine(
+                        runs.map((r) => r.text).join(),
+                        query,
+                        isCurrent ? current.$3 : null,
+                        switch (heading) {
+                          1 => theme.headlineSmall!,
+                          2 => theme.titleLarge!,
+                          3 => theme.titleMedium!,
+                          _ => theme.bodyLarge!,
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          };
+        }
+
+        return Stack(
+          children: [
+            Column(
+              children: [
+                if (chapters.length > 1)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < chapters.length; i++)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(chapters[i].title),
+                              selected: i == _chapter,
+                              onSelected: (_) => setState(() {
+                                _chapter = i;
+                                _initialBlock = 0;
+                                matchIndex = -1;
+                              }),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: SelectionArea(
+                    child: ScrollablePositionedList.builder(
+                      key: ValueKey('$_chapter:$_initialBlock'),
+                      itemScrollController: _scroll,
+                      itemPositionsListener: _positions,
+                      initialScrollIndex: _initialBlock,
+                      padding: const EdgeInsets.all(16),
+                      itemCount: chapter.blocks.length,
+                      itemBuilder: (_, i) => blockWidget(i),
+                    ),
+                  ),
+                ),
+                if (chapters.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        TextButton.icon(
+                          onPressed: _chapter <= 0
+                              ? null
+                              : () => setState(() {
+                                  _chapter--;
+                                  _initialBlock = 0;
+                                }),
+                          icon: const Icon(Icons.chevron_left),
+                          label: Text(tr('Anterior')),
+                        ),
+                        Text('${_chapter + 1}/${chapters.length}'),
+                        TextButton.icon(
+                          onPressed: _chapter >= chapters.length - 1
+                              ? null
+                              : () => setState(() {
+                                  _chapter++;
+                                  _initialBlock = 0;
+                                }),
+                          icon: const Icon(Icons.chevron_right),
+                          label: Text(tr('Próximo')),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i < 0) return;
+                  final target = matches[i];
+                  setState(() {
+                    _chapter = target.$1;
+                    _initialBlock = 0;
+                  });
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (_scroll.isAttached) {
+                      _scroll.scrollTo(
+                        index: target.$2,
+                        duration: const Duration(milliseconds: 250),
+                        alignment: 0.2,
+                      );
+                    }
+                  });
+                },
+                onClose: closeSearch,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// PPTX (apresentação, slide por slide)
+// ---------------------------------------------------------------------
+
+class PptxSlide {
+  const PptxSlide(this.blocks);
+  final List<DocxBlock> blocks;
+  String get plainText => blocks.map((b) => b.plainText).join('\n');
+}
+
+/// Lê um PPTX (zip de XML) sem pacote novo: slides na ordem da
+/// apresentação, textos (título maior) e imagens de cada slide.
+List<PptxSlide> parsePptx(List<int> bytes) {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  final files = {for (final f in zip.files) f.name: f};
+  String? read(String path) {
+    final f = files[path];
+    return f == null ? null : utf8.decode(f.content as List<int>, allowMalformed: true);
+  }
+
+  // Ordem dos slides pela apresentação; sem ela, ordem numérica.
+  final slidePaths = <String>[];
+  final presentation = read('ppt/presentation.xml') ?? '';
+  final rels = read('ppt/_rels/presentation.xml.rels') ?? '';
+  final targets = <String, String>{};
+  for (final m in RegExp(r'<Relationship [^>]*/>').allMatches(rels)) {
+    targets[_attr(m.group(0)!, 'Id')] = _attr(m.group(0)!, 'Target');
+  }
+  for (final m in RegExp(r'<p:sldId [^>]*/>').allMatches(presentation)) {
+    final target = targets[_attr(m.group(0)!, 'r:id')];
+    if (target != null) {
+      slidePaths.add(target.startsWith('ppt/') ? target : 'ppt/$target');
+    }
+  }
+  if (slidePaths.isEmpty) {
+    slidePaths.addAll(
+      files.keys
+          .where((k) => RegExp(r'^ppt/slides/slide\d+\.xml$').hasMatch(k))
+          .toList()
+        ..sort(),
+    );
+  }
+
+  final slides = <PptxSlide>[];
+  for (final path in slidePaths) {
+    final xml = read(path);
+    if (xml == null) continue;
+
+    // Imagens deste slide.
+    final relPath = path.replaceFirst(
+      'ppt/slides/',
+      'ppt/slides/_rels/',
+    ) + '.rels';
+    final slideRels = read(relPath) ?? '';
+    final imagePaths = <String, String>{};
+    for (final m in RegExp(r'<Relationship [^>]*/>').allMatches(slideRels)) {
+      final target = _attr(m.group(0)!, 'Target');
+      if (target.contains('media/')) {
+        imagePaths[_attr(m.group(0)!, 'Id')] =
+            'ppt/${target.replaceAll('../', '')}';
+      }
+    }
+
+    final blocks = <DocxBlock>[];
+    final token = RegExp(
+      r'<p:sp>(.*?)</p:sp>|<a:blip r:embed="([^"]*)"',
+      dotAll: true,
+    );
+    for (final m in token.allMatches(xml)) {
+      if (m.group(2) != null) {
+        final imgPath = imagePaths[m.group(2)];
+        final f = imgPath == null ? null : files[imgPath];
+        if (f != null) blocks.add(DocxImage(f.content as List<int>));
+        continue;
+      }
+      final shape = m.group(1)!;
+      final isTitle = shape.contains('type="title"') ||
+          shape.contains('type="ctrTitle"');
+      for (final p in RegExp(r'<a:p>(.*?)</a:p>', dotAll: true)
+          .allMatches(shape)) {
+        final runs = <DocxRun>[];
+        for (final r in RegExp(r'<a:r>(.*?)</a:r>', dotAll: true)
+            .allMatches(p.group(1)!)) {
+          final inner = r.group(1)!;
+          final text = RegExp(r'<a:t>(.*?)</a:t>', dotAll: true)
+              .allMatches(inner)
+              .map((t) => _xmlDecode(t.group(1)!))
+              .join();
+          if (text.isEmpty) continue;
+          runs.add(
+            DocxRun(
+              text,
+              bold: inner.contains('b="1"'),
+              italic: inner.contains('i="1"'),
+            ),
+          );
+        }
+        if (runs.isNotEmpty) {
+          blocks.add(
+            DocxParagraph(runs, heading: isTitle ? 1 : 0, listItem: !isTitle),
+          );
+        }
+      }
+    }
+    slides.add(PptxSlide(blocks));
+  }
+  return slides;
+}
+
+class PptxFileViewer extends StatefulWidget {
+  final File file;
+  final VoidCallback onOpenExternal;
+  const PptxFileViewer({
+    super.key,
+    required this.file,
+    required this.onOpenExternal,
+  });
+
+  @override
+  State<PptxFileViewer> createState() => _PptxFileViewerState();
+}
+
+class _PptxFileViewerState extends State<PptxFileViewer>
+    with FileSearchState {
+  late final Future<List<PptxSlide>> _future =
+      widget.file.readAsBytes().then(parsePptx);
+  int _slide = 0;
+  Offset? _swipeStart;
+  DateTime? _swipeTime;
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<PptxSlide>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final slides = snapshot.data;
+        if (snapshot.hasError || slides == null || slides.isEmpty) {
+          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+        }
+        final slide = slides[_slide.clamp(0, slides.length - 1)];
+
+        final matches = <(int, int, int)>[];
+        if (query.isNotEmpty) {
+          for (var s = 0; s < slides.length; s++) {
+            final texts =
+                slides[s].blocks.map((b) => b.plainText).toList();
+            for (final m in textMatches(texts, query)) {
+              matches.add((s, m.$1, m.$2));
+            }
+          }
+        }
+        final current =
+            matchIndex >= 0 && matchIndex < matches.length
+                ? matches[matchIndex]
+                : null;
+        final theme = Theme.of(context).textTheme;
+        final scheme = Theme.of(context).colorScheme;
+
+        Widget blockWidget(int i) {
+          final block = slide.blocks[i];
+          final isCurrent =
+              current != null && current.$1 == _slide && current.$2 == i;
+          return switch (block) {
+            DocxImage(:final bytes) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Image.memory(
+                  Uint8List.fromList(bytes),
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            DocxTable() => const SizedBox.shrink(),
+            DocxParagraph(:final runs, :final heading, :final listItem) =>
+              Padding(
+                padding: EdgeInsets.only(
+                  top: heading > 0 ? 8 : 4,
+                  bottom: 4,
+                  left: listItem ? 16 : 0,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (listItem) const Text('•  '),
+                    Expanded(
+                      child: highlightedLine(
+                        runs.map((r) => r.text).join(),
+                        query,
+                        isCurrent ? current.$3 : null,
+                        heading > 0
+                            ? theme.headlineSmall!
+                            : theme.titleMedium!,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          };
+        }
+
+        return Stack(
+          children: [
+            Column(
+              children: [
+                Expanded(
+                  child: Listener(
+                    onPointerDown: (e) {
+                      _swipeStart = e.position;
+                      _swipeTime = DateTime.now();
+                    },
+                    onPointerUp: (e) {
+                      final start = _swipeStart;
+                      final time = _swipeTime;
+                      _swipeStart = null;
+                      if (start == null || time == null) return;
+                      final delta = e.position - start;
+                      final dir = pdfReadingSwipeDirection(
+                        delta,
+                        DateTime.now().difference(time),
+                      );
+                      if (dir != 0) {
+                        setState(() {
+                          _slide = (_slide + dir)
+                              .clamp(0, slides.length - 1);
+                          matchIndex = -1;
+                        });
+                      }
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLowest,
+                        border: Border.all(color: scheme.outlineVariant),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: SelectionArea(
+                        child: ListView.builder(
+                          key: ValueKey(_slide),
+                          itemCount: slide.blocks.length,
+                          itemBuilder: (_, i) => blockWidget(i),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      TextButton.icon(
+                        onPressed: _slide <= 0
+                            ? null
+                            : () => setState(() => _slide--),
+                        icon: const Icon(Icons.chevron_left),
+                        label: Text(tr('Anterior')),
+                      ),
+                      Text('${_slide + 1}/${slides.length}'),
+                      TextButton.icon(
+                        onPressed: _slide >= slides.length - 1
+                            ? null
+                            : () => setState(() => _slide++),
+                        icon: const Icon(Icons.chevron_right),
+                        label: Text(tr('Próximo')),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i >= 0) setState(() => _slide = matches[i].$1);
+                },
+                onClose: closeSearch,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// HTML (página renderizada offline, com alternância para o código)
+// ---------------------------------------------------------------------
+
+String _htmlDecode(String s) {
+  const named = <String, String>{
+    'nbsp': ' ',
+    'copy': '©',
+    'reg': '®',
+    'trade': '™',
+    'hellip': '…',
+    'mdash': '—',
+    'ndash': '–',
+    'laquo': '«',
+    'raquo': '»',
+    'middot': '·',
+    'bull': '•',
+    'aacute': 'á',
+    'eacute': 'é',
+    'iacute': 'í',
+    'oacute': 'ó',
+    'uacute': 'ú',
+    'agrave': 'à',
+    'acirc': 'â',
+    'ecirc': 'ê',
+    'ocirc': 'ô',
+    'atilde': 'ã',
+    'otilde': 'õ',
+    'ccedil': 'ç',
+    'Aacute': 'Á',
+    'Eacute': 'É',
+    'Iacute': 'Í',
+    'Oacute': 'Ó',
+    'Uacute': 'Ú',
+    'Agrave': 'À',
+    'Acirc': 'Â',
+    'Ecirc': 'Ê',
+    'Ocirc': 'Ô',
+    'Atilde': 'Ã',
+    'Otilde': 'Õ',
+    'Ccedil': 'Ç',
+  };
+  var out = s.replaceAllMapped(RegExp(r'&([A-Za-z]+);'), (m) {
+    return named[m.group(1)] ?? m.group(0)!;
+  });
+  out = out.replaceAllMapped(RegExp(r'&#x([0-9A-Fa-f]+);'), (m) {
+    final code = int.tryParse(m.group(1)!, radix: 16);
+    return code == null || code > 0x10FFFF
+        ? m.group(0)!
+        : String.fromCharCode(code);
+  });
+  return _xmlDecode(out);
+}
+
+String _htmlAttr(String tag, String name) {
+  final m = RegExp(
+    '(?:^|\\s)$name\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))',
+    caseSensitive: false,
+  ).firstMatch(tag);
+  if (m == null) return '';
+  return _htmlDecode(m.group(1) ?? m.group(2) ?? m.group(3) ?? '');
+}
+
+class _HtmlListState {
+  _HtmlListState(this.ordered);
+  final bool ordered;
+  int counter = 0;
+}
+
+/// Lê HTML sem pacote novo e sem rede: títulos, parágrafos,
+/// negrito/itálico/código/links, listas, citações, tabelas,
+/// texto pré-formatado e imagens locais ou embutidas (data URI).
+/// Script, estilo e recursos remotos nunca são executados/baixados.
+List<DocxBlock> parseHtml(
+  String html, {
+  List<int>? Function(String src)? resolveImage,
+}) {
+  final titleMatch = RegExp(
+    r'<title[^>]*>(.*?)</title>',
+    dotAll: true,
+    caseSensitive: false,
+  ).firstMatch(html);
+  final title = titleMatch == null
+      ? ''
+      : _htmlDecode(
+          titleMatch.group(1)!.replaceAll(RegExp(r'<[^>]+>'), ''),
+        ).replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  final body = html
+      .replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '')
+      .replaceAll(
+        RegExp(r'<script\b[^>]*>.*?</script>', dotAll: true, caseSensitive: false),
+        '',
+      )
+      .replaceAll(
+        RegExp(r'<style\b[^>]*>.*?</style>', dotAll: true, caseSensitive: false),
+        '',
+      )
+      .replaceAll(
+        RegExp(r'<head\b[^>]*>.*?</head>', dotAll: true, caseSensitive: false),
+        '',
+      )
+      .replaceAll(
+        RegExp(r'<(iframe|object|embed|form|button|input|select|textarea)\b[^>]*>.*?</\1>',
+            dotAll: true, caseSensitive: false),
+        '',
+      );
+
+  final blocks = <DocxBlock>[];
+  var runs = <DocxRun>[];
+  var heading = 0;
+  var listItem = false;
+  var quoteDepth = 0;
+  var preDepth = 0;
+  var boldDepth = 0;
+  var italicDepth = 0;
+  var codeDepth = 0;
+  final lists = <_HtmlListState>[];
+  final links = <(String, int)>[];
+
+  var tableDepth = 0;
+  var tableRows = <List<String>>[];
+  List<String>? tableRow;
+  StringBuffer? tableCell;
+
+  String plainRuns() => runs.map((r) => r.text).join();
+
+  void flush() {
+    if (tableDepth > 0) return;
+    final plain = plainRuns();
+    if (plain.trim().isEmpty) {
+      runs = <DocxRun>[];
+      heading = 0;
+      listItem = false;
+      return;
+    }
+    var out = runs;
+    if (quoteDepth > 0 && heading == 0 && !listItem) {
+      out = [const DocxRun('│ ', italic: true), ...out];
+    }
+    blocks.add(
+      DocxParagraph(out, heading: heading, listItem: listItem),
+    );
+    runs = <DocxRun>[];
+    heading = 0;
+    listItem = false;
+  }
+
+  void addText(String raw) {
+    var text = _htmlDecode(raw);
+    if (tableCell != null) {
+      tableCell!.write(text.replaceAll(RegExp(r'\s+'), ' '));
+      return;
+    }
+    if (preDepth == 0) {
+      text = text.replaceAll(RegExp(r'\s+'), ' ');
+      if (runs.isEmpty) text = text.trimLeft();
+      if (text.isEmpty) return;
+    }
+    runs.add(
+      DocxRun(
+        text,
+        bold: boldDepth > 0,
+        italic: italicDepth > 0 || quoteDepth > 0,
+        code: codeDepth > 0 || preDepth > 0,
+        link: links.isNotEmpty,
+      ),
+    );
+  }
+
+  void addImage(String tag) {
+    final src = _htmlAttr(tag, 'src').trim();
+    final alt = _htmlAttr(tag, 'alt').trim();
+    if (tableCell != null) {
+      if (alt.isNotEmpty) tableCell!.write(' [$alt] ');
+      return;
+    }
+    flush();
+    List<int>? bytes;
+    if (src.toLowerCase().startsWith('data:image/')) {
+      final comma = src.indexOf(',');
+      if (comma > 0 && src.substring(0, comma).contains(';base64')) {
+        try {
+          final decoded = base64Decode(src.substring(comma + 1));
+          if (decoded.length <= 10 * 1024 * 1024) bytes = decoded;
+        } catch (_) {
+          bytes = null;
+        }
+      }
+    } else if (src.isNotEmpty &&
+        !src.toLowerCase().startsWith('http://') &&
+        !src.toLowerCase().startsWith('https://') &&
+        !src.toLowerCase().startsWith('//')) {
+      bytes = resolveImage?.call(src);
+    }
+    if (bytes != null && bytes.isNotEmpty) {
+      blocks.add(DocxImage(bytes));
+    } else {
+      blocks.add(
+        DocxParagraph([
+          DocxRun('[${alt.isEmpty ? tr('Imagem') : alt}]', italic: true),
+        ]),
+      );
+    }
+  }
+
+  final token = RegExp(r'<[^>]+>|[^<]+', dotAll: true);
+  for (final m in token.allMatches(body)) {
+    final part = m.group(0)!;
+    if (!part.startsWith('<')) {
+      addText(part);
+      continue;
+    }
+    final tagMatch = RegExp(r'^<\s*(/?)\s*([A-Za-z][A-Za-z0-9-]*)')
+        .firstMatch(part);
+    if (tagMatch == null) continue;
+    final closing = tagMatch.group(1) == '/';
+    final tag = tagMatch.group(2)!.toLowerCase();
+
+    if (tag == 'table') {
+      if (!closing) {
+        if (tableDepth == 0) {
+          flush();
+          tableRows = <List<String>>[];
+          tableRow = null;
+          tableCell = null;
+        }
+        tableDepth++;
+      } else if (tableDepth > 0) {
+        tableDepth--;
+        if (tableDepth == 0) {
+          if (tableCell != null && tableRow != null) {
+            tableRow!.add(tableCell!.toString().trim());
+          }
+          if (tableRow != null && tableRow!.isNotEmpty) {
+            tableRows.add(tableRow!);
+          }
+          tableCell = null;
+          tableRow = null;
+          if (tableRows.isNotEmpty) blocks.add(DocxTable(tableRows));
+          tableRows = <List<String>>[];
+        }
+      }
+      continue;
+    }
+    if (tableDepth > 0) {
+      if (tag == 'tr') {
+        if (!closing) {
+          tableRow = <String>[];
+        } else if (tableRow != null) {
+          if (tableCell != null) {
+            tableRow!.add(tableCell!.toString().trim());
+            tableCell = null;
+          }
+          if (tableRow!.isNotEmpty) tableRows.add(tableRow!);
+          tableRow = null;
+        }
+      } else if (tag == 'td' || tag == 'th') {
+        if (!closing) {
+          tableRow ??= <String>[];
+          tableCell = StringBuffer();
+        } else if (tableCell != null && tableRow != null) {
+          tableRow!.add(tableCell!.toString().trim());
+          tableCell = null;
+        }
+      } else if (tag == 'br' && !closing) {
+        tableCell?.write('\n');
+      } else if (tag == 'img' && !closing) {
+        addImage(part);
+      }
+      continue;
+    }
+
+    switch (tag) {
+      case 'br':
+        if (!closing) runs.add(const DocxRun('\n'));
+      case 'hr':
+        if (!closing) {
+          flush();
+          blocks.add(DocxParagraph([const DocxRun('────────')]));
+        }
+      case 'img':
+        if (!closing) addImage(part);
+      case 'b':
+      case 'strong':
+        boldDepth = closing
+            ? math.max(0, boldDepth - 1)
+            : boldDepth + 1;
+      case 'i':
+      case 'em':
+        italicDepth = closing
+            ? math.max(0, italicDepth - 1)
+            : italicDepth + 1;
+      case 'code':
+      case 'kbd':
+      case 'samp':
+        codeDepth = closing
+            ? math.max(0, codeDepth - 1)
+            : codeDepth + 1;
+      case 'a':
+        if (!closing) {
+          links.add((_htmlAttr(part, 'href').trim(), plainRuns().length));
+        } else if (links.isNotEmpty) {
+          final (href, start) = links.removeLast();
+          final plain = plainRuns();
+          final text = start <= plain.length ? plain.substring(start) : '';
+          if ((href.startsWith('http://') || href.startsWith('https://')) &&
+              text.trim() != href) {
+            runs.add(DocxRun(' ($href)', italic: true));
+          }
+        }
+      case 'ul':
+      case 'ol':
+        flush();
+        if (!closing) {
+          lists.add(_HtmlListState(tag == 'ol'));
+        } else if (lists.isNotEmpty) {
+          lists.removeLast();
+        }
+      case 'li':
+        flush();
+        if (!closing) {
+          final state = lists.isEmpty ? null : lists.last;
+          if (state != null && state.ordered) {
+            state.counter++;
+            listItem = false;
+            runs.add(DocxRun('${state.counter}. '));
+          } else {
+            listItem = true;
+          }
+        }
+      case 'blockquote':
+        flush();
+        quoteDepth = closing
+            ? math.max(0, quoteDepth - 1)
+            : quoteDepth + 1;
+      case 'pre':
+        flush();
+        preDepth = closing ? math.max(0, preDepth - 1) : preDepth + 1;
+      case 'h1':
+      case 'h2':
+      case 'h3':
+      case 'h4':
+      case 'h5':
+      case 'h6':
+        flush();
+        if (!closing) heading = math.min(int.parse(tag[1]), 3);
+      case 'p':
+      case 'div':
+      case 'section':
+      case 'article':
+      case 'main':
+      case 'header':
+      case 'footer':
+      case 'nav':
+      case 'aside':
+      case 'figure':
+      case 'figcaption':
+      case 'details':
+      case 'summary':
+        flush();
+      default:
+        break;
+    }
+  }
+  flush();
+
+  final hasHeading1 = blocks.any(
+    (b) => b is DocxParagraph && b.heading == 1,
+  );
+  if (title.isNotEmpty && !hasHeading1) {
+    blocks.insert(
+      0,
+      DocxParagraph([DocxRun(title)], heading: 1),
+    );
+  }
+  return blocks;
+}
+
+class HtmlFileViewer extends StatefulWidget {
+  final File file;
+  final VoidCallback onOpenExternal;
+  const HtmlFileViewer({
+    super.key,
+    required this.file,
+    required this.onOpenExternal,
+  });
+
+  @override
+  State<HtmlFileViewer> createState() => _HtmlFileViewerState();
+}
+
+class _HtmlFileViewerState extends State<HtmlFileViewer>
+    with FileSearchState {
+  bool _raw = false;
+  final _renderScroll = ItemScrollController();
+  final _rawScroll = ItemScrollController();
+  String? _cachedText;
+  List<DocxBlock> _cachedBlocks = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    super.dispose();
+  }
+
+  List<int>? _resolveLocalImage(String src) {
+    try {
+      final clean = Uri.decodeComponent(src.split('#').first.split('?').first);
+      if (clean.startsWith('/') || clean.contains(':')) return null;
+      final parts = <String>[];
+      for (final part in clean.replaceAll('\\', '/').split('/')) {
+        if (part == '..') {
+          if (parts.isEmpty) return null;
+          parts.removeLast();
+        } else if (part.isNotEmpty && part != '.') {
+          parts.add(part);
+        }
+      }
+      if (parts.isEmpty) return null;
+      final file = File(
+        '${widget.file.parent.path}/${parts.join('/')}',
+      );
+      if (!file.existsSync()) return null;
+      final length = file.lengthSync();
+      if (length <= 0 || length > 10 * 1024 * 1024) return null;
+      return file.readAsBytesSync();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<DocxBlock> _blocksFor(String text) {
+    if (_cachedText != text) {
+      _cachedText = text;
+      _cachedBlocks = parseHtml(text, resolveImage: _resolveLocalImage);
+    }
+    return _cachedBlocks;
+  }
+
+  Widget _richText(
+    BuildContext context,
+    List<DocxRun> runs,
+    TextStyle base, {
+    required bool isCurrentBlock,
+    required int currentStart,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final spans = <TextSpan>[];
+    var offset = 0;
+    for (final run in runs) {
+      var style = base.copyWith(
+        fontWeight: run.bold ? FontWeight.w700 : base.fontWeight,
+        fontStyle: run.italic ? FontStyle.italic : base.fontStyle,
+        fontFamily: run.code ? 'monospace' : base.fontFamily,
+        color: run.link ? scheme.primary : base.color,
+        decoration: run.link ? TextDecoration.underline : base.decoration,
+      );
+      if (run.code && !run.text.contains('\n')) {
+        style = style.copyWith(backgroundColor: scheme.surfaceContainerHighest);
+      }
+      if (query.isEmpty) {
+        spans.add(TextSpan(text: run.text, style: style));
+      } else {
+        final q = query.toLowerCase();
+        final lower = run.text.toLowerCase();
+        var from = 0;
+        while (true) {
+          final at = lower.indexOf(q, from);
+          if (at < 0) break;
+          if (at > from) {
+            spans.add(
+              TextSpan(text: run.text.substring(from, at), style: style),
+            );
+          }
+          spans.add(
+            TextSpan(
+              text: run.text.substring(at, at + q.length),
+              style: style.copyWith(
+                backgroundColor: isCurrentBlock && offset + at == currentStart
+                    ? Colors.orange.withValues(alpha: 0.65)
+                    : Colors.yellow.withValues(alpha: 0.55),
+              ),
+            ),
+          );
+          from = at + q.length;
+        }
+        if (from < run.text.length) {
+          spans.add(TextSpan(text: run.text.substring(from), style: style));
+        }
+      }
+      offset += run.text.length;
+    }
+    return Text.rich(TextSpan(children: spans));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _TextLoader(
+      file: widget.file,
+      onOpenExternal: widget.onOpenExternal,
+      builder: (context, data) {
+        final blocks = _blocksFor(data.text);
+        if (!_raw && blocks.isEmpty) {
+          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+        }
+        final matches = _raw
+            ? textMatches(data.lines, query)
+            : textMatches(
+                blocks.map((b) => b.plainText).toList(),
+                query,
+              );
+        final theme = Theme.of(context).textTheme;
+        final scheme = Theme.of(context).colorScheme;
+
+        Widget blockWidget(int i) {
+          final block = blocks[i];
+          final isCurrent = matchIndex >= 0 &&
+              matchIndex < matches.length &&
+              matches[matchIndex].$1 == i;
+          final currentStart = isCurrent ? matches[matchIndex].$2 : -1;
+          return switch (block) {
+            DocxImage(:final bytes) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Image.memory(
+                  Uint8List.fromList(bytes),
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            DocxTable(:final rows) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Table(
+                    border: TableBorder.all(color: scheme.outlineVariant),
+                    defaultColumnWidth: const IntrinsicColumnWidth(),
+                    children: [
+                      for (final row in rows)
+                        TableRow(
+                          children: [
+                            for (final cell in row)
+                              Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: highlightedLine(
+                                  cell,
+                                  query,
+                                  null,
+                                  theme.bodyMedium!,
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            DocxParagraph(:final runs, :final heading, :final listItem) =>
+              Padding(
+                padding: EdgeInsets.only(
+                  top: heading > 0 ? 16 : 4,
+                  bottom: 4,
+                  left: listItem ? 16 : 0,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (listItem) const Text('•  '),
+                    Expanded(
+                      child: _richText(
+                        context,
+                        runs,
+                        runs.isNotEmpty && runs.every((r) => r.code)
+                            ? _monoStyle.copyWith(color: scheme.onSurface)
+                            : switch (heading) {
+                                1 => theme.headlineSmall!,
+                                2 => theme.titleLarge!,
+                                3 => theme.titleMedium!,
+                                _ => theme.bodyLarge!,
+                              },
+                        isCurrentBlock: isCurrent,
+                        currentStart: currentStart,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          };
+        }
+
+        return Stack(
+          children: [
+            Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: false,
+                        icon: const Icon(Icons.visibility_outlined),
+                        label: Text(tr('Renderizado')),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        icon: const Icon(Icons.code_outlined),
+                        label: Text(tr('Texto')),
+                      ),
+                    ],
+                    selected: {_raw},
+                    onSelectionChanged: (s) {
+                      if (searching) closeSearch();
+                      setState(() => _raw = s.first);
+                    },
+                  ),
+                ),
+                if (data.truncated)
+                  _Banner(
+                    tr('Arquivo grande: mostrando apenas o primeiro 1 MB.'),
+                  ),
+                Expanded(
+                  child: _raw
+                      ? _PlainLines(
+                          data: data,
+                          lineNumbers: true,
+                          query: query,
+                          currentMatch:
+                              matchIndex >= 0 && matchIndex < matches.length
+                                  ? matches[matchIndex]
+                                  : null,
+                          scrollController: _rawScroll,
+                        )
+                      : SelectionArea(
+                          child: ScrollablePositionedList.builder(
+                            itemScrollController: _renderScroll,
+                            padding: const EdgeInsets.all(16),
+                            itemCount: blocks.length,
+                            itemBuilder: (_, i) => blockWidget(i),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, matches.length);
+                  if (i < 0) return;
+                  final scroll = _raw ? _rawScroll : _renderScroll;
+                  if (scroll.isAttached) {
+                    scroll.scrollTo(
+                      index: matches[i].$1,
+                      duration: const Duration(milliseconds: 250),
+                      alignment: 0.2,
+                    );
+                  }
+                },
+                onClose: closeSearch,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// ZIP (explorador de pastas e arquivos, com pré-visualização interna)
+// ---------------------------------------------------------------------
+
+class ZipEntryInfo {
+  const ZipEntryInfo({
+    required this.path,
+    required this.name,
+    required this.size,
+    required this.isDirectory,
+    this.file,
+  });
+
+  final String path;
+  final String name;
+  final int size;
+  final bool isDirectory;
+  final ArchiveFile? file;
+}
+
+/// Lista as entradas de um ZIP sem extrair nada para o disco.
+/// Caminhos são normalizados (`\` vira `/`, `..` nunca escapa da
+/// raiz) para a navegação por pastas e para a pré-visualização.
+List<ZipEntryInfo> parseZipEntries(List<int> bytes) {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  if (zip.files.length > 10000) {
+    throw const FormatException('ZIP com entradas demais.');
+  }
+  final entries = <ZipEntryInfo>[];
+  for (final file in zip.files) {
+    final raw = file.name.replaceAll('\\', '/');
+    final parts = <String>[];
+    for (final part in raw.split('/')) {
+      if (part == '..') {
+        if (parts.isNotEmpty) parts.removeLast();
+      } else if (part.isNotEmpty && part != '.') {
+        parts.add(part);
+      }
+    }
+    if (parts.isEmpty) continue;
+    final isDirectory = raw.endsWith('/') || !file.isFile;
+    entries.add(
+      ZipEntryInfo(
+        path: isDirectory ? '${parts.join('/')}/' : parts.join('/'),
+        name: parts.last,
+        size: isDirectory ? 0 : file.size,
+        isDirectory: isDirectory,
+        file: isDirectory ? null : file,
+      ),
+    );
+  }
+  entries.sort(
+    (a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+  );
+  return entries;
+}
+
+String _zipExtension(String path) {
+  final name = path.split('/').last;
+  final dot = name.lastIndexOf('.');
+  return dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
+}
+
+IconData _zipEntryIcon(ZipEntryInfo entry) {
+  if (entry.isDirectory) return Icons.folder_outlined;
+  return switch (_zipExtension(entry.path)) {
+    'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'bmp' || 'svg' =>
+      Icons.image_outlined,
+    'mp4' || 'm4v' || 'mkv' || 'webm' || 'mov' || 'avi' =>
+      Icons.videocam_outlined,
+    'mp3' || 'm4a' || 'aac' || 'wav' || 'ogg' || 'opus' || 'flac' =>
+      Icons.audiotrack_outlined,
+    'pdf' => Icons.picture_as_pdf_outlined,
+    'zip' => Icons.folder_zip_outlined,
+    'html' || 'htm' => Icons.language_outlined,
+    'xlsx' || 'xlsm' || 'csv' || 'tsv' => Icons.table_chart_outlined,
+    'pptx' || 'ppt' || 'odp' => Icons.slideshow_outlined,
+    'epub' => Icons.menu_book_outlined,
+    _ => Icons.insert_drive_file_outlined,
+  };
+}
+
+const _zipCodeLanguages = <String, String>{
+  'c': 'c',
+  'h': 'cpp',
+  'cpp': 'cpp',
+  'cc': 'cpp',
+  'hpp': 'cpp',
+  'cs': 'cs',
+  'java': 'java',
+  'kt': 'kotlin',
+  'kts': 'kotlin',
+  'py': 'python',
+  'dart': 'dart',
+  'js': 'javascript',
+  'jsx': 'javascript',
+  'ts': 'typescript',
+  'tsx': 'typescript',
+  'go': 'go',
+  'rs': 'rust',
+  'rb': 'ruby',
+  'php': 'php',
+  'swift': 'swift',
+  'sh': 'bash',
+  'bat': 'dos',
+  'sql': 'sql',
+  'r': 'r',
+  'lua': 'lua',
+  'pl': 'perl',
+  'css': 'css',
+  'xml': 'xml',
+  'json': 'json',
+  'yaml': 'yaml',
+  'yml': 'yaml',
+  'toml': 'ini',
+  'ini': 'ini',
+  'gradle': 'gradle',
+  'm': 'objectivec',
+  'scala': 'scala',
+  'hs': 'haskell',
+};
+
+bool _zipPreviewSearchable(String ext) => const {
+      'pdf',
+      'txt',
+      'log',
+      'tex',
+      'md',
+      'markdown',
+      'csv',
+      'tsv',
+      'xlsx',
+      'xlsm',
+      'docx',
+      'epub',
+      'pptx',
+      'zip',
+      'html',
+      'htm',
+    }.contains(ext) ||
+    _zipCodeLanguages.containsKey(ext);
+
+Widget? _zipPreviewWidget(
+  File file,
+  String ext,
+  VoidCallback onUnsupported,
+) {
+  if (const {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'wbmp'}
+      .contains(ext)) {
+    return ImageViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (ext == 'svg') {
+    return SvgViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (const {'mp4', 'm4v', 'mkv', 'webm', '3gp', 'mov', 'avi'}
+      .contains(ext)) {
+    return MediaViewer(
+      file: file,
+      isAudio: false,
+      onOpenExternal: onUnsupported,
+    );
+  }
+  if (const {
+    'mp3',
+    'm4a',
+    'aac',
+    'wav',
+    'ogg',
+    'oga',
+    'opus',
+    'flac',
+    'amr',
+    'mid',
+  }.contains(ext)) {
+    return MediaViewer(
+      file: file,
+      isAudio: true,
+      onOpenExternal: onUnsupported,
+    );
+  }
+  if (ext == 'pdf') return PdfFileViewer(file: file);
+  if (ext == 'md' || ext == 'markdown') {
+    return MarkdownFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (ext == 'csv' || ext == 'tsv') {
+    return CsvFileViewer(
+      file: file,
+      isTsv: ext == 'tsv',
+      onOpenExternal: onUnsupported,
+    );
+  }
+  if (ext == 'xlsx' || ext == 'xlsm') {
+    return XlsxFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (ext == 'docx') {
+    return DocxFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (ext == 'epub') {
+    return EpubFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (ext == 'pptx') {
+    return PptxFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (ext == 'zip') {
+    return ZipFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (ext == 'html' || ext == 'htm') {
+    return HtmlFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  if (const {'txt', 'log', 'tex', 'rtf'}.contains(ext)) {
+    return TextFileViewer(file: file, onOpenExternal: onUnsupported);
+  }
+  final language = _zipCodeLanguages[ext];
+  if (language != null) {
+    return TextFileViewer(
+      file: file,
+      lineNumbers: true,
+      language: language,
+      onOpenExternal: onUnsupported,
+    );
+  }
+  return null;
+}
+
+class _ZipVisibleItem {
+  _ZipVisibleItem({
+    required this.name,
+    required this.path,
+    required this.isDirectory,
+    this.size = 0,
+    this.count = 0,
+    this.entry,
+  });
+
+  final String name;
+  final String path;
+  final bool isDirectory;
+  int size;
+  int count;
+  final ZipEntryInfo? entry;
+}
+
+class ZipFileViewer extends StatefulWidget {
+  final File file;
+  final VoidCallback onOpenExternal;
+  const ZipFileViewer({
+    super.key,
+    required this.file,
+    required this.onOpenExternal,
+  });
+
+  @override
+  State<ZipFileViewer> createState() => _ZipFileViewerState();
+}
+
+class _ZipFileViewerState extends State<ZipFileViewer>
+    with FileSearchState {
+  late final Future<List<ZipEntryInfo>> _future =
+      widget.file.readAsBytes().then(parseZipEntries);
+  final _scroll = ItemScrollController();
+  String _folder = '';
+  bool _previewOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    super.dispose();
+  }
+
+  @override
+  void onSearchOpened() {
+    // A pesquisa aberta na pré-visualização de um item não pode
+    // abrir também a barra do ZIP que ficou embaixo na pilha.
+    if (_previewOpen) {
+      searching = false;
+      query = '';
+      matchIndex = -1;
+    }
+  }
+
+  List<_ZipVisibleItem> _visible(List<ZipEntryInfo> entries) {
+    if (query.isNotEmpty) {
+      final q = query.toLowerCase();
+      return entries
+          .where((e) => e.path.toLowerCase().contains(q))
+          .map((e) {
+            var count = 0;
+            var size = e.size;
+            if (e.isDirectory) {
+              for (final child in entries) {
+                if (!child.isDirectory && child.path.startsWith(e.path)) {
+                  count++;
+                  size += child.size;
+                }
+              }
+            }
+            return _ZipVisibleItem(
+              name: e.name,
+              path: e.path,
+              isDirectory: e.isDirectory,
+              size: size,
+              count: count,
+              entry: e,
+            );
+          })
+          .toList();
+    }
+
+    final folders = <String, _ZipVisibleItem>{};
+    final files = <_ZipVisibleItem>[];
+    for (final entry in entries) {
+      if (!entry.path.startsWith(_folder)) continue;
+      final rest = entry.path.substring(_folder.length);
+      if (rest.isEmpty) continue;
+      final slash = rest.indexOf('/');
+      if (slash >= 0) {
+        final name = rest.substring(0, slash);
+        final path = '$_folder$name/';
+        final folder = folders.putIfAbsent(
+          path,
+          () => _ZipVisibleItem(
+            name: name,
+            path: path,
+            isDirectory: true,
+          ),
+        );
+        if (!entry.isDirectory) {
+          folder.count++;
+          folder.size += entry.size;
+        }
+      } else if (entry.isDirectory) {
+        folders.putIfAbsent(
+          entry.path,
+          () => _ZipVisibleItem(
+            name: entry.name,
+            path: entry.path,
+            isDirectory: true,
+          ),
+        );
+      } else {
+        files.add(
+          _ZipVisibleItem(
+            name: entry.name,
+            path: entry.path,
+            isDirectory: false,
+            size: entry.size,
+            entry: entry,
+          ),
+        );
+      }
+    }
+    final out = [...folders.values, ...files];
+    out.sort((a, b) {
+      if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return out;
+  }
+
+  void _notice(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _preview(ZipEntryInfo entry) async {
+    final ext = _zipExtension(entry.path);
+    if (_zipPreviewWidget(File(entry.name), ext, () {}) == null) {
+      _notice(tr('Não há visualização interna para este formato.'));
+      return;
+    }
+    if (entry.size > 64 * 1024 * 1024) {
+      _notice(tr('Arquivo grande demais para pré-visualizar.'));
+      return;
+    }
+    final archiveFile = entry.file;
+    if (archiveFile == null) {
+      _notice(tr('Não foi possível abrir este item do ZIP.'));
+      return;
+    }
+
+    if (searching) closeSearch();
+    final navigator = Navigator.of(context);
+    Directory? tempDir;
+    _previewOpen = true;
+    try {
+      final bytes = archiveFile.content as List<int>;
+      if (bytes.length > 64 * 1024 * 1024) {
+        _notice(tr('Arquivo grande demais para pré-visualizar.'));
+        return;
+      }
+      tempDir = await Directory.systemTemp.createTemp('envelo_zip_');
+      final safeName = entry.name.replaceAll(
+        RegExp(r'[\\/:*?"<>|\x00-\x1f]'),
+        '_',
+      );
+      final tempFile = File(
+        '${tempDir.path}/${safeName.isEmpty ? 'arquivo' : safeName}',
+      );
+      await tempFile.writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+
+      void unsupported() {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                tr('Não há visualização interna para este formato.'),
+              ),
+            ),
+          );
+      }
+
+      await navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => Scaffold(
+            appBar: AppBar(
+              title: Text(entry.name, overflow: TextOverflow.ellipsis),
+              actions: [
+                if (_zipPreviewSearchable(ext))
+                  IconButton(
+                    icon: const Icon(Icons.search),
+                    tooltip: tr('Pesquisar'),
+                    onPressed: () => fileSearchSignal.value++,
+                  ),
+              ],
+            ),
+            body: _zipPreviewWidget(tempFile, ext, unsupported) ??
+                UnsupportedView(onOpenExternal: unsupported),
+          ),
+        ),
+      );
+    } catch (_) {
+      _notice(tr('Não foi possível abrir este item do ZIP.'));
+    } finally {
+      _previewOpen = false;
+      if (tempDir != null) {
+        try {
+          await tempDir.delete(recursive: true);
+        } catch (_) {
+          // Temporário: o sistema limpa depois se algo segurar o arquivo.
+        }
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<ZipEntryInfo>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final entries = snapshot.data;
+        if (snapshot.hasError || entries == null) {
+          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+        }
+        final visible = _visible(entries);
+        final fileCount = entries.where((e) => !e.isDirectory).length;
+        final totalSize = entries
+            .where((e) => !e.isDirectory)
+            .fold<int>(0, (sum, e) => sum + e.size);
+        final scheme = Theme.of(context).colorScheme;
+
+        return Stack(
+          children: [
+            Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.arrow_upward),
+                        tooltip: tr('Voltar'),
+                        onPressed: _folder.isEmpty
+                            ? null
+                            : () {
+                                final trimmed = _folder.substring(
+                                  0,
+                                  _folder.length - 1,
+                                );
+                                final slash = trimmed.lastIndexOf('/');
+                                setState(() {
+                                  _folder = slash < 0
+                                      ? ''
+                                      : trimmed.substring(0, slash + 1);
+                                  matchIndex = -1;
+                                });
+                              },
+                      ),
+                      const Icon(Icons.folder_zip_outlined),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '/$_folder',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        '$fileCount ${tr('itens')} · ${formatBytes(totalSize)}',
+                        style: TextStyle(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: visible.isEmpty
+                      ? Center(
+                          child: Text(
+                            query.isEmpty ? tr('Pasta vazia') : '',
+                          ),
+                        )
+                      : ScrollablePositionedList.builder(
+                          itemScrollController: _scroll,
+                          itemCount: visible.length,
+                          itemBuilder: (context, i) {
+                            final item = visible[i];
+                            final currentStart = matchIndex == i &&
+                                    query.isNotEmpty
+                                ? item.name
+                                    .toLowerCase()
+                                    .indexOf(query.toLowerCase())
+                                : null;
+                            final subtitle = item.isDirectory
+                                ? '${item.count} ${tr('itens')} · ${formatBytes(item.size)}'
+                                : query.isEmpty
+                                    ? formatBytes(item.size)
+                                    : '${item.path} · ${formatBytes(item.size)}';
+                            return ListTile(
+                              leading: Icon(
+                                item.entry == null
+                                    ? Icons.folder_outlined
+                                    : _zipEntryIcon(item.entry!),
+                                color: item.isDirectory
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              title: highlightedLine(
+                                item.name,
+                                query,
+                                currentStart != null && currentStart >= 0
+                                    ? currentStart
+                                    : null,
+                                Theme.of(context).textTheme.bodyLarge!,
+                              ),
+                              subtitle: Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: item.isDirectory
+                                  ? const Icon(Icons.chevron_right)
+                                  : null,
+                              onTap: () {
+                                if (item.isDirectory) {
+                                  if (searching) closeSearch();
+                                  setState(() {
+                                    _folder = item.path;
+                                    matchIndex = -1;
+                                  });
+                                } else if (item.entry != null) {
+                                  _preview(item.entry!);
+                                }
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+            if (searching)
+              FileSearchBar(
+                matches: visible.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) {
+                  final i = stepMatch(delta, visible.length);
+                  if (i >= 0 && _scroll.isAttached) {
+                    _scroll.scrollTo(
+                      index: i,
+                      duration: const Duration(milliseconds: 250),
+                      alignment: 0.2,
                     );
                   }
                 },

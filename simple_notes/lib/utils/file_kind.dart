@@ -13,6 +13,11 @@ enum FileKind {
   markdown,
   csv,
   xlsx,
+  docx,
+  epub,
+  pptx,
+  zip,
+  html,
   presentation,
   text,
   code,
@@ -25,7 +30,7 @@ const _video = {'mp4', 'm4v', 'mkv', 'webm', '3gp', 'mov', 'avi'};
 const _audio = {
   'mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'opus', 'flac', 'amr', 'mid',
 };
-const _presentation = {'ppt', 'pptx', 'pps', 'ppsx', 'odp'};
+const _presentation = {'ppt', 'pps', 'ppsx', 'odp'};
 const _text = {'txt', 'tex', 'log', 'rtf'};
 
 /// extensão -> id de linguagem do highlight.js (usado pelo flutter_highlight).
@@ -51,6 +56,7 @@ FileKind fileKindOf(Message m) {
   if (m.arquivoMimeType == createdTextDocumentMimeType) {
     if (ext == 'md' || ext == 'markdown') return FileKind.markdown;
     if (ext == 'csv' || ext == 'tsv') return FileKind.csv;
+    if (ext == 'html' || ext == 'htm') return FileKind.html;
     if (_codeLanguages.containsKey(ext)) return FileKind.code;
     return FileKind.text;
   }
@@ -63,6 +69,11 @@ FileKind fileKindOf(Message m) {
   if (ext == 'md' || ext == 'markdown') return FileKind.markdown;
   if (ext == 'csv' || ext == 'tsv') return FileKind.csv;
   if (ext == 'xlsx' || ext == 'xlsm') return FileKind.xlsx;
+  if (ext == 'docx') return FileKind.docx;
+  if (ext == 'epub') return FileKind.epub;
+  if (ext == 'pptx') return FileKind.pptx;
+  if (ext == 'zip') return FileKind.zip;
+  if (ext == 'html' || ext == 'htm') return FileKind.html;
   if (_presentation.contains(ext)) return FileKind.presentation;
   if (_text.contains(ext)) return FileKind.text;
   if (_codeLanguages.containsKey(ext)) return FileKind.code;
@@ -95,5 +106,8 @@ bool isEditable(Message m) {
   if (m.arquivoMimeType == createdTextDocumentMimeType) return true;
   if (_extOf(m) == 'rtf') return false;
   final k = fileKindOf(m);
-  return k == FileKind.text || k == FileKind.markdown || k == FileKind.code;
+  return k == FileKind.text ||
+      k == FileKind.markdown ||
+      k == FileKind.code ||
+      k == FileKind.html;
 }
