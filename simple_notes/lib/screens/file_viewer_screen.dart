@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
 import '../models/message.dart';
@@ -68,7 +69,22 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pageController?.dispose();
+    // Sair da tela ainda no foco não pode deixar o app sem as
+    // barras do sistema.
+    if (_focused) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
     super.dispose();
+  }
+
+  /// Foco em tela cheia de verdade: além de sumir a barra do app,
+  /// somem as barras do sistema (relógio/bateria e navegação),
+  /// como no WhatsApp. Deslizar conserva o foco; tocar de novo sai.
+  void _toggleFocused() {
+    setState(() => _focused = !_focused);
+    SystemChrome.setEnabledSystemUIMode(
+      _focused ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
   }
 
   /// Monta a "playlist": todas as mídias da nota, em ordem de
@@ -272,7 +288,8 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
                   key: ValueKey('${m.id}-$_version'),
                   message: m,
                   focused: _focused,
-                  onTapMedia: () => setState(() => _focused = !_focused),
+                  active: i == _index,
+                  onTapMedia: _toggleFocused,
                   onOpenExternal: () => _openExternal(m),
                   onZoomChanged: (z) {
                     if (i == _index && z != _zoomed) {
@@ -294,6 +311,9 @@ class _ViewerPage extends ConsumerStatefulWidget {
   final ValueChanged<bool> onZoomChanged;
   final VoidCallback? onTapMedia;
   final bool focused;
+
+  /// Página atual do swipe (vizinhas ficam montadas, mas paradas).
+  final bool active;
   const _ViewerPage({
     super.key,
     required this.message,
@@ -302,6 +322,7 @@ class _ViewerPage extends ConsumerStatefulWidget {
     this.fileOverride,
     this.onTapMedia,
     this.focused = false,
+    this.active = true,
   });
 
   @override
@@ -330,12 +351,16 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         onOpenExternal: ext,
         onZoomChanged: widget.onZoomChanged,
         onTap: widget.onTapMedia,
+        fill: widget.focused,
+        active: widget.active,
       ),
       FileKind.svg => SvgViewer(
         file: f,
         onOpenExternal: ext,
         onZoomChanged: widget.onZoomChanged,
         onTap: widget.onTapMedia,
+        fill: widget.focused,
+        active: widget.active,
       ),
       FileKind.video => MediaViewer(
         key: ValueKey(f.path),
@@ -344,6 +369,7 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         onOpenExternal: ext,
         onTap: widget.onTapMedia,
         focused: widget.focused,
+        active: widget.active,
       ),
       FileKind.audio => MediaViewer(
         key: ValueKey(f.path),
@@ -475,6 +501,8 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
         NewMessage.arquivo(
           tipo: AttachmentService.inferType(widget.file.path),
           arquivo: widget.file,
+          // Cópia temporária do app (cache/open_with): move, não copia.
+          arquivoTemporario: true,
           nomeOriginal: p.basename(widget.file.path),
         ),
       ]);

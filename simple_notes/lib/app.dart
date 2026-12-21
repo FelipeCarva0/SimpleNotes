@@ -7,6 +7,7 @@ import 'repositories/settings_repository.dart';
 import 'theme/app_theme.dart';
 import 'widgets/lock_on_background.dart';
 import 'widgets/top_notices.dart';
+import 'widgets/background_loading.dart';
 import 'widgets/lost_capture_gate.dart';
 import 'widgets/share_receiver_gate.dart';
 import 'widgets/open_with_gate.dart';
@@ -57,11 +58,13 @@ class EnveloNotesApp extends ConsumerWidget {
       ),
       themeMode: themeMode,
       builder: (context, child) => TopScaffoldMessenger(
-        child: MediaQuery(
+        child: BackgroundLoadingOverlay(
+          child: MediaQuery(
           data: MediaQuery.of(
             context,
           ).copyWith(textScaler: TextScaler.linear(settings.fontScale)),
-          child: child ?? const SizedBox.shrink(),
+            child: child ?? const SizedBox.shrink(),
+          ),
         ),
       ),
       home: const LockOnBackground(

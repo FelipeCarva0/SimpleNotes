@@ -32,24 +32,58 @@ import '../storage/media_storage.dart';
 ///   app; aqui a regra fica explícita no chamador (`ChatScreen`).
 /// - `finally`: apaga a pasta `share_tmp/<uuid>/` inteira.
 ///
+/// **Preparar ≠ compartilhar:** [ShareService.prepareShare] faz só o
+/// trabalho (materializar arquivos, exportar Folha) e devolve uma
+/// [PreparedShare]; [ShareService.sharePrepared] abre a folha do
+/// sistema e espera o usuário. Quem mostra aviso de carregamento
+/// ("Preparando compartilhamento...") envolve SÓ a preparação — a
+/// espera na folha não é carregamento e, no Android, o resultado do
+/// share_plus pode demorar a voltar, o que deixava a pílula travada
+/// na tela mesmo depois de o usuário cancelar.
+///
 /// Nenhum arquivo é compartilhado por referência; cópia é descartada.
 /// A varredura de abertura (`cleanupOrphans`) cobre o caso de o app ter
 /// sido morto no meio do share.
 class ShareService {
   final MediaStorage storage;
 
-  ShareService(this.storage);
+  /// Base dos temporários (documentos do app; injetável em testes).
+  final Future<Directory> Function() _baseDirProvider;
+
+  /// Abertura da folha do sistema (injetável em testes).
+  final Future<ShareResult> Function(ShareParams params) _shareFn;
+
+  ShareService(
+    this.storage, {
+    Future<Directory> Function()? baseDirProvider,
+    Future<ShareResult> Function(ShareParams params)? shareFn,
+  }) : _baseDirProvider = baseDirProvider ?? getApplicationDocumentsDirectory,
+       _shareFn = shareFn ?? SharePlus.instance.share;
 
   static const _tmpFolder = 'share_tmp';
   final _uuid = const Uuid();
 
+  /// Quantos arquivos a preparação vai materializar (anexos com
+  /// caminho; texto não conta). É o total do progresso da pílula.
+  static int shareFileCount(List<Message> messages) => messages
+      .where((m) => m.tipo != MessageType.texto && m.arquivoPath != null)
+      .length;
+
   /// Resolve os arquivos físicos das [messages] de anexo. Devolve pares
   /// (arquivo, nomeOriginal) já renomeados para o nome de exibição.
-  Future<List<_ShareFile>> _materialize(List<Message> messages) async {
-    final base = await getApplicationDocumentsDirectory();
-    final sessionId = _uuid.v4();
-    final dir = Directory(p.join(base.path, _tmpFolder, sessionId));
-    await dir.create(recursive: true);
+  /// [onProgress] é chamado após cada arquivo processado (copiado,
+  /// exportado ou pulado por indisponível), com (concluídos, total).
+  Future<List<_ShareFile>> _materialize(
+    List<Message> messages,
+    Directory dir, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final total = shareFileCount(messages);
+    var done = 0;
+    void tick() {
+      done++;
+      onProgress?.call(done, total);
+    }
 
     final used = <String>{};
     final out = <_ShareFile>[];
@@ -58,54 +92,58 @@ class ShareService {
       final relPath = m.arquivoPath;
       if (relPath == null) continue;
 
-      // Sprint 25: a folha é compartilhada como PNG exportado (área
-      // com conteúdo, com teto de resolução), não como `.folha`. Se a
-      // exportação falhar, cai no fluxo comum abaixo e compartilha o
-      // próprio `.folha`.
-      if (m.tipo == MessageType.folha) {
-        var exported = false;
-        final png = await renderFolhaExportPng(storage, m);
-        if (png != null) {
-          final safe = _sanitize(folhaExportFileName(m));
-          final uniqueName = _uniqueName(safe, used);
-          used.add(uniqueName);
-          final dest = File(p.join(dir.path, uniqueName));
-          try {
-            await dest.writeAsBytes(png, flush: true);
-            out.add(_ShareFile(file: dest, displayName: uniqueName));
-            exported = true;
-          } catch (_) {
-            // Falha ao gravar o PNG: segue para o fluxo comum abaixo.
-            if (await dest.exists()) {
-              try {
-                await dest.delete();
-              } catch (_) {}
+      try {
+        // Sprint 25: a folha é compartilhada como PNG exportado (área
+        // com conteúdo, com teto de resolução), não como `.folha`. Se a
+        // exportação falhar, cai no fluxo comum abaixo e compartilha o
+        // próprio `.folha`.
+        if (m.tipo == MessageType.folha) {
+          var exported = false;
+          final png = await renderFolhaExportPng(storage, m);
+          if (png != null) {
+            final safe = _sanitize(folhaExportFileName(m));
+            final uniqueName = _uniqueName(safe, used);
+            used.add(uniqueName);
+            final dest = File(p.join(dir.path, uniqueName));
+            try {
+              await dest.writeAsBytes(png, flush: true);
+              out.add(_ShareFile(file: dest, displayName: uniqueName));
+              exported = true;
+            } catch (_) {
+              // Falha ao gravar o PNG: segue para o fluxo comum abaixo.
+              if (await dest.exists()) {
+                try {
+                  await dest.delete();
+                } catch (_) {}
+              }
             }
           }
+          if (exported) continue;
         }
-        if (exported) continue;
-      }
 
-      final src = await storage.resolve(relPath);
-      if (!await src.exists()) continue;
+        final src = await storage.resolve(relPath);
+        if (!await src.exists()) continue;
 
-      final display = m.arquivoNomeExibicao?.trim().isNotEmpty == true
-          ? m.arquivoNomeExibicao!.trim()
-          : m.arquivoNomeOriginal?.trim().isNotEmpty == true
-              ? m.arquivoNomeOriginal!.trim()
-              : p.basename(src.path);
+        final display = m.arquivoNomeExibicao?.trim().isNotEmpty == true
+            ? m.arquivoNomeExibicao!.trim()
+            : m.arquivoNomeOriginal?.trim().isNotEmpty == true
+                ? m.arquivoNomeOriginal!.trim()
+                : p.basename(src.path);
 
-      final safe = _sanitize(display);
-      final uniqueName = _uniqueName(safe, used);
-      used.add(uniqueName);
+        final safe = _sanitize(display);
+        final uniqueName = _uniqueName(safe, used);
+        used.add(uniqueName);
 
-      final dest = File(p.join(dir.path, uniqueName));
-      try {
-        await src.copy(dest.path);
-        out.add(_ShareFile(file: dest, displayName: uniqueName));
-      } catch (_) {
-        // Um anexo indisponível não deve impedir o envio dos demais nem do
-        // texto; o resultado conterá somente os arquivos copiados.
+        final dest = File(p.join(dir.path, uniqueName));
+        try {
+          await src.copy(dest.path);
+          out.add(_ShareFile(file: dest, displayName: uniqueName));
+        } catch (_) {
+          // Um anexo indisponível não deve impedir o envio dos demais nem do
+          // texto; o resultado conterá somente os arquivos copiados.
+        }
+      } finally {
+        tick();
       }
     }
 
@@ -137,16 +175,19 @@ class ShareService {
     }
   }
 
-  /// Compartilha as [messages] via share sheet. Junta textos em ordem de
-  /// `position` (uma linha em branco entre eles), copia arquivos para
-  /// temporário com o nome de exibição, e chama `Share.shareXFiles`.
+  /// Prepara o compartilhamento: junta os textos (ordem de `position`,
+  /// uma linha em branco entre eles) e materializa os arquivos em
+  /// `share_tmp/<uuid>/`. NÃO abre a folha do sistema.
   ///
-  /// Devolve o `ShareResult` do share_plus. Se o usuário cancelar
-  /// (ou o plugin devolver algo diferente de `success`), não é erro — é
-  /// apenas ausência de compartilhamento.
-  ///
-  /// Sempre apaga a pasta `share_tmp/<uuid>/` no `finally`.
-  Future<ShareResult> shareMessages(List<Message> messages) async {
+  /// É esta fase — e só ela — que o aviso "Preparando
+  /// compartilhamento..." deve cobrir, com [onProgress] alimentando a
+  /// barra arquivo a arquivo. Quem chama deve depois passar o
+  /// resultado a [sharePrepared] (que limpa a pasta ao fim) ou chamar
+  /// [PreparedShare.dispose] se desistir.
+  Future<PreparedShare> prepareShare(
+    List<Message> messages, {
+    void Function(int done, int total)? onProgress,
+  }) async {
     final texts = <String>[];
     for (final m in messages) {
       if (m.tipo == MessageType.texto) {
@@ -156,37 +197,57 @@ class ShareService {
     }
     final joinedText = texts.isEmpty ? null : texts.join('\n\n');
 
-    final files = await _materialize(messages);
-    final dir = files.isEmpty
-        ? null
-        : files.first.file.parent;
-
+    final base = await _baseDirProvider();
+    final dir = Directory(p.join(base.path, _tmpFolder, _uuid.v4()));
+    await dir.create(recursive: true);
     try {
-      if (files.isEmpty && joinedText == null) {
-        // Não abrir a share sheet vazia: isso não representa uma ação útil
-        // para o usuário.
+      final files = await _materialize(messages, dir, onProgress: onProgress);
+      return PreparedShare._(
+        text: joinedText,
+        files: files.map((f) => f.file).toList(),
+        dir: dir,
+      );
+    } catch (_) {
+      // Preparação falhou: não deixa temporário órfão.
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// Abre a folha do sistema com o que [prepareShare] materializou e
+  /// espera o usuário escolher/cancelar. A pasta temporária só é
+  /// apagada DEPOIS que a folha fecha (o app destino ainda pode estar
+  /// lendo os arquivos), no `finally`.
+  ///
+  /// Devolve o `ShareResult` do share_plus. Cancelar não é erro.
+  /// Sessão vazia (sem arquivo e sem texto) não abre folha vazia.
+  Future<ShareResult> sharePrepared(PreparedShare prepared) async {
+    try {
+      if (prepared.isEmpty) {
         return const ShareResult('', ShareResultStatus.dismissed);
       }
-            if (files.isEmpty) {
-        return await SharePlus.instance.share(
-          ShareParams(text: joinedText!),
-        );
+      if (prepared.files.isEmpty) {
+        return await _shareFn(ShareParams(text: prepared.text!));
       }
-      return await SharePlus.instance.share(
+      return await _shareFn(
         ShareParams(
-          files: files.map((f) => XFile(f.file.path)).toList(),
-          text: joinedText,
+          files: prepared.files.map((f) => XFile(f.path)).toList(),
+          text: prepared.text,
         ),
       );
     } finally {
-      if (dir != null && await dir.exists()) {
-        try {
-          await dir.delete(recursive: true);
-        } catch (_) {
-          // Best-effort: se falhar, a varredura de abertura cobre depois.
-        }
-      }
+      await prepared.dispose();
     }
+  }
+
+  /// Atalho preparar + compartilhar, sem aviso de carregamento.
+  /// Quem quer a pílula de preparação usa [prepareShare] +
+  /// [sharePrepared] separados (ver doc da classe).
+  Future<ShareResult> shareMessages(List<Message> messages) async {
+    final prepared = await prepareShare(messages);
+    return sharePrepared(prepared);
   }
 
   /// Sprint 7 (7.5) — varre `share_tmp/` na abertura do app e apaga as
@@ -194,7 +255,7 @@ class ShareService {
   /// morrido durante o share (invariante 19) sem apagar um share
   /// começado logo após a abertura.
   Future<void> cleanupOrphans() async {
-    final base = await getApplicationDocumentsDirectory();
+    final base = await _baseDirProvider();
     final dir = Directory(p.join(base.path, _tmpFolder));
     if (!await dir.exists()) return;
     final cutoff = DateTime.now().subtract(const Duration(hours: 1));
@@ -206,6 +267,37 @@ class ShareService {
       } catch (_) {
         // Best-effort.
       }
+    }
+  }
+}
+
+/// Compartilhamento já materializado, aguardando a folha do sistema.
+/// A pasta temporária vive até [dispose] (chamado por
+/// [ShareService.sharePrepared] ao fechar a folha).
+class PreparedShare {
+  /// Textos juntados, ou null se nenhum.
+  final String? text;
+
+  /// Arquivos copiados para `share_tmp/<uuid>/`, com nome de exibição.
+  final List<File> files;
+
+  final Directory _dir;
+  bool _disposed = false;
+
+  PreparedShare._({required this.text, required this.files, required Directory dir})
+      : _dir = dir;
+
+  bool get isEmpty => files.isEmpty && text == null;
+
+  /// Apaga a pasta temporária. Idempotente, best-effort (a varredura
+  /// de abertura cobre o que sobrar).
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    try {
+      if (await _dir.exists()) await _dir.delete(recursive: true);
+    } catch (_) {
+      // Best-effort: se falhar, a varredura de abertura cobre depois.
     }
   }
 }

@@ -43,18 +43,12 @@ Future<void> _extractBackupZip(Map<String, Object> args) async {
   try {
     final archive = ZipDecoder().decodeStream(input);
     final entries = archive.files;
-    // Tetos absolutos, independentes da checagem de espaço livre (que
-    // pode não responder): um backup real nunca chega perto disso.
-    if (entries.length > 20000) {
-      throw const FormatException('O backup tem arquivos demais.');
-    }
-    var declaredTotal = 0;
-    for (final entry in entries) {
-      declaredTotal += entry.size;
-      if (declaredTotal > 16 * 1024 * 1024 * 1024) {
-        throw const FormatException('O backup é grande demais.');
-      }
-    }
+    // Sem teto arbitrário de quantidade/tamanho: o limite é o espaço
+    // livre do aparelho. Quem chama recebe os tamanhos declarados,
+    // confere o espaço e devolve quantos bytes a extração pode
+    // escrever; aqui conferimos também o tamanho REAL de cada
+    // arquivo extraído contra o declarado (zip-bomb que mente no
+    // cabeçalho é recusado no meio, e o temporário é apagado).
     for (final entry in entries) {
       if (!isSafeEntryName(entry.name)) {
         throw FormatException('Entrada ZIP insegura: ${entry.name}');
@@ -104,15 +98,33 @@ Future<void> _extractBackupZip(Map<String, Object> args) async {
     });
     final allowExtraction = await control.first;
     control.close();
-    if (allowExtraction != true) {
+    if (allowExtraction is! int) {
       throw const FileSystemException(
         'Espaço insuficiente para restaurar o backup.',
       );
+    }
+    final maxExtractBytes = allowExtraction;
+    var writtenBytes = 0;
+    void accountWritten(File file, int declaredSize) {
+      final actual = file.lengthSync();
+      if (actual != declaredSize) {
+        throw FormatException(
+          'Arquivo do backup com tamanho divergente do declarado: '
+          '${file.path}',
+        );
+      }
+      writtenBytes += actual;
+      if (writtenBytes > maxExtractBytes) {
+        throw const FileSystemException(
+          'Espaço insuficiente para restaurar o backup.',
+        );
+      }
     }
 
     final manifestOut = OutputFileStream(manifestPath);
     manifestEntries.single.writeContent(manifestOut);
     manifestOut.closeSync();
+    accountWritten(File(manifestPath), manifestSize);
 
     for (var i = 0; i < mediaEntries.length; i++) {
       final entry = mediaEntries[i];
@@ -121,6 +133,7 @@ Future<void> _extractBackupZip(Map<String, Object> args) async {
       final out = OutputFileStream(dest.path);
       entry.writeContent(out);
       out.closeSync();
+      accountWritten(dest, entry.size);
       sendPort.send({
         'type': 'progress',
         'current': i + 1,
@@ -145,6 +158,77 @@ Future<void> _extractBackupZip(Map<String, Object> args) async {
   }
 }
 
+/// Escreve o ZIP do backup fora da isolate principal: com uma nota
+/// de vários GB, a escrita no isolate da UI travava a tela (e o
+/// Android podia matar o processo por não responder). Progresso por
+/// arquivo e cancelamento entre arquivos, como antes; em
+/// cancelamento/erro quem chama apaga a sessão temporária inteira,
+/// então nenhum ZIP parcial é compartilhado.
+Future<void> _writeBackupZip(Map<String, Object> args) async {
+  final sendPort = args['sendPort']! as SendPort;
+  final zipPath = args['zipPath']! as String;
+  final manifestPath = args['manifestPath']! as String;
+  final manifestJson = args['manifestJson']! as String;
+  final media = (args['media']! as List).cast<List>();
+  final control = ReceivePort();
+  var cancelled = false;
+  final sub = control.listen((message) {
+    if (message == true) cancelled = true;
+  });
+  sendPort.send({'type': 'ready', 'controlPort': control.sendPort});
+  ZipFileEncoder? encoder;
+  try {
+    await File(manifestPath).writeAsString(manifestJson, flush: true);
+    encoder = ZipFileEncoder();
+    encoder.create(zipPath, level: ZipFileEncoder.gzip);
+    await encoder.addFile(
+      File(manifestPath),
+      'manifest.json',
+      ZipFileEncoder.gzip,
+    );
+    for (var i = 0; i < media.length; i++) {
+      if (cancelled) {
+        sendPort.send({'type': 'cancelled'});
+        return;
+      }
+      final entry = media[i];
+      await encoder.addFile(
+        File(entry[0] as String),
+        'media/${entry[1] as String}',
+        ZipFileEncoder.store,
+      );
+      sendPort.send({
+        'type': 'progress',
+        'current': i + 1,
+        'total': media.length,
+      });
+    }
+    if (cancelled) {
+      sendPort.send({'type': 'cancelled'});
+      return;
+    }
+    await encoder.close();
+    encoder = null;
+    final size = await File(zipPath).length();
+    if (size <= 0) {
+      throw const FileSystemException('O backup gerado ficou vazio.');
+    }
+    sendPort.send({'type': 'done', 'size': size});
+  } catch (error, stackTrace) {
+    sendPort.send({
+      'type': 'error',
+      'message': error.toString(),
+      'stackTrace': stackTrace.toString(),
+    });
+  } finally {
+    await sub.cancel();
+    control.close();
+    try {
+      await encoder?.close();
+    } catch (_) {}
+  }
+}
+
 class BackupService {
   final AppDatabase db;
   final ConversationRepository repo;
@@ -161,7 +245,12 @@ class BackupService {
   static const _storageChannel = MethodChannel('simple_notes/storage');
   static const _shareTmp = 'share_tmp';
   static const _restoreTmp = 'restore_tmp';
-  static const _maxManifestBytes = 16 * 1024 * 1024;
+  // Único teto técnico restante: o manifesto é JSON parseado inteiro
+  // na memória, então ele precisa de um limite seguro. 128 MB de
+  // manifesto corresponde a uma nota com centenas de milhares de
+  // anotações — muito além de qualquer uso real. Mídia e quantidade
+  // de arquivos NÃO têm teto: o limite é o espaço livre do aparelho.
+  static const maxManifestBytes = 128 * 1024 * 1024;
   final _uuid = const Uuid();
 
   Future<int?> availableBytes() async {
@@ -187,17 +276,15 @@ class BackupService {
     }
   }
 
-  Future<void> _ensureRestoreSpace(int requiredBytes) async {
-    final free = await availableBytes();
-    if (free != null && free < requiredBytes) {
-      throw Exception('Espaço insuficiente para restaurar o backup.');
-    }
-  }
 
+  /// [onPrepared] é chamado quando o ZIP está pronto, ANTES de abrir
+  /// a folha do sistema: quem mostra diálogo/pílula de progresso
+  /// fecha ali — esperar o usuário na folha não é carregamento.
   Future<ShareResult> exportConversation(
     String conversationId, {
     required void Function(int current, int total) onProgress,
     required bool Function() isCancelled,
+    void Function()? onPrepared,
   }) async {
     final conv = await repo.getConversationRowRaw(conversationId);
     if (conv == null) throw StateError('A nota não existe mais.');
@@ -245,7 +332,9 @@ class BackupService {
       mediaEntries.add((message, zipName, file));
     }
 
-    await _ensureExportSpace(mediaBytes + 64 * 1024);
+    await _ensureExportSpace(
+      mediaBytes + messages.length * 2048 + 1024 * 1024,
+    );
 
     final base = await getApplicationDocumentsDirectory();
     final sessionId = _uuid.v4();
@@ -340,24 +429,21 @@ class BackupService {
     };
 
     try {
+      if (isCancelled()) throw const BackupCancelled();
       final manifestFile = File(p.join(sessionDir.path, 'manifest.json'));
-      await manifestFile.writeAsString(jsonEncode(manifest), flush: true);
-
-      final encoder = ZipFileEncoder();
-      encoder.create(zipFile.path, level: ZipFileEncoder.gzip);
-      await encoder.addFile(manifestFile, 'manifest.json', ZipFileEncoder.gzip);
-      for (var i = 0; i < mediaEntries.length; i++) {
-        final entry = mediaEntries[i];
-        onProgress(i + 1, mediaEntries.length);
-        if (isCancelled()) throw const BackupCancelled();
-        await encoder.addFile(
-          entry.$3,
-          'media/${entry.$2}',
-          ZipFileEncoder.store,
-        );
+      await _writeZipInIsolate(
+        zipFile: zipFile,
+        manifestFile: manifestFile,
+        manifestJson: jsonEncode(manifest),
+        mediaEntries: mediaEntries,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+      );
+      if (!await zipFile.exists() || await zipFile.length() <= 0) {
+        throw StateError('O backup gerado ficou vazio.');
       }
-      await encoder.close();
 
+      onPrepared?.call();
       return await shield.run(
         () => SharePlus.instance.share(
           ShareParams(
@@ -370,6 +456,79 @@ class BackupService {
       if (await sessionDir.exists()) {
         await sessionDir.delete(recursive: true);
       }
+    }
+  }
+
+  Future<void> _writeZipInIsolate({
+    required File zipFile,
+    required File manifestFile,
+    required String manifestJson,
+    required List<(MessageRow, String, File)> mediaEntries,
+    required void Function(int current, int total) onProgress,
+    required bool Function() isCancelled,
+  }) async {
+    final messagePort = ReceivePort();
+    final errors = ReceivePort();
+    final exit = ReceivePort();
+    final result = Completer<void>();
+    SendPort? controlPort;
+
+    messagePort.listen((message) {
+      if (message is! Map) return;
+      switch (message['type']) {
+        case 'ready':
+          controlPort = message['controlPort'] as SendPort;
+          if (isCancelled()) controlPort?.send(true);
+        case 'progress':
+          onProgress(message['current'] as int, message['total'] as int);
+          if (isCancelled()) controlPort?.send(true);
+        case 'cancelled':
+          if (!result.isCompleted) {
+            result.completeError(const BackupCancelled());
+          }
+        case 'done':
+          if (!result.isCompleted) result.complete();
+        case 'error':
+          if (!result.isCompleted) {
+            result.completeError(
+              StateError('Falha ao gerar o backup: ${message['message']}'),
+            );
+          }
+      }
+    });
+    errors.listen((error) {
+      if (!result.isCompleted) {
+        result.completeError(StateError('Falha ao gerar o backup: $error'));
+      }
+    });
+    exit.listen((_) {
+      if (!result.isCompleted) {
+        result.completeError(
+          StateError('A geração do backup foi interrompida.'),
+        );
+      }
+    });
+
+    try {
+      await Isolate.spawn(
+        _writeBackupZip,
+        {
+          'sendPort': messagePort.sendPort,
+          'zipPath': zipFile.path,
+          'manifestPath': manifestFile.path,
+          'manifestJson': manifestJson,
+          'media': [
+            for (final entry in mediaEntries) [entry.$3.path, entry.$2],
+          ],
+        },
+        onError: errors.sendPort,
+        onExit: exit.sendPort,
+      );
+      await result.future;
+    } finally {
+      messagePort.close();
+      errors.close();
+      exit.close();
     }
   }
 
@@ -404,17 +563,32 @@ class BackupService {
             final controlPort = message['controlPort'] as SendPort;
             unawaited(() async {
               try {
-                final requiredBytes =
-                    (message['mediaBytes'] as int) * 2 +
+                // A mídia extraída é MOVIDA para a biblioteca (não
+                // copiada): espaço = mídia + manifesto + margem.
+                // Sem teto de tamanho/quantidade: recusa só se não
+                // couber no espaço livre. Devolve ao isolate quantos
+                // bytes ele pode escrever (proteção proporcional
+                // contra zip-bomb); sem leitura de espaço livre, o
+                // limite é o próprio tamanho declarado.
+                const margin = 64 * 1024 * 1024;
+                final declaredBytes =
+                    (message['mediaBytes'] as int) +
                     (message['manifestBytes'] as int);
-                await _ensureRestoreSpace(requiredBytes);
+                final free = await availableBytes();
+                if (free != null && free < declaredBytes + margin) {
+                  throw Exception(
+                    'Espaço insuficiente para restaurar o backup.',
+                  );
+                }
                 onProgress(
                   BackupRestoreProgress(
                     message: 'Extraindo arquivos do backup...',
                     total: message['mediaCount'] as int,
                   ),
                 );
-                controlPort.send(true);
+                controlPort.send(
+                  free == null ? declaredBytes : free - margin,
+                );
               } catch (error) {
                 controlPort.send(false);
                 if (!result.isCompleted) result.completeError(error);
@@ -462,7 +636,7 @@ class BackupService {
             'inputPath': zip.path,
             'outputDir': mediaDir.path,
             'manifestPath': manifestFile.path,
-            'maxManifestBytes': _maxManifestBytes,
+            'maxManifestBytes': maxManifestBytes,
           },
           onError: errors.sendPort,
           onExit: exit.sendPort,
@@ -474,7 +648,7 @@ class BackupService {
         exit.close();
       }
 
-      if (await manifestFile.length() > _maxManifestBytes) {
+      if (await manifestFile.length() > maxManifestBytes) {
         throw const FormatException(
           'O manifesto do backup é grande demais para ser processado.',
         );
@@ -510,7 +684,7 @@ class BackupService {
 
       onProgress(
         BackupRestoreProgress(
-          message: 'Gravando nota e copiando mídia...',
+          message: 'Gravando nota e movendo mídia...',
           total: extractedMedia.length,
         ),
       );
@@ -532,7 +706,7 @@ class BackupService {
         onProgress: (current, total) {
           onProgress(
             BackupRestoreProgress(
-              message: 'Copiando mídia para a biblioteca...',
+              message: 'Movendo mídia para a biblioteca...',
               current: current,
               total: total,
             ),

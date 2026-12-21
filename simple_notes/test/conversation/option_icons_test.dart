@@ -84,9 +84,8 @@ void main() {
       );
 
       for (final label in [
-        'Tirar foto',
+        'Abrir câmera',
         'Galeria (fotos e vídeos)',
-        'Gravar vídeo',
         'Gravar áudio',
         'Áudio do dispositivo',
         'Documentos',

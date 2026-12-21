@@ -55,7 +55,22 @@ class MainActivity : FlutterFragmentActivity() {
                     if (current != null && isShare(current)) {
                         val parsed = parseShare(current)
                         current.action = null // consome
-                        copyShareAsync(parsed) { map -> result.success(map) }
+                        // Mesmo aviso do app aberto: a pílula nasce com
+                        // total e a barra avança arquivo a arquivo
+                        // também na abertura a frio (ex.: 116 fotos).
+                        shareChannel?.invokeMethod(
+                            "onShareStarted",
+                            mapOf("total" to parsed.uris.size),
+                        )
+                        copyShareAsync(
+                            parsed,
+                            onProgress = { done, total ->
+                                shareChannel?.invokeMethod(
+                                    "onShareProgress",
+                                    mapOf("done" to done, "total" to total),
+                                )
+                            },
+                        ) { map -> result.success(map) }
                     } else {
                         result.success(null)
                     }
@@ -100,7 +115,20 @@ class MainActivity : FlutterFragmentActivity() {
         } else if (isShare(intent)) {
             val ch = shareChannel ?: return
             val parsed = parseShare(intent)
-            copyShareAsync(parsed) { map -> ch.invokeMethod("onShare", map) }
+            // Aviso de carregamento nasce já na cópia nativa.
+            ch.invokeMethod(
+                "onShareStarted",
+                mapOf("total" to parsed.uris.size),
+            )
+            copyShareAsync(
+                parsed,
+                onProgress = { done, total ->
+                    ch.invokeMethod(
+                        "onShareProgress",
+                        mapOf("done" to done, "total" to total),
+                    )
+                },
+            ) { map -> ch.invokeMethod("onShare", map) }
         }
     }
 
@@ -146,13 +174,23 @@ class MainActivity : FlutterFragmentActivity() {
         return ParsedShare(text, uris.toList(), i.type)
     }
 
-    private fun copyShareAsync(p: ParsedShare, onDone: (Map<String, Any?>) -> Unit) {
+    private fun copyShareAsync(
+        p: ParsedShare,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null,
+        onDone: (Map<String, Any?>) -> Unit,
+    ) {
         executor.execute {
             val files = ArrayList<Map<String, Any?>>()
             var failed = 0
+            var done = 0
             for (u in p.uris) {
                 val m = copyOne(u, null, "share_in")
                 if (m.containsKey("error")) failed++ else files.add(m)
+                done++
+                if (onProgress != null) {
+                    val d = done
+                    runOnUiThread { onProgress(d, p.uris.size) }
+                }
             }
             val map = mapOf(
                 "text" to p.text,
@@ -168,6 +206,7 @@ class MainActivity : FlutterFragmentActivity() {
     // ------------------------------------------------------------------
 
     private fun copyOne(uri: Uri, type: String?, folder: String): Map<String, Any?> {
+        var dest: File? = null
         return try {
             val mime = type ?: contentResolver.getType(uri)
             var name = displayName(uri) ?: "arquivo"
@@ -177,17 +216,62 @@ class MainActivity : FlutterFragmentActivity() {
             }
             name = name.replace(Regex("[\\\\/\\u0000-\\u001F]"), "_").take(120)
 
+            // Tamanho declarado (quando o provedor informa): confere
+            // espaço antes de copiar vários GB e os bytes no fim.
+            val expectedSize = declaredSize(uri)
+            if (expectedSize != null && expectedSize > 0) {
+                val free = StatFs(cacheDir.absolutePath).availableBytes
+                if (free < expectedSize) {
+                    throw IllegalStateException(
+                        "espaço insuficiente: o arquivo tem " +
+                            "${expectedSize / (1024 * 1024)} MB e há " +
+                            "${free / (1024 * 1024)} MB livres"
+                    )
+                }
+            }
+
             val dir = File(cacheDir, "$folder/${UUID.randomUUID()}")
             dir.mkdirs()
-            val dest = File(dir, name)
+            val target = File(dir, name)
+            dest = target
 
             val input = contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("não foi possível ler o arquivo")
-            input.use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+            val copied = input.use { i ->
+                target.outputStream().use { o -> i.copyTo(o, 256 * 1024) }
+            }
+            if (expectedSize != null && expectedSize > 0 && copied != expectedSize) {
+                throw IllegalStateException(
+                    "cópia incompleta: $copied de $expectedSize bytes"
+                )
+            }
 
-            mapOf("path" to dest.absolutePath, "name" to name, "mime" to mime)
+            mapOf("path" to target.absolutePath, "name" to name, "mime" to mime)
         } catch (e: Exception) {
+            // Parcial não fica para trás ocupando o cache.
+            try {
+                dest?.delete()
+                dest?.parentFile?.delete()
+            } catch (_: Exception) {
+            }
             mapOf("error" to (e.message ?: "falha ao copiar"))
+        }
+    }
+
+    private fun declaredSize(uri: Uri): Long? {
+        if (uri.scheme != "content") return null
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { c ->
+                    if (c.moveToFirst()) {
+                        val i = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (i >= 0 && !c.isNull(i)) c.getLong(i) else null
+                    } else {
+                        null
+                    }
+                }
+        } catch (_: Exception) {
+            null
         }
     }
 

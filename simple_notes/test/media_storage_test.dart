@@ -64,6 +64,25 @@ void main() {
     expect(await storage.exists(other.relativePath), isTrue); // intacta
   });
 
+  test('moveFile move o temporário e a origem some', () async {
+    final source = await makeSource('video.mp4', [7, 8, 9, 10]);
+
+    final stored = await storage.moveFile(source, 'conv1');
+
+    expect(await source.exists(), isFalse);
+    expect(stored.sizeBytes, 4);
+    final moved = await storage.resolve(stored.relativePath);
+    expect(await moved.readAsBytes(), [7, 8, 9, 10]);
+  });
+
+  test('moveFile de origem inexistente lança FileSystemException', () async {
+    final ghost = File(p.join(tmp.path, 'fantasma.mp4'));
+    expect(
+      () => storage.moveFile(ghost, 'conv1'),
+      throwsA(isA<FileSystemException>()),
+    );
+  });
+
   test('arquivo de origem inexistente lança FileSystemException', () async {
     final ghost = File(p.join(tmp.path, 'fantasma.jpg'));
     expect(

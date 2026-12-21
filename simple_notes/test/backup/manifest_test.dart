@@ -2,8 +2,17 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_notes/backup/backup_manifest.dart';
+import 'package:simple_notes/services/backup_service.dart';
 
 void main() {
+  test('sem teto de mídia; só o manifesto tem limite técnico', () {
+    // Manifesto é JSON parseado na memória: limite alto e documentado.
+    expect(
+      BackupService.maxManifestBytes,
+      greaterThanOrEqualTo(128 * 1024 * 1024),
+    );
+  });
+
   test('aceita nomes seguros e rejeita zip-slip', () {
     expect(isSafeEntryName('manifest.json'), isTrue);
     expect(isSafeEntryName('media/foto.jpg'), isTrue);

@@ -68,7 +68,17 @@ class _Zoomable extends StatefulWidget {
   final Widget child;
   final ValueChanged<bool>? onZoomChanged;
   final VoidCallback? onTap;
-  const _Zoomable({required this.child, this.onZoomChanged, this.onTap});
+
+  /// Página atual do swipe. Ao sair de cena, o zoom volta ao normal:
+  /// senão, ao retornar para a mídia ainda ampliada, o pan brigaria
+  /// com o deslize entre páginas.
+  final bool active;
+  const _Zoomable({
+    required this.child,
+    this.onZoomChanged,
+    this.onTap,
+    this.active = true,
+  });
 
   @override
   State<_Zoomable> createState() => _ZoomableState();
@@ -83,6 +93,14 @@ class _ZoomableState extends State<_Zoomable> {
   void initState() {
     super.initState();
     _tc.addListener(_onChange);
+  }
+
+  @override
+  void didUpdateWidget(_Zoomable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active && _zoomed) {
+      _tc.value = Matrix4.identity();
+    }
   }
 
   @override
@@ -141,27 +159,36 @@ class ImageViewer extends StatelessWidget {
   final VoidCallback onOpenExternal;
   final ValueChanged<bool>? onZoomChanged;
   final VoidCallback? onTap;
+
+  /// Ocupa toda a área disponível sem cortar (margens onde sobrar),
+  /// mesmo se a imagem for menor que a tela. É o foco em tela cheia.
+  final bool fill;
+  final bool active;
   const ImageViewer({
     super.key,
     required this.file,
     required this.onOpenExternal,
     this.onZoomChanged,
     this.onTap,
+    this.fill = false,
+    this.active = true,
   });
 
   @override
   Widget build(BuildContext context) {
+    final image = Image.file(
+      file,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => UnsupportedView(
+        reason: tr('Não foi possível exibir esta imagem (formato não suportado).'),
+        onOpenExternal: onOpenExternal,
+      ),
+    );
     return _Zoomable(
       onZoomChanged: onZoomChanged,
       onTap: onTap,
-      child: Image.file(
-        file,
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => UnsupportedView(
-          reason: tr('Não foi possível exibir esta imagem (formato não suportado).'),
-          onOpenExternal: onOpenExternal,
-        ),
-      ),
+      active: active,
+      child: fill ? SizedBox.expand(child: image) : image,
     );
   }
 }
@@ -175,29 +202,35 @@ class SvgViewer extends StatelessWidget {
   final VoidCallback onOpenExternal;
   final ValueChanged<bool>? onZoomChanged;
   final VoidCallback? onTap;
+  final bool fill;
+  final bool active;
   const SvgViewer({
     super.key,
     required this.file,
     required this.onOpenExternal,
     this.onZoomChanged,
     this.onTap,
+    this.fill = false,
+    this.active = true,
   });
 
   @override
   Widget build(BuildContext context) {
+    final svg = SvgPicture.file(
+      file,
+      fit: BoxFit.contain,
+      placeholderBuilder: (_) =>
+          const Center(child: CircularProgressIndicator()),
+      errorBuilder: (_, _, _) => UnsupportedView(
+        reason: tr('Não foi possível exibir este SVG (recursos não suportados).'),
+        onOpenExternal: onOpenExternal,
+      ),
+    );
     return _Zoomable(
       onZoomChanged: onZoomChanged,
       onTap: onTap,
-      child: SvgPicture.file(
-        file,
-        fit: BoxFit.contain,
-        placeholderBuilder: (_) =>
-            const Center(child: CircularProgressIndicator()),
-        errorBuilder: (_, _, _) => UnsupportedView(
-          reason: tr('Não foi possível exibir este SVG (recursos não suportados).'),
-          onOpenExternal: onOpenExternal,
-        ),
-      ),
+      active: active,
+      child: fill ? SizedBox.expand(child: svg) : svg,
     );
   }
 }
@@ -212,6 +245,11 @@ class MediaViewer extends StatefulWidget {
   final VoidCallback onOpenExternal;
   final VoidCallback? onTap;
   final bool focused;
+
+  /// Página atual do swipe. O PageView monta as páginas vizinhas:
+  /// sem isto, o vídeo ao lado tocava (com som) fora da tela, e o
+  /// vídeo do qual se deslizou continuava tocando na página vizinha.
+  final bool active;
   const MediaViewer({
     super.key,
     required this.file,
@@ -219,6 +257,7 @@ class MediaViewer extends StatefulWidget {
     required this.onOpenExternal,
     this.onTap,
     this.focused = false,
+    this.active = true,
   });
 
   @override
@@ -228,6 +267,10 @@ class MediaViewer extends StatefulWidget {
 class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
   late final VideoPlayerController _c = VideoPlayerController.file(widget.file);
   bool _failed = false;
+
+  // Estava tocando quando a página saiu de cena: ao voltar para ela,
+  // retoma de onde parou. Se o usuário tinha pausado, continua pausado.
+  bool _resumeOnActive = false;
 
   @override
   void initState() {
@@ -241,9 +284,29 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
       await _c.initialize();
       if (!mounted) return;
       setState(() {});
-      await _c.play();
+      // Só toca se for a página atual; vizinha do swipe fica parada
+      // até o deslize chegar nela.
+      if (widget.active) await _c.play();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(MediaViewer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_c.value.isInitialized) return;
+    if (oldWidget.active && !widget.active) {
+      _resumeOnActive = _c.value.isPlaying;
+      if (_resumeOnActive) _c.pause();
+    } else if (!oldWidget.active && widget.active) {
+      // Chegou nela deslizando: toca (primeira vez ou retomando).
+      // Pausado pelo usuário antes de sair, _resumeOnActive é false
+      // só depois da primeira saída; na primeira chegada, toca.
+      if (_resumeOnActive || _c.value.position == Duration.zero) {
+        _c.play();
+      }
+      _resumeOnActive = false;
     }
   }
 

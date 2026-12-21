@@ -527,6 +527,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               dialogProgress?.call(() {});
             },
             isCancelled: () => _backupCancelled,
+            // ZIP pronto: fecha o diálogo antes da folha do sistema
+            // (esperar o usuário nela não é carregamento).
+            onPrepared: () {
+              if (mounted && _backupDialogShown) {
+                _backupDialogShown = false;
+                Navigator.of(context, rootNavigator: true).pop();
+              }
+            },
           );
       if (mounted && _backupDialogShown) {
         _backupDialogShown = false;

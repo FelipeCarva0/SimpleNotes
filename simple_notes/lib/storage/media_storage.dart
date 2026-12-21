@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:mime/mime.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -21,6 +22,8 @@ class StoredMedia {
 /// RF07 — guarda os arquivos binários no filesystem do dispositivo.
 /// O banco guarda apenas o caminho relativo + metadados (RNF03).
 class MediaStorage {
+  static const _storageChannel = MethodChannel('simple_notes/storage');
+
   final Future<Directory> Function() _baseDirProvider;
   final _uuid = const Uuid();
 
@@ -33,12 +36,29 @@ class MediaStorage {
   MediaStorage.withBaseDir(Future<Directory> Function() baseDirProvider)
     : _baseDirProvider = baseDirProvider;
 
+  /// Bytes livres no volume dos dados do app, ou `null` se a
+  /// plataforma não responder (testes, canal ausente). Quem chama
+  /// trata `null` como "não sei" e segue sem bloquear a operação.
+  Future<int?> availableBytes() async {
+    try {
+      return await _storageChannel.invokeMethod<int>('getAvailableBytes');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   /// Copia [source] para `media/<conversationId>/<uuid>.<ext>`.
   /// O arquivo original NÃO é alterado nem movido.
+  /// Confere o tamanho final: cópia truncada (disco cheio no meio,
+  /// origem removida) é apagada e vira erro, nunca mídia quebrada
+  /// gravada como se estivesse íntegra.
   Future<StoredMedia> saveFile(File source, String conversationId) async {
     if (!await source.exists()) {
       throw FileSystemException('Arquivo de origem não existe', source.path);
     }
+    final sourceSize = await source.length();
 
     final ext = p.extension(source.path); // inclui o ponto, ex.: ".jpg"
     final relative = p.join(_rootFolder, conversationId, '${_uuid.v4()}$ext');
@@ -49,6 +69,12 @@ class MediaStorage {
     try {
       await source.copy(destination.path);
       final size = await destination.length();
+      if (size != sourceSize) {
+        throw FileSystemException(
+          'Cópia incompleta: $size de $sourceSize bytes',
+          source.path,
+        );
+      }
       final mime = lookupMimeType(source.path);
       return StoredMedia(
         relativePath: relative,
@@ -57,6 +83,60 @@ class MediaStorage {
       );
     } catch (_) {
       // Evita deixar arquivo parcial/órfão se a cópia falhar no meio.
+      if (await destination.exists()) await destination.delete();
+      rethrow;
+    }
+  }
+
+  /// Move [source] para `media/<conversationId>/<uuid>.<ext>`.
+  ///
+  /// Para arquivos temporários que já são cópia do próprio app
+  /// (share recebido, "Abrir com", mídia extraída de backup): mover
+  /// evita a segunda cópia de um arquivo de vários GB e o dobro de
+  /// espaço. Tenta `rename` (instantâneo no mesmo volume); se o
+  /// volume for outro, copia em streaming, confere o tamanho e só
+  /// então apaga a origem. Em falha, o destino parcial é apagado e
+  /// a origem é preservada sempre que ainda existir.
+  Future<StoredMedia> moveFile(File source, String conversationId) async {
+    if (!await source.exists()) {
+      throw FileSystemException('Arquivo de origem não existe', source.path);
+    }
+    final sourceSize = await source.length();
+
+    final ext = p.extension(source.path);
+    final relative = p.join(_rootFolder, conversationId, '${_uuid.v4()}$ext');
+    final destination = File(await _absolute(relative));
+
+    await destination.parent.create(recursive: true);
+
+    try {
+      try {
+        await source.rename(destination.path);
+      } on FileSystemException {
+        // Outro volume (EXDEV) ou rename recusado: cópia + apagar.
+        await source.copy(destination.path);
+        final copied = await destination.length();
+        if (copied != sourceSize) {
+          throw FileSystemException(
+            'Cópia incompleta: $copied de $sourceSize bytes',
+            source.path,
+          );
+        }
+        await source.delete();
+      }
+      final size = await destination.length();
+      if (size != sourceSize) {
+        throw FileSystemException(
+          'Arquivo movido incompleto: $size de $sourceSize bytes',
+          source.path,
+        );
+      }
+      return StoredMedia(
+        relativePath: relative,
+        sizeBytes: size,
+        mimeType: lookupMimeType(source.path),
+      );
+    } catch (_) {
       if (await destination.exists()) await destination.delete();
       rethrow;
     }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/file_viewer_screen.dart';
 import '../services/open_with_receiver.dart';
 import '../l10n/translations.dart';
+import 'background_loading.dart';
 
 /// "Abrir com": recebe um ACTION_VIEW de outro app e abre o arquivo no
 /// visualizador interno (sem salvar). Envolve a Home em `app.dart`.
@@ -33,7 +34,10 @@ class _OpenWithGateState extends State<OpenWithGate> {
   Future<void> _initial() async {
     // Primeiro varre sobras; depois lê o arquivo que abriu o app.
     await _receiver.sweep();
-    final f = await _receiver.getInitial();
+    final f = await BackgroundLoading.run(
+      tr('Abrindo arquivo...'),
+      (_) => _receiver.getInitial(),
+    );
     if (f != null && mounted) _onFile(f);
   }
 

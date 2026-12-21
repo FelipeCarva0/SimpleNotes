@@ -15,6 +15,8 @@ import '../services/edit_draft_store.dart';
 import '../utils/envelope_tree.dart';
 import '../folha/folha_document.dart' show folhaMimeType;
 import '../utils/file_kind.dart' show createdTextDocumentMimeType;
+import '../l10n/translations.dart';
+import '../widgets/background_loading.dart';
 
 class _DecryptedFields {
   final String? conteudoTexto;
@@ -360,7 +362,8 @@ class ConversationRepository {
         }
         final source = extractedMedia[zipName];
         if (source != null && await source.exists()) {
-          final stored = await storage.saveFile(source, newConversationId);
+          // Mídia extraída é temporária do app: move, sem segunda cópia.
+          final stored = await storage.moveFile(source, newConversationId);
           copiedPaths.add(stored.relativePath);
           messageFiles[messageId] = stored;
         }
@@ -573,7 +576,10 @@ class ConversationRepository {
   }
 
   /// Exclui a Nota, suas Anotações e a pasta de mídia no filesystem.
-  Future<void> delete(String id) async {
+  Future<void> delete(String id) =>
+      BackgroundLoading.run(tr('Excluindo...'), (_) => _deleteImpl(id));
+
+  Future<void> _deleteImpl(String id) async {
     _plaintextCache.clear();
     final allMessageIds = await getMessageIds(id, allContainers: true);
     final messageIds = await _collectSubtreeIds(allMessageIds);
@@ -1078,11 +1084,45 @@ class ConversationRepository {
   /// - **Não** faz commit por lote de 10 — a divisão em lotes é decisão do
   ///   chamador (S7-11), para que cada `appendMessages` seja atômico por si
   ///   só. Ver bloco 7.3.
+  /// [onProgress]: chamado com quantos itens DESTA chamada já foram
+  /// preparados (1..items.length), para o chamador que já abriu o
+  /// aviso (envio em lotes, encaminhar, compartilhar recebido)
+  /// alimentar a própria barra sem reiniciar a cada lote interno.
+  /// Nesse caso passe também [nestedLoading] para não abrir uma
+  /// segunda tarefa visível brigando pela pílula.
   Future<List<String>> appendMessages(
     String conversationId,
     List<NewMessage> items, {
     bool Function()? isCancelled,
     String? envelopeId,
+    void Function(int done)? onProgress,
+    bool nestedLoading = false,
+  }) {
+    final hasFiles = items.any(
+      (i) => i.tipo != MessageType.texto && i.tipo != MessageType.envelope,
+    );
+    return BackgroundLoading.run(
+      hasFiles ? tr('Importando arquivos...') : tr('Carregando...'),
+      (task) => _appendMessagesImpl(
+        conversationId,
+        items,
+        isCancelled: isCancelled,
+        envelopeId: envelopeId,
+        loadingTask: task,
+        onProgress: onProgress,
+      ),
+      total: items.length,
+      nested: nestedLoading,
+    );
+  }
+
+  Future<List<String>> _appendMessagesImpl(
+    String conversationId,
+    List<NewMessage> items, {
+    bool Function()? isCancelled,
+    String? envelopeId,
+    BackgroundLoadingTask? loadingTask,
+    void Function(int done)? onProgress,
   }) async {
     if (items.isEmpty) return const [];
 
@@ -1121,8 +1161,35 @@ class ConversationRepository {
       );
     }
 
+    // Espaço livre antes de copiar qualquer coisa: lote grande
+    // (centenas de arquivos, vários GB) falha cedo e com mensagem
+    // clara, sem copiar metade e desfazer. Arquivo temporário é
+    // movido (rename no mesmo volume não pede espaço novo), então
+    // só as cópias entram na conta. Sem resposta da plataforma
+    // (null), segue como antes.
+    var copyBytes = 0;
+    for (final item in items) {
+      final file = item.arquivo;
+      if (file == null || item.arquivoTemporario) continue;
+      try {
+        copyBytes += await file.length();
+      } catch (_) {
+        // Origem ausente: a fase 1 lança o erro próprio dela.
+      }
+    }
+    if (copyBytes > 0) {
+      final free = await storage.availableBytes();
+      if (free != null && free < copyBytes) {
+        throw Exception(
+          'Espaço insuficiente no aparelho: os arquivos somam '
+          '${(copyBytes / (1024 * 1024)).toStringAsFixed(0)} MB e há '
+          '${(free / (1024 * 1024)).toStringAsFixed(0)} MB livres.',
+        );
+      }
+    }
+
     // ------------------------------------------------------------------
-    // Fase 1 — cópia de arquivos + cifra de metadados (fora da transação)
+    // Fase 1 — cópia/move de arquivos + cifra de metadados (fora da transação)
     // ------------------------------------------------------------------
 
     // Estrutura intermediária: para cada item, o que vai para o banco.
@@ -1162,11 +1229,19 @@ class ConversationRepository {
               envelopeId: targetEnvelope,
             ),
           );
+          // Progresso só depois do item pronto: a barra avança
+          // conforme conclui e chega ao total no último.
+          loadingTask?.update(current: i + 1, total: items.length);
+          onProgress?.call(i + 1);
           continue;
         }
 
-        // Não-texto: copia arquivo + cifra metadados.
-        final stored = await storage.saveFile(item.arquivo!, conversationId);
+        // Não-texto: copia (ou move, se temporário do app) + cifra.
+        // No move, um rollback posterior apaga o destino e a origem
+        // temporária já não existe — ela era descartável por definição.
+        final stored = item.arquivoTemporario
+            ? await storage.moveFile(item.arquivo!, conversationId)
+            : await storage.saveFile(item.arquivo!, conversationId);
         copiedPaths.add(stored.relativePath);
 
         final nomeExibicao = item.nomeExibicao ?? item.nomeOriginal!;
@@ -1198,6 +1273,8 @@ class ConversationRepository {
             envelopeId: targetEnvelope,
           ),
         );
+        loadingTask?.update(current: i + 1, total: items.length);
+        onProgress?.call(i + 1);
       }
     } catch (_) {
       // Rollback da fase 1: apaga tudo o que copiou.
@@ -1218,13 +1295,13 @@ class ConversationRepository {
         final base = await _nextPosition(conversationId, targetEnvelope);
         final now = DateTime.now();
 
+        // Inserts em lote: 600 arquivos eram 600 round-trips.
+        final companions = <MessagesCompanion>[];
         for (var i = 0; i < prepared.length; i++) {
           final p = prepared[i];
           final id = _uuid.v4();
           createdIds.add(id);
-          await db
-              .into(db.messages)
-              .insert(
+          companions.add(
                 MessagesCompanion.insert(
                   id: id,
                   conversationId: conversationId,
@@ -1255,8 +1332,11 @@ class ConversationRepository {
                       ? const Value.absent()
                       : Value(p.tagId),
                 ),
-              );
+          );
         }
+        await db.batch((batch) {
+          batch.insertAll(db.messages, companions);
+        });
 
         // Uma única atualização de `atualizadoEm`.
         await (db.update(db.conversations)
@@ -1315,6 +1395,31 @@ class ConversationRepository {
     bool carryTag = false,
     bool Function()? isCancelled,
     String? destinationEnvelopeId,
+  }) {
+    final ids = messageIds.toList();
+    return BackgroundLoading.run(
+      tr('Copiando...'),
+      (task) => _forwardMessagesImpl(
+        destinationConversationId: destinationConversationId,
+        messageIds: ids,
+        keepOriginalDate: keepOriginalDate,
+        carryTag: carryTag,
+        isCancelled: isCancelled,
+        destinationEnvelopeId: destinationEnvelopeId,
+        loadingTask: task,
+      ),
+      total: ids.length,
+    );
+  }
+
+  Future<ForwardResult> _forwardMessagesImpl({
+    required String destinationConversationId,
+    required Iterable<String> messageIds,
+    bool keepOriginalDate = false,
+    bool carryTag = false,
+    bool Function()? isCancelled,
+    String? destinationEnvelopeId,
+    BackgroundLoadingTask? loadingTask,
   }) async {
     final ids = messageIds.toSet().toList();
     if (ids.isEmpty) {
@@ -1438,14 +1543,21 @@ class ConversationRepository {
           ? items.length
           : start + batchSize;
       final chunk = items.sublist(start, end);
+      final base = createdIds.length;
       final created = await appendMessages(
         destinationConversationId,
         chunk,
         isCancelled: isCancelled,
         envelopeId: destinationEnvelopeId,
+        nestedLoading: true,
+        onProgress: (done) =>
+            loadingTask?.update(current: base + done, total: ids.length),
       );
       createdIds.addAll(created);
     }
+    // Itens pulados (arquivo ausente) também contam como concluídos
+    // para a barra fechar em 100% ao terminar.
+    loadingTask?.update(current: ids.length, total: ids.length);
 
     return ForwardResult(
       createdIds: createdIds,
@@ -1658,24 +1770,36 @@ class ConversationRepository {
   Future<List<EnvelopeLocation>> moveToEnvelope(
     Iterable<String> messageIds,
     String? envelopeId,
-  ) => _moveMessages(
-    messageIds,
-    envelopeId,
-    appendAtEnd: false,
-    resolvePositionCollisions: envelopeId == null,
-  );
+  ) {
+    final ids = messageIds.toList();
+    return BackgroundLoading.run(
+      tr('Movendo...'),
+      (_) => _moveMessages(
+        ids,
+        envelopeId,
+        appendAtEnd: false,
+        resolvePositionCollisions: envelopeId == null,
+      ),
+    );
+  }
 
   /// Move itens para o fim de [envelopeId], atribuindo posições consecutivas.
   /// Usado pela opção "Como próxima anotação".
   Future<List<EnvelopeLocation>> moveToEnvelopeEnd(
     Iterable<String> messageIds,
     String? envelopeId,
-  ) => _moveMessages(
-    messageIds,
-    envelopeId,
-    appendAtEnd: true,
-    resolvePositionCollisions: false,
-  );
+  ) {
+    final ids = messageIds.toList();
+    return BackgroundLoading.run(
+      tr('Movendo...'),
+      (_) => _moveMessages(
+        ids,
+        envelopeId,
+        appendAtEnd: true,
+        resolvePositionCollisions: false,
+      ),
+    );
+  }
 
   Future<List<EnvelopeLocation>> _moveMessages(
     Iterable<String> messageIds,
@@ -2111,7 +2235,18 @@ class ConversationRepository {
   /// depois, os arquivos físicos correspondentes do storage (se houver).
   /// Não altera `atualizadoEm` da Nota (a exclusão em si já é uma
   /// operação de conteúdo; o padrão vigente é o mesmo de `deleteMessage`).
-  Future<void> deleteMessagesMany(Iterable<String> messageIds) async {
+  Future<void> deleteMessagesMany(Iterable<String> messageIds) {
+    final ids = messageIds.toList();
+    return BackgroundLoading.run(
+      tr('Excluindo...'),
+      (task) => _deleteMessagesManyImpl(ids, loadingTask: task),
+    );
+  }
+
+  Future<void> _deleteMessagesManyImpl(
+    Iterable<String> messageIds, {
+    BackgroundLoadingTask? loadingTask,
+  }) async {
     _plaintextCache.clear();
     final selectedIds = messageIds.toSet().toList();
     if (selectedIds.isEmpty) return;
@@ -2148,8 +2283,15 @@ class ConversationRepository {
       }
     });
 
-    for (final p in pathsToDelete) {
-      await storage.delete(p);
+    if (pathsToDelete.length > 1) {
+      loadingTask?.update(current: 0, total: pathsToDelete.length);
+    }
+    for (var i = 0; i < pathsToDelete.length; i++) {
+      await storage.delete(pathsToDelete[i]);
+      loadingTask?.update(
+        current: i + 1,
+        total: pathsToDelete.length,
+      );
     }
     await EditDraftStore.deleteMany(ids);
   }
@@ -2188,7 +2330,13 @@ class ConversationRepository {
   ///
   /// Se a nota já estiver protegida, lança [StateError]. Use
   /// [changeConversationPassword] nesse caso.
-  Future<void> protectConversation(String id, String password) async {
+  Future<void> protectConversation(String id, String password) =>
+      BackgroundLoading.run(
+        tr('Processando...'),
+        (_) => _protectConversationImpl(id, password),
+      );
+
+  Future<void> _protectConversationImpl(String id, String password) async {
     _plaintextCache.clear();
     final row = await (db.select(
       db.conversations,
@@ -2299,7 +2447,13 @@ class ConversationRepository {
   ///
   /// Lança [StateError] se a senha estiver errada ou a nota não estiver
   /// protegida.
-  Future<void> unprotectConversation(String id, String password) async {
+  Future<void> unprotectConversation(String id, String password) =>
+      BackgroundLoading.run(
+        tr('Processando...'),
+        (_) => _unprotectConversationImpl(id, password),
+      );
+
+  Future<void> _unprotectConversationImpl(String id, String password) async {
     _plaintextCache.clear();
     final row = await (db.select(
       db.conversations,

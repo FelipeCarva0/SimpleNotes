@@ -8,6 +8,7 @@ import '../screens/destination_picker_screen.dart';
 import '../services/attachment_service.dart';
 import '../services/share_receiver.dart';
 import '../l10n/translations.dart';
+import 'background_loading.dart';
 
 /// Sprint 7 (7.6) — recebe compartilhamento de outros apps.
 ///
@@ -120,10 +121,21 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
       return null;
     }
 
-    // 3) Inserir no destino.
+    // 3) Inserir no destino (appendMessages já alimenta o aviso
+    // global com progresso; aqui só o rótulo da fase de preparo).
     final repo = ref.read(conversationRepositoryProvider);
     try {
-      await repo.appendMessages(destinationId, items);
+      await BackgroundLoading.run(
+        tr('Importando arquivos...'),
+        (task) => repo.appendMessages(
+          destinationId,
+          items,
+          nestedLoading: true,
+          onProgress: (done) =>
+              task.update(current: done, total: items.length),
+        ),
+        total: items.length,
+      );
     } catch (e) {
       debugPrint('Falha ao salvar compartilhamento: $e');
       _showSnack(tr('Não foi possível salvar o conteúdo compartilhado.'));
@@ -168,6 +180,8 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
         NewMessage.arquivo(
           tipo: tipo,
           arquivo: f,
+          // Cópia temporária do app (cache/share_in): move, não copia.
+          arquivoTemporario: true,
           nomeOriginal: f.uri.pathSegments.isNotEmpty
               ? f.uri.pathSegments.last
               : 'arquivo',

@@ -8,6 +8,7 @@ import '../providers/settings_provider.dart';
 import '../repositories/settings_repository.dart';
 import '../utils/conversation_view.dart';
 import '../widgets/chat_message_row.dart';
+import '../widgets/background_loading.dart';
 import 'file_viewer_screen.dart';
 import '../services/attachment_service.dart';
 import '../widgets/attachment_picker_sheet.dart';
@@ -715,6 +716,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _batchSent = 0;
     });
 
+    final loadingTask = BackgroundLoading.begin(
+      tr('Enviando arquivos...'),
+      total: total,
+    );
     try {
       for (var start = 0; start < total; start += batchSize) {
         if (_batchCancelled) break;
@@ -732,13 +737,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               )
               .toList();
 
+          final base = sent;
           await repo.appendMessages(
             widget.conversationId,
             items,
             isCancelled: () => _batchCancelled,
             envelopeId: widget.envelopeId,
+            nestedLoading: true,
+            onProgress: (done) =>
+                loadingTask.update(current: base + done, total: total),
           );
           sent += chunk.length;
+          loadingTask.update(current: sent, total: total);
           if (mounted) {
             setState(() => _batchSent = sent);
           }
@@ -749,6 +759,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
       }
     } finally {
+      loadingTask.end();
       for (final p in picked) {
         if (p.isTemporary && await p.file.exists()) {
           try {
@@ -2277,7 +2288,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     ShareResult? result;
     try {
-      result = await shield.run(() => shareService.shareMessages(messages));
+      // A pílula cobre SÓ a preparação (copiar arquivos/exportar
+      // Folha), com progresso arquivo a arquivo. A folha do sistema
+      // abre depois, já sem pílula: esperar o usuário escolher ou
+      // cancelar não é carregamento — cobrir essa espera deixava a
+      // pílula travada em "Preparando compartilhamento...".
+      final prepared = await BackgroundLoading.run(
+        tr('Preparando compartilhamento...'),
+        (task) => shareService.prepareShare(
+          messages,
+          onProgress: (done, total) =>
+              task.update(current: done, total: total),
+        ),
+        total: ShareService.shareFileCount(messages),
+      );
+      result = await shield.run(() => shareService.sharePrepared(prepared));
     } catch (e) {
       debugPrint('Erro ao compartilhar: $e');
       if (mounted) _showSnack(tr('Não foi possível compartilhar.'));

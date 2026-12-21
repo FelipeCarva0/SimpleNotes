@@ -31,6 +31,13 @@ class NewMessage {
   /// `TagRepository.createOrGet` no encaminhamento). `null` = sem tag.
   final String? tagId;
 
+  /// `true` quando [arquivo] é uma cópia temporária de posse do app
+  /// (share recebido, "Abrir com"): o repositório MOVE o arquivo para
+  /// a biblioteca em vez de copiar, sem duplicar vários GB nem exigir
+  /// o dobro de espaço. NUNCA usar para arquivo do usuário
+  /// (picker/galeria/câmera) — a origem some no move.
+  final bool arquivoTemporario;
+
   const NewMessage({
     required this.tipo,
     this.texto,
@@ -42,6 +49,7 @@ class NewMessage {
     this.data,
     this.dataEditadaManualmente = false,
     this.tagId,
+    this.arquivoTemporario = false,
   });
 
   // --- Construtores de conveniência (usados nos blocos 7.3/7.4/7.6) ---
@@ -56,7 +64,8 @@ class NewMessage {
         arquivo = null,
         nomeOriginal = null,
         nomeExibicao = null,
-        mimeTypeOverride = null;
+        mimeTypeOverride = null,
+        arquivoTemporario = false;
 
   const NewMessage.arquivo({
     required this.tipo,
@@ -68,6 +77,7 @@ class NewMessage {
     this.dataEditadaManualmente = false,
     this.tagId,
     this.envelopeId,
+    this.arquivoTemporario = false,
   })  : texto = null,
         assert(
           tipo != MessageType.texto && tipo != MessageType.envelope,
@@ -84,7 +94,8 @@ class NewMessage {
         arquivo = null,
         nomeOriginal = null,
         nomeExibicao = null,
-        mimeTypeOverride = null;
+        mimeTypeOverride = null,
+        arquivoTemporario = false;
 
   /// Validação de consistência — chamada por
   /// [ConversationRepository.appendMessages].

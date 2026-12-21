@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../l10n/translations.dart';
+import '../widgets/background_loading.dart';
 
 /// Payload recebido de outro app (texto + arquivos já copiados para
 /// `cache/share_in/<uuid>/`).
@@ -29,12 +31,81 @@ class ShareReceiver {
   static const _channel = MethodChannel('arquivo/share_in');
   static final _controller = StreamController<SharedPayload>.broadcast();
   static bool _wired = false;
+  // Aviso da fase de cópia nativa (app aberto e frio): nasce no
+  // 'onShareStarted' do Android, avança no 'onShareProgress' e morre
+  // quando o payload chega — inclusive vazio ou inválido. Se o
+  // payload nunca chegar (cópia nativa morta/órfã), o watchdog mata
+  // o aviso após [receivingWatchdog] sem progresso, para a pílula
+  // nunca ficar presa na tela mostrando uma operação já encerrada.
+  static BackgroundLoadingTask? _receivingTask;
+  static Timer? _receivingWatchdogTimer;
+
+  @visibleForTesting
+  static Duration receivingWatchdog = const Duration(minutes: 5);
+
+  static void _startReceiving(int? total) {
+    _endReceiving();
+    _receivingTask = BackgroundLoading.begin(
+      tr('Recebendo arquivos...'),
+      total: total,
+    );
+    _armReceivingWatchdog();
+  }
+
+  static void _progressReceiving(int done, int? total) {
+    // Se o 'onShareStarted' se perdeu, o primeiro progresso cria a
+    // tarefa — a barra aparece de qualquer jeito.
+    if (_receivingTask == null) _startReceiving(total);
+    _receivingTask?.update(current: done, total: total);
+    _armReceivingWatchdog();
+  }
+
+  static void _endReceiving() {
+    _receivingWatchdogTimer?.cancel();
+    _receivingWatchdogTimer = null;
+    _receivingTask?.end();
+    _receivingTask = null;
+  }
+
+  static void _armReceivingWatchdog() {
+    _receivingWatchdogTimer?.cancel();
+    _receivingWatchdogTimer = Timer(receivingWatchdog, _endReceiving);
+  }
+
+  /// Só para testes: simula o início/fim da cópia nativa.
+  @visibleForTesting
+  static void debugSimulateShareStarted({int? total}) =>
+      _startReceiving(total);
+
+  @visibleForTesting
+  static void debugSimulateShareProgress(int done, int total) =>
+      _progressReceiving(done, total);
+
+  @visibleForTesting
+  static void debugSimulateShareArrived() => _endReceiving();
 
   static void _wire() {
     if (_wired) return;
     _wired = true;
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onShareStarted') {
+        final args = call.arguments;
+        _startReceiving(args is Map ? args['total'] as int? : null);
+        return;
+      }
+      if (call.method == 'onShareProgress') {
+        final args = call.arguments;
+        if (args is Map) {
+          _progressReceiving(
+            (args['done'] as int?) ?? 0,
+            args['total'] as int?,
+          );
+        }
+        return;
+      }
       if (call.method != 'onShare') return;
+      // Morre sempre, mesmo com payload vazio/inválido.
+      _endReceiving();
       final payload = _parse(call.arguments);
       if (payload != null && !payload.isEmpty) _controller.add(payload);
     });
@@ -82,6 +153,10 @@ class ShareReceiver {
 
   /// App frio: o que originou a abertura (ou null).
   Future<SharedPayload?> getInitialPayload() async {
+    // Handler registrado ANTES de pedir: o Android emite
+    // onShareStarted/onShareProgress durante a cópia nativa, e a
+    // mesma tarefa "Recebendo arquivos..." do app aberto mostra a
+    // barra N de total também na abertura a frio.
     _wire();
     try {
       final raw = await _channel.invokeMethod<Object>('getInitialShare');
@@ -89,6 +164,10 @@ class ShareReceiver {
     } catch (e) {
       debugPrint('ShareReceiver.getInitialPayload: $e');
       return null;
+    } finally {
+      // Payload chegou (ou falhou/não havia): a pílula da cópia morre
+      // aqui; a importação pra nota tem o progresso dela.
+      _endReceiving();
     }
   }
 
