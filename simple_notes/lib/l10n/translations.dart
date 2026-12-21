@@ -451,7 +451,6 @@ const _en = <String, String>{
   'Exceções de recorrência inválidas.': 'Invalid recurrence exceptions.',
   'Excluir recorrência': 'Delete recurrence',
   'Galeria (fotos e vídeos)': 'Gallery (photos and videos)',
-  'Gravar vídeo': 'Record video',
   'Gravar áudio': 'Record audio',
   'Imagem inválida.': 'Invalid image.',
   'Indisponível nesta plataforma': 'Unavailable on this platform',
@@ -567,7 +566,6 @@ const _en = <String, String>{
   '1 semana': '1 week',
   'Documento': 'Document',
   'Data inicial': 'Start date',
-  'Tirar foto': 'Take photo',
   'Documentos': 'Documents',
   'Criar folha': 'Create sheet',
   'Confirme a senha de': 'Confirm the password for',
@@ -676,6 +674,16 @@ const _en = <String, String>{
   'itens': 'items',
   'Arquivo grande demais para pré-visualizar.': 'File too large to preview.',
   'Não foi possível abrir este item do ZIP.': 'Could not open this ZIP item.',
+  'Flash': 'Flash',
+  'Abrir câmera': 'Open camera',
+  'Enviar para a nota': 'Send to note',
+  'Tirar outra': 'Retake',
+  'Gravar outro': 'Record another',
+  'Trocar câmera': 'Switch camera',
+  'Usar câmera do sistema': 'Use system camera',
+  'Nenhuma câmera encontrada.': 'No camera found.',
+  'Não foi possível abrir a câmera.': 'Could not open the camera.',
+  'Permissão de câmera negada. Ative nas configurações do aparelho.': 'Camera permission denied. Enable it in the device settings.',
 };
 
 /// Mapas em inglês expostos para o teste de cobertura

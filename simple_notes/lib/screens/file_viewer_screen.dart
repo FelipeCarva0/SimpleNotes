@@ -24,14 +24,15 @@ Future<void> openFileViewer(BuildContext context, Message message) {
   ).push(MaterialPageRoute(builder: (_) => FileViewerScreen(message: message)));
 }
 
-/// Tipos que participam do swipe entre mídias. PDF, texto e código ficam
-/// de fora: têm rolagem/zoom próprios que brigariam com o PageView.
+/// Tipos que participam do swipe entre mídias: só foto e vídeo.
+/// Áudio não aparece deslizando (abre sozinho, direto). PDF, texto e
+/// código ficam de fora: têm rolagem/zoom próprios que brigariam
+/// com o PageView.
 bool _isSwipeable(Message m) {
   switch (fileKindOf(m)) {
     case FileKind.image:
     case FileKind.svg:
     case FileKind.video:
-    case FileKind.audio:
       return true;
     default:
       return false;
@@ -53,6 +54,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
   PageController? _pageController;
   bool _ready = false;
   bool _zoomed = false;
+  bool _focused = false; // toque na foto/vídeo: tela cheia, sem barras
   int _version = 0; // sobe após editar, para recarregar a página
 
   @override
@@ -162,7 +164,10 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
         current.arquivoNomeExibicao ?? current.arquivoNomeOriginal ?? tr('Arquivo');
 
     return Scaffold(
-      appBar: AppBar(
+      backgroundColor: _focused ? Colors.black : null,
+      appBar: _focused
+          ? null
+          : AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -255,6 +260,8 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
               // Ampliado: o pan da imagem não pode virar página.
               physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
               itemCount: _items.length,
+              // O foco (tela cheia) se conserva ao deslizar para a
+              // próxima mídia; só sai tocando de novo.
               onPageChanged: (i) => setState(() {
                 _index = i;
                 _zoomed = false;
@@ -264,6 +271,8 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
                 return _ViewerPage(
                   key: ValueKey('${m.id}-$_version'),
                   message: m,
+                  focused: _focused,
+                  onTapMedia: () => setState(() => _focused = !_focused),
                   onOpenExternal: () => _openExternal(m),
                   onZoomChanged: (z) {
                     if (i == _index && z != _zoomed) {
@@ -283,12 +292,16 @@ class _ViewerPage extends ConsumerStatefulWidget {
   final File? fileOverride; // arquivo externo (Abrir com)
   final VoidCallback onOpenExternal;
   final ValueChanged<bool> onZoomChanged;
+  final VoidCallback? onTapMedia;
+  final bool focused;
   const _ViewerPage({
     super.key,
     required this.message,
     required this.onOpenExternal,
     required this.onZoomChanged,
     this.fileOverride,
+    this.onTapMedia,
+    this.focused = false,
   });
 
   @override
@@ -316,17 +329,21 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         file: f,
         onOpenExternal: ext,
         onZoomChanged: widget.onZoomChanged,
+        onTap: widget.onTapMedia,
       ),
       FileKind.svg => SvgViewer(
         file: f,
         onOpenExternal: ext,
         onZoomChanged: widget.onZoomChanged,
+        onTap: widget.onTapMedia,
       ),
       FileKind.video => MediaViewer(
         key: ValueKey(f.path),
         file: f,
         isAudio: false,
         onOpenExternal: ext,
+        onTap: widget.onTapMedia,
+        focused: widget.focused,
       ),
       FileKind.audio => MediaViewer(
         key: ValueKey(f.path),

@@ -118,4 +118,19 @@
             <data android:mimeType="text/plain"/>
         </intent>
     </queries>
+
+    <!-- Links clicáveis nas notas abrem no navegador externo
+         (url_launcher). Sem declarar a consulta, o Android 11+
+         pode não enxergar o navegador. Isto NÃO é permissão de
+         INTERNET: quem acessa o site é o outro aplicativo. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+    </queries>
 </manifest>

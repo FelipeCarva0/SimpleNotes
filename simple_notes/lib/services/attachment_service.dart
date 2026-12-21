@@ -30,6 +30,22 @@ class PickedAttachment {
   });
 }
 
+/// Captura de câmera aguardando entrar na nota. [stashed] é a cópia
+/// já guardada no armazenamento do app: com ela, a recuperação não
+/// depende mais do `retrieveLostData` (que só entrega uma vez) nem
+/// do arquivo temporário da câmera continuar existindo.
+class PendingCapture {
+  final String conversationId;
+  final String? envelopeId;
+  final PickedAttachment? stashed;
+
+  const PendingCapture({
+    required this.conversationId,
+    this.envelopeId,
+    this.stashed,
+  });
+}
+
 /// Permissão negada pelo usuário (câmera ou microfone).
 class AttachmentPermissionException implements Exception {
   final String message;
@@ -249,27 +265,97 @@ class AttachmentService {
     String conversationId, {
     String? envelopeId,
   }) async {
+    await _writePending(
+      PendingCapture(conversationId: conversationId, envelopeId: envelopeId),
+    );
+  }
+
+  Future<void> _writePending(PendingCapture pending) async {
+    final stashed = pending.stashed;
     await (await _pendingFile()).writeAsString(
-      '$conversationId\n${envelopeId ?? ''}',
+      [
+        pending.conversationId,
+        pending.envelopeId ?? '',
+        stashed?.file.path ?? '',
+        stashed?.tipo.index.toString() ?? '',
+        stashed?.nomeOriginal ?? '',
+      ].join('\n'),
       flush: true,
     );
   }
 
-  Future<(String, String?)?> readPendingCapture() async {
+  /// Copia a foto/vídeo capturado para dentro do app e registra a
+  /// cópia como captura pendente. A partir daqui, mesmo que o
+  /// processo morra ou o salvamento falhe, a próxima abertura
+  /// consegue entregar o arquivo na nota. Só [clearPendingCapture]
+  /// (após o salvamento dar certo) apaga a cópia.
+  Future<PickedAttachment> stashPendingCapture(
+    String conversationId, {
+    String? envelopeId,
+    required PickedAttachment picked,
+  }) async {
+    final dir = Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'pending_capture'),
+    );
+    await dir.create(recursive: true);
+    final copy = File(
+      p.join(dir.path, '${_uuid.v4()}${p.extension(picked.file.path)}'),
+    );
+    await picked.file.copy(copy.path);
+    final stashed = PickedAttachment(
+      file: copy,
+      nomeOriginal: picked.nomeOriginal,
+      tipo: picked.tipo,
+      isTemporary: true,
+      mimeTypeOverride: picked.mimeTypeOverride,
+    );
+    await _writePending(
+      PendingCapture(
+        conversationId: conversationId,
+        envelopeId: envelopeId,
+        stashed: stashed,
+      ),
+    );
+    return stashed;
+  }
+
+  Future<PendingCapture?> readPendingCapture() async {
     final f = await _pendingFile();
     if (!await f.exists()) return null;
-    final value = (await f.readAsString()).trim();
-    if (value.isEmpty) return null;
-    final parts = value.split('\n');
+    final parts = (await f.readAsString()).split('\n');
     final conversationId = parts.first.trim();
     if (conversationId.isEmpty) return null;
-    final envelopeId = parts.length > 1 && parts[1].trim().isNotEmpty
-        ? parts[1].trim()
-        : null;
-    return (conversationId, envelopeId);
+    String part(int i) => parts.length > i ? parts[i].trim() : '';
+    PickedAttachment? stashed;
+    final stashedPath = part(2);
+    final tipoIndex = int.tryParse(part(3));
+    if (stashedPath.isNotEmpty &&
+        tipoIndex != null &&
+        tipoIndex >= 0 &&
+        tipoIndex < MessageType.values.length &&
+        await File(stashedPath).exists()) {
+      stashed = PickedAttachment(
+        file: File(stashedPath),
+        nomeOriginal: part(4).isEmpty
+            ? p.basename(stashedPath)
+            : part(4),
+        tipo: MessageType.values[tipoIndex],
+        isTemporary: true,
+      );
+    }
+    return PendingCapture(
+      conversationId: conversationId,
+      envelopeId: part(1).isEmpty ? null : part(1),
+      stashed: stashed,
+    );
   }
 
   Future<void> clearPendingCapture() async {
+    final pending = await readPendingCapture();
+    final stashed = pending?.stashed;
+    if (stashed != null && await stashed.file.exists()) {
+      await stashed.file.delete();
+    }
     final f = await _pendingFile();
     if (await f.exists()) await f.delete();
   }
@@ -281,6 +367,13 @@ class AttachmentService {
 
     final response = await _imagePicker.retrieveLostData();
     if (response.isEmpty) return null;
+    if (response.file == null &&
+        (response.files == null || response.files!.isEmpty) &&
+        response.exception != null) {
+      // Erro da câmera, não cancelamento: quem chama decide, em vez
+      // de tratar como "nada capturado" e apagar o registro.
+      throw response.exception!;
+    }
 
     final x =
         response.file ??

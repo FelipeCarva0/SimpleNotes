@@ -37,6 +37,9 @@ dependencies:
   path: ^1.9.0
   uuid: ^4.4.2
   image_picker: ^1.1.2
+  # Câmera interna (foto/vídeo sem sair do app, para o processo não
+  # ser encerrado em segundo plano durante a captura).
+  camera: ^0.11.0
   # Diretas só para ligar o Photo Picker do Android no main
   # (useAndroidPhotoPicker); já eram transitivas do image_picker
   # nestas versões, nenhum pacote novo entra na árvore.

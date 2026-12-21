@@ -207,7 +207,10 @@ class ConversationRepository {
   /// com título automático que ficaram vazias, por exemplo quando o
   /// processo morreu com uma "Sem título" aberta e o descarte ao voltar
   /// para a Home nunca rodou. Devolve quantas foram descartadas.
-  Future<int> discardAllEmptyAutoTitled() async {
+  /// [keepId] nunca é descartada: é a nota de uma captura de câmera
+  /// ainda pendente de recuperação — vazia justamente porque a foto/
+  /// vídeo ainda não entrou nela.
+  Future<int> discardAllEmptyAutoTitled({String? keepId}) async {
     // Uma consulta só: título automático, rascunho vazio e nenhuma
     // anotação. Antes eram 4 consultas sequenciais por nota
     // automática, disputando com a Home na abertura.
@@ -220,10 +223,14 @@ class ConversationRepository {
           readsFrom: {db.conversations, db.messages},
         )
         .get();
+    var discarded = 0;
     for (final row in rows) {
-      await delete(row.read<String>('id'));
+      final id = row.read<String>('id');
+      if (id == keepId) continue;
+      await delete(id);
+      discarded++;
     }
-    return rows.length;
+    return discarded;
   }
 
   Future<void> renameAndRemoveAutomaticTitle(String id, String newTitle) async {

@@ -370,7 +370,6 @@ const frTranslations = <String, String>{
   'Exceções de recorrência inválidas.': 'Exceptions de récurrence invalides.',
   'Excluir recorrência': 'Supprimer la récurrence',
   'Galeria (fotos e vídeos)': 'Galerie (photos et vidéos)',
-  'Gravar vídeo': 'Enregistrer une vidéo',
   'Gravar áudio': 'Enregistrer un audio',
   'Imagem inválida.': 'Image invalide.',
   'Indisponível nesta plataforma': 'Indisponible sur cette plateforme',
@@ -486,7 +485,6 @@ const frTranslations = <String, String>{
   '1 semana': '1 semaine',
   'Documento': 'Document',
   'Data inicial': 'Date de début',
-  'Tirar foto': 'Prendre une photo',
   'Documentos': 'Documents',
   'Criar folha': 'Créer une feuille',
   'Confirme a senha de': 'Confirmez le mot de passe de',
@@ -594,6 +592,16 @@ const frTranslations = <String, String>{
   'itens': 'éléments',
   'Arquivo grande demais para pré-visualizar.': 'Fichier trop volumineux pour l\'aperçu.',
   'Não foi possível abrir este item do ZIP.': 'Impossible d\'ouvrir cet élément du ZIP.',
+  'Flash': 'Flash',
+  'Abrir câmera': 'Ouvrir l\'appareil photo',
+  'Enviar para a nota': 'Envoyer à la note',
+  'Tirar outra': 'Reprendre',
+  'Gravar outro': 'Enregistrer un autre',
+  'Trocar câmera': 'Changer de caméra',
+  'Usar câmera do sistema': 'Utiliser l’appareil photo du système',
+  'Nenhuma câmera encontrada.': 'Aucun appareil photo trouvé.',
+  'Não foi possível abrir a câmera.': 'Impossible d’ouvrir l’appareil photo.',
+  'Permissão de câmera negada. Ative nas configurações do aparelho.': 'Autorisation de l’appareil photo refusée. Activez-la dans les réglages de l’appareil.',
 };
 
 const frPhrases = <String, String>{

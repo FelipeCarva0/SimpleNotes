@@ -341,7 +341,6 @@ const esTranslations = <String, String>{
   'Exceções de recorrência inválidas.': 'Excepciones de repetición no válidas.',
   'Excluir recorrência': 'Eliminar repetición',
   'Galeria (fotos e vídeos)': 'Galería (fotos y vídeos)',
-  'Gravar vídeo': 'Grabar vídeo',
   'Gravar áudio': 'Grabar audio',
   'Imagem inválida.': 'Imagen no válida.',
   'Indisponível nesta plataforma': 'No disponible en esta plataforma',
@@ -457,7 +456,6 @@ const esTranslations = <String, String>{
   '1 semana': '1 semana',
   'Documento': 'Documento',
   'Data inicial': 'Fecha inicial',
-  'Tirar foto': 'Hacer foto',
   'Documentos': 'Documentos',
   'Criar folha': 'Crear hoja',
   'Confirme a senha de': 'Confirma la contraseña de',
@@ -563,6 +561,16 @@ const esTranslations = <String, String>{
   'itens': 'elementos',
   'Arquivo grande demais para pré-visualizar.': 'Archivo demasiado grande para previsualizar.',
   'Não foi possível abrir este item do ZIP.': 'No se pudo abrir este elemento del ZIP.',
+  'Flash': 'Flash',
+  'Abrir câmera': 'Abrir cámara',
+  'Enviar para a nota': 'Enviar a la nota',
+  'Tirar outra': 'Hacer otra',
+  'Gravar outro': 'Grabar otro',
+  'Trocar câmera': 'Cambiar cámara',
+  'Usar câmera do sistema': 'Usar la cámara del sistema',
+  'Nenhuma câmera encontrada.': 'No se encontró ninguna cámara.',
+  'Não foi possível abrir a câmera.': 'No se pudo abrir la cámara.',
+  'Permissão de câmera negada. Ative nas configurações do aparelho.': 'Permiso de cámara denegado. Actívalo en los ajustes del dispositivo.',
 };
 
 const esPhrases = <String, String>{

@@ -30,12 +30,10 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
       final size = MediaQuery.sizeOf(context);
       final isLandscape = size.width > size.height && size.width >= 560;
       final tiles = <Widget>[
-            _tile(context, Icons.photo_camera_outlined, tr('Tirar foto'),
+            _tile(context, Icons.photo_camera_outlined, tr('Abrir câmera'),
                 AttachmentAction.camera),
             _tile(context, Icons.photo_library_outlined,
                 tr('Galeria (fotos e vídeos)'), AttachmentAction.gallery),
-            _tile(context, Icons.videocam_outlined, tr('Gravar vídeo'),
-                AttachmentAction.video),
             _tile(context, Icons.mic_none, tr('Gravar áudio'),
                 AttachmentAction.audioRecord),
             _tile(context, Icons.audiotrack_outlined,

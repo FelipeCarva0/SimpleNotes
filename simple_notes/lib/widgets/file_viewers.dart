@@ -67,7 +67,8 @@ class UnsupportedView extends StatelessWidget {
 class _Zoomable extends StatefulWidget {
   final Widget child;
   final ValueChanged<bool>? onZoomChanged;
-  const _Zoomable({required this.child, this.onZoomChanged});
+  final VoidCallback? onTap;
+  const _Zoomable({required this.child, this.onZoomChanged, this.onTap});
 
   @override
   State<_Zoomable> createState() => _ZoomableState();
@@ -118,6 +119,7 @@ class _ZoomableState extends State<_Zoomable> {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      onTap: widget.onTap,
       onDoubleTapDown: (d) => _tapPos = d.localPosition,
       onDoubleTap: _onDoubleTap,
       child: InteractiveViewer(
@@ -138,17 +140,20 @@ class ImageViewer extends StatelessWidget {
   final File file;
   final VoidCallback onOpenExternal;
   final ValueChanged<bool>? onZoomChanged;
+  final VoidCallback? onTap;
   const ImageViewer({
     super.key,
     required this.file,
     required this.onOpenExternal,
     this.onZoomChanged,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return _Zoomable(
       onZoomChanged: onZoomChanged,
+      onTap: onTap,
       child: Image.file(
         file,
         fit: BoxFit.contain,
@@ -169,17 +174,20 @@ class SvgViewer extends StatelessWidget {
   final File file;
   final VoidCallback onOpenExternal;
   final ValueChanged<bool>? onZoomChanged;
+  final VoidCallback? onTap;
   const SvgViewer({
     super.key,
     required this.file,
     required this.onOpenExternal,
     this.onZoomChanged,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return _Zoomable(
       onZoomChanged: onZoomChanged,
+      onTap: onTap,
       child: SvgPicture.file(
         file,
         fit: BoxFit.contain,
@@ -202,11 +210,15 @@ class MediaViewer extends StatefulWidget {
   final File file;
   final bool isAudio;
   final VoidCallback onOpenExternal;
+  final VoidCallback? onTap;
+  final bool focused;
   const MediaViewer({
     super.key,
     required this.file,
     required this.isAudio,
     required this.onOpenExternal,
+    this.onTap,
+    this.focused = false,
   });
 
   @override
@@ -276,7 +288,9 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
         Expanded(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: _toggle,
+            // Vídeo: toque foca/desfoca a tela cheia (pausar é no
+            // botão dos controles). Áudio mantém toque = pausar.
+            onTap: widget.isAudio ? _toggle : (widget.onTap ?? _toggle),
             child: Center(
               child: widget.isAudio
                   ? Icon(Icons.audiotrack,
@@ -288,6 +302,7 @@ class _MediaViewerState extends State<MediaViewer> with WidgetsBindingObserver {
             ),
           ),
         ),
+        if (!widget.focused)
         SafeArea(
           top: false,
           child: ValueListenableBuilder<VideoPlayerValue>(

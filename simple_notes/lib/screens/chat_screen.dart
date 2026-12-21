@@ -42,6 +42,7 @@ import '../widgets/landscape_form_dialog.dart';
 import '../services/share_service.dart';
 import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
 import 'calendar_screen.dart';
+import 'camera_capture_screen.dart';
 import 'folha_editor_screen.dart';
 import '../utils/text_lists.dart';
 import '../widgets/text_input_dialog.dart';
@@ -481,17 +482,52 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
     }
 
+    // Captura só é "encerrada" quando cancelada ou salva. Se o
+    // salvamento falhar, o registro pendente (com cópia do arquivo
+    // dentro do app) fica para a recuperação na próxima abertura,
+    // em vez de a foto/vídeo sumir.
+    var captureSettled = !isCapture;
     try {
       // Sprint 7 (7.3): todos os pickers rodam dentro do escudo (Z1 não
       // re-bloqueia durante a escolha).
-      if (action == AttachmentAction.camera) {
-        final picked = await shield.run(service.takePhoto);
-        if (picked == null || !mounted) return;
-        await _sendPicked(picked);
-      } else if (action == AttachmentAction.video) {
-        final picked = await shield.run(service.recordVideo);
-        if (picked == null || !mounted) return;
-        await _sendPicked(picked);
+      if (action == AttachmentAction.camera ||
+          action == AttachmentAction.video) {
+        // Câmera interna primeiro: o processo não sai de cena, então
+        // não há "reinício" ao voltar. A câmera do sistema fica só
+        // como fallback se a interna não abrir neste aparelho — e aí
+        // o registro pendente + recuperação continuam valendo.
+        var picked = await shield.run(() async {
+          if (!mounted) return null;
+          final result = await Navigator.push<CameraCaptureResult>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CameraCaptureScreen(
+                startInVideoMode: action == AttachmentAction.video,
+              ),
+            ),
+          );
+          if (result == null) return null; // fechou sem capturar
+          if (result.useSystemCamera) {
+            return action == AttachmentAction.camera
+                ? service.takePhoto()
+                : service.recordVideo();
+          }
+          return result.picked;
+        });
+        if (picked == null) {
+          captureSettled = true; // cancelou a câmera
+          return;
+        }
+        // Guarda a cópia dentro do app antes de salvar e salva mesmo
+        // se a tela já tiver saído de cena enquanto a câmera estava
+        // aberta — antes, `!mounted` descartava a captura.
+        final stashed = await service.stashPendingCapture(
+          widget.conversationId,
+          envelopeId: widget.envelopeId,
+          picked: picked,
+        );
+        await _sendPicked(stashed);
+        captureSettled = true;
       } else if (action == AttachmentAction.gallery) {
         // Aba de galeria (Photo Picker) com seleção múltipla de
         // fotos e vídeos, como ao escolher imagem na folha.
@@ -560,7 +596,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _showSnack(tr('Não foi possível anexar.'));
       debugPrint('Erro ao anexar: $e');
     } finally {
-      if (isCapture) await service.clearPendingCapture();
+      if (isCapture && captureSettled) {
+        await service.clearPendingCapture();
+      }
     }
   }
 
@@ -608,7 +646,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _sendPicked(PickedAttachment picked) async {
-    setState(() => _sendingAttachment = true);
+    if (mounted) setState(() => _sendingAttachment = true);
+    var sent = false;
     try {
       await ref
           .read(conversationRepositoryProvider)
@@ -620,13 +659,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             envelopeId: widget.envelopeId,
             mimeTypeOverride: picked.mimeTypeOverride,
           );
-      _totalCount = await ref
-          .read(conversationRepositoryProvider)
-          .countMessages(widget.conversationId, envelopeId: widget.envelopeId);
-      _scrollToBottomOnNextFrame();
+      if (mounted) {
+        _totalCount = await ref
+            .read(conversationRepositoryProvider)
+            .countMessages(
+              widget.conversationId,
+              envelopeId: widget.envelopeId,
+            );
+        _scrollToBottomOnNextFrame();
+      }
+      sent = true;
     } finally {
-      // Apaga o temporário (gravação) já copiado para o storage do app.
-      if (picked.isTemporary && await picked.file.exists()) {
+      // Apaga o temporário (gravação/cópia da captura) só depois de
+      // salvo. Se o salvamento falhar, o arquivo fica: é ele que a
+      // recuperação usa na próxima abertura.
+      if (sent && picked.isTemporary && await picked.file.exists()) {
         await picked.file.delete();
       }
       if (mounted) setState(() => _sendingAttachment = false);
