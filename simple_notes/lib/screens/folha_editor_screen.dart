@@ -22,6 +22,7 @@ import '../widgets/color_wheel.dart';
 import '../l10n/translations.dart';
 import '../widgets/landscape_form_dialog.dart';
 import '../widgets/background_loading.dart';
+import '../widgets/editor_tool_rail.dart';
 import '../utils/format.dart';
 
 /// Ponto único de entrada para abrir uma folha existente no editor.
@@ -117,6 +118,32 @@ class _TextEditDialogState extends State<_TextEditDialog> {
     super.dispose();
   }
 
+  /// Campo de texto do formulário: ocupa toda a largura útil do
+  /// formulário, com o mesmo respiro dos dois lados (o respiro é
+  /// o contentPadding do formulário padrão); a altura acompanha
+  /// as linhas — nasce com 1, cresce e rola a partir de 5. A
+  /// caixa na folha continua justa ao conteúdo. Sem
+  /// LayoutBuilder/Align aqui: na vertical o conteúdo vai para um
+  /// AlertDialog rolável, que mede o conteúdo pela largura
+  /// intrínseca — LayoutBuilder não sabe responder a isso e o
+  /// diálogo não aparecia.
+  Widget _textField(BuildContext context) {
+    final style =
+        Theme.of(context).textTheme.bodyLarge ?? const TextStyle(fontSize: 16);
+    return TextField(
+      controller: _controller,
+      autofocus: true,
+      minLines: 1,
+      maxLines: 5,
+      style: style,
+      decoration: InputDecoration(
+        hintText: tr('Escreva o texto da caixa'),
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return LandscapeFormDialog(
@@ -124,18 +151,9 @@ class _TextEditDialogState extends State<_TextEditDialog> {
       title: Text(widget.title),
       content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              minLines: 3,
-              maxLines: 5,
-              decoration: InputDecoration(
-                hintText: tr('Escreva o texto da caixa'),
-                border: OutlineInputBorder(),
-              ),
-            ),
+            _textField(context),
             const SizedBox(height: 16),
             Text(tr('Tamanho da fonte: ${_fontSize.round()}')),
             Slider(
@@ -169,9 +187,12 @@ class _TextEditDialogState extends State<_TextEditDialog> {
                                 width: 3,
                               )
                             : Border.all(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.outlineVariant,
+                                color: c == 0xFFFFFFFF
+                                    ? Theme.of(context).colorScheme.outline
+                                    : Theme.of(
+                                        context,
+                                      ).colorScheme.outlineVariant,
+                                width: c == 0xFFFFFFFF ? 1.5 : 1,
                               ),
                       ),
                     ),
@@ -352,7 +373,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     0xFF1565C0, // azul
     0xFF2E7D32, // verde
     0xFFF9A825, // âmbar
-    0xFF6A1B9A, // roxo
+    0xFFFFFFFF, // branco
   ];
   /// Faixa do tamanho analógico do lápis (slider): cobre do fino
   /// (2) ao bem mais grosso que o antigo "Grossa" (8). A borracha
@@ -409,6 +430,15 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   _EraserMode _eraserMode = _EraserMode.partial;
   int _color = _palette.first;
   double _width = 4;
+
+  /// Faixa de opções junto ao trilho na horizontal (cores,
+  /// fundo do papel e espessura). Abre por
+  /// padrão para as opções estarem à vista como na vertical, e
+  /// fecha pelo botão Cor do trilho ou pelo X da faixa,
+  /// devolvendo a largura para a folha. Na vertical não é usada;
+  /// girar o aparelho não perde o estado nem o rascunho.
+  bool _landscapePanelOpen = true;
+
   bool _dirty = false;
   bool _saving = false;
   bool _loading = true;
@@ -1681,6 +1711,14 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   @override
   Widget build(BuildContext context) {
     final title = widget.message?.arquivoNomeExibicao ?? tr('Nova folha');
+    final size = MediaQuery.sizeOf(context);
+    // Horizontal do app: ferramentas no trilho da borda direita
+    // (padrão único dos editores, ver editor_tool_rail.dart),
+    // faixa de opções fechável junto a ele e a folha com todo o
+    // resto à esquerda, sem ser coberta. O cabeçalho continua o
+    // mesmo (título, desfazer, refazer e salvar) e na vertical
+    // a disposição de sempre fica intacta.
+    final isLandscape = size.width > size.height && size.width >= 560;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -1718,93 +1756,120 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             ? const Center(child: CircularProgressIndicator())
             : _loadError != null
             ? Center(child: Text(_loadError!))
-            : Column(
+            : isLandscape
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        _viewportSize = Size(
-                          constraints.maxWidth,
-                          constraints.maxHeight,
-                        );
-                        _centerCanvasIfNeeded();
-                        // O Listener fica FORA do InteractiveViewer, por
-                        // cima dele: o Listener de dentro era disputado
-                        // pelo reconhecedor de gestos do InteractiveViewer
-                        // (pan/zoom), que vencia a arena e cancelava o
-                        // toque no meio do traço — por isso nem desenhar
-                        // nem tocar para texto funcionavam mesmo com
-                        // HitTestBehavior.opaque. Fora, o Listener recebe
-                        // o toque cru antes de qualquer disputa, e a
-                        // conversão tela->cena é feita com toScene().
-                        // Enquanto a ferramenta não for Mover, o
-                        // InteractiveViewer fica com pan e zoom
-                        // desligados, para não roubar o gesto de desenho,
-                        // borracha, seleção ou texto; a locomoção com
-                        // dois dedos (pan + pinça) é feita à mão no
-                        // Listener, em qualquer ferramenta.
-                        return Container(
-                          color: Color(_doc.backgroundColor),
-                          child: Listener(
-                            behavior: HitTestBehavior.opaque,
-                          onPointerDown: _onPointerDown,
-                          onPointerMove: _onPointerMove,
-                          onPointerUp: _onPointerUp,
-                          onPointerCancel: _onPointerCancel,
-                          child: InteractiveViewer(
-                            transformationController:
-                                _transformationController,
-                            boundaryMargin: const EdgeInsets.all(
-                              double.infinity,
-                            ),
-                            minScale: 0.2,
-                            maxScale: 5.0,
-                            panEnabled: _tool == _FolhaTool.pan,
-                            scaleEnabled: _tool == _FolhaTool.pan,
-                            // O pintor precisa do retângulo visível atual
-                            // para o culling: o `AnimatedBuilder` recria o
-                            // pintor a cada mudança de transformação (pan/
-                            // zoom), sem reconstruir o resto da tela.
-                            child: AnimatedBuilder(
-                              animation: _transformationController,
-                              builder: (context, _) {
-                                final scale = _transformationController.value
-                                    .getMaxScaleOnAxis();
-                                return RepaintBoundary(
-                                  child: SizedBox(
-                                    width: _canvasSize,
-                                    height: _canvasSize,
-                                    child: CustomPaint(
-                                      painter: _FolhaPainter(
-                                        document: _doc,
-                                        currentPoints: _currentPoints,
-                                        currentColor: _color,
-                                        currentWidth: _width,
-                                        viewport: _visibleRectFor(
-                                          _transformationController.value,
-                                        ),
-                                        images: _decodedImages,
-                                        selectedIds: _selectedIds,
-                                        lassoPoints: _lassoPoints,
-                                        scale: scale,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                            ),
-                          ),
-                        );
-                      },
+                    child: Column(
+                      children: [
+                        Expanded(child: _canvasArea(context)),
+                        // A barra de seleção continua compacta, na
+                        // base da folha (fora da área de gestos do
+                        // canvas), como na vertical.
+                        if (_selectedIds.isNotEmpty)
+                          _buildSelectionToolbar(context),
+                      ],
                     ),
                   ),
+                  if (_landscapePanelOpen) _landscapePanel(context),
+                  _landscapeRail(context),
+                ],
+              )
+            : Column(
+                children: [
+                  Expanded(child: _canvasArea(context)),
                   if (_selectedIds.isNotEmpty)
                     _buildSelectionToolbar(context),
                   _buildToolbar(context),
                 ],
               ),
       ),
+    );
+  }
+
+  /// Área da folha (vertical e horizontal usam a mesma): o
+  /// trilho e a faixa da horizontal ficam fora dela, então a
+  /// área de gestos do canvas é só esta — girar o aparelho ou
+  /// abrir/fechar a faixa só muda o tamanho dela, sem perder
+  /// estado, transformação nem rascunho.
+  Widget _canvasArea(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _viewportSize = Size(
+          constraints.maxWidth,
+          constraints.maxHeight,
+        );
+        _centerCanvasIfNeeded();
+        // O Listener fica FORA do InteractiveViewer, por
+        // cima dele: o Listener de dentro era disputado
+        // pelo reconhecedor de gestos do InteractiveViewer
+        // (pan/zoom), que vencia a arena e cancelava o
+        // toque no meio do traço — por isso nem desenhar
+        // nem tocar para texto funcionavam mesmo com
+        // HitTestBehavior.opaque. Fora, o Listener recebe
+        // o toque cru antes de qualquer disputa, e a
+        // conversão tela->cena é feita com toScene().
+        // Enquanto a ferramenta não for Mover, o
+        // InteractiveViewer fica com pan e zoom
+        // desligados, para não roubar o gesto de desenho,
+        // borracha, seleção ou texto; a locomoção com
+        // dois dedos (pan + pinça) é feita à mão no
+        // Listener, em qualquer ferramenta.
+        return Container(
+          color: Color(_doc.backgroundColor),
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerUp,
+          onPointerCancel: _onPointerCancel,
+          child: InteractiveViewer(
+            transformationController:
+                _transformationController,
+            boundaryMargin: const EdgeInsets.all(
+              double.infinity,
+            ),
+            minScale: 0.2,
+            maxScale: 5.0,
+            panEnabled: _tool == _FolhaTool.pan,
+            scaleEnabled: _tool == _FolhaTool.pan,
+            // O pintor precisa do retângulo visível atual
+            // para o culling: o `AnimatedBuilder` recria o
+            // pintor a cada mudança de transformação (pan/
+            // zoom), sem reconstruir o resto da tela.
+            child: AnimatedBuilder(
+              animation: _transformationController,
+              builder: (context, _) {
+                final scale = _transformationController.value
+                    .getMaxScaleOnAxis();
+                return RepaintBoundary(
+                  child: SizedBox(
+                    width: _canvasSize,
+                    height: _canvasSize,
+                    child: CustomPaint(
+                      painter: _FolhaPainter(
+                        document: _doc,
+                        currentPoints: _currentPoints,
+                        currentColor: _color,
+                        currentWidth: _width,
+                        viewport: _visibleRectFor(
+                          _transformationController.value,
+                        ),
+                        images: _decodedImages,
+                        selectedIds: _selectedIds,
+                        lassoPoints: _lassoPoints,
+                        scale: scale,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1892,8 +1957,15 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         color: scheme.surfaceContainerLow,
         border: Border(top: BorderSide(color: scheme.outlineVariant)),
       ),
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
-      child: Column(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+      // A linha da espessura é a última da barra: sem a área segura
+      // inferior ela ficava atrás dos botões de navegação do
+      // Android na vertical e parecia não existir.
+      child: SafeArea(
+        top: false,
+        left: false,
+        right: false,
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SingleChildScrollView(
@@ -1902,7 +1974,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 _toolButton(Icons.draw_outlined, tr('Desenhar'), _FolhaTool.pen),
-                _toolButton(Icons.cleaning_services_outlined, tr('Borracha'), _FolhaTool.eraser),
+                _toolButton(_eraserIcon, _eraserButtonLabel, _FolhaTool.eraser),
                 _toolButton(Icons.pan_tool_outlined, tr('Mover'), _FolhaTool.pan),
                 _toolButton(Icons.touch_app, tr('Selecionar'), _FolhaTool.select),
                 _toolButton(Icons.text_fields, tr('Texto'), _FolhaTool.text),
@@ -1910,30 +1982,6 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
               ],
             ),
           ),
-          // Modos da borracha, só quando ela está ativa: "Só a parte"
-          // apaga só o pedaço por onde ela passa (corta o traço ali);
-          // "Tudo" apaga o traço inteiro que ela tocar. O modo
-          // escolhido vale até trocar.
-          if (_tool == _FolhaTool.eraser) ...[
-            const SizedBox(height: 8),
-            SegmentedButton<_EraserMode>(
-              segments: [
-                ButtonSegment<_EraserMode>(
-                  value: _EraserMode.partial,
-                  icon: Icon(Icons.blur_linear),
-                  label: Text(tr('Só a parte')),
-                ),
-                ButtonSegment<_EraserMode>(
-                  value: _EraserMode.whole,
-                  icon: Icon(Icons.delete_outline),
-                  label: Text(tr('Tudo')),
-                ),
-              ],
-              selected: {_eraserMode},
-              onSelectionChanged: (selection) =>
-                  setState(() => _eraserMode = selection.first),
-            ),
-          ],
           const SizedBox(height: 8),
           // A linha de cores + espessuras é mais larga que a tela do
           // celular (~470 px num aparelho de ~395 px): sem scroll ela
@@ -1947,89 +1995,19 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                 for (final c in _palette)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: GestureDetector(
-                      onTap: () => setState(() {
-                        _color = c;
-                        _tool = _FolhaTool.pen;
-                      }),
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: Color(c),
-                          shape: BoxShape.circle,
-                          border: _color == c
-                              ? Border.all(color: scheme.primary, width: 3)
-                              : Border.all(color: scheme.outlineVariant),
-                        ),
-                      ),
-                    ),
+                    child: _paletteColorChoice(c, scheme),
                   ),
                 // Cor personalizada da caneta: abre a roda de cores.
                 // Sem cor personalizada, mostra o arco-íris; com ela,
                 // mostra a cor escolhida (com a borda de selecionada).
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: GestureDetector(
-                    key: const Key('folha_custom_color'),
-                    onTap: _pickCustomPenColor,
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: _isCustomPenColor
-                            ? null
-                            : const SweepGradient(
-                                colors: [
-                                  Color(0xFFFF0000),
-                                  Color(0xFFFFFF00),
-                                  Color(0xFF00FF00),
-                                  Color(0xFF00FFFF),
-                                  Color(0xFF0000FF),
-                                  Color(0xFFFF00FF),
-                                  Color(0xFFFF0000),
-                                ],
-                              ),
-                        color: _isCustomPenColor ? Color(_color) : null,
-                        border: _isCustomPenColor
-                            ? Border.all(color: scheme.primary, width: 3)
-                            : Border.all(color: scheme.outlineVariant),
-                      ),
-                      child: Icon(
-                        _isCustomPenColor
-                            ? Icons.check
-                            : Icons.palette_outlined,
-                        size: 16,
-                        color: _isCustomPenColor
-                            ? (ThemeData.estimateBrightnessForColor(
-                                          Color(_color),
-                                        ) ==
-                                        Brightness.dark
-                                    ? Colors.white
-                                    : Colors.black87)
-                            : Colors.white,
-                      ),
-                    ),
-                  ),
+                  child: _customColorChoice(scheme),
                 ),
                 const SizedBox(width: 12),
                 // Cor de fundo do papel: a amostra mostra a cor
                 // atual; tocar abre a roda de cores.
-                TextButton.icon(
-                  key: const Key('folha_paper_color'),
-                  onPressed: _pickPaperColor,
-                  icon: Container(
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(
-                      color: Color(_doc.backgroundColor),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: scheme.outlineVariant),
-                    ),
-                  ),
-                  label: Text(tr('Fundo')),
-                ),
+                _paperColorButton(scheme),
               ],
             ),
           ),
@@ -2042,40 +2020,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
               const SizedBox(width: 6),
               Text(tr('Espessura')),
               const SizedBox(width: 8),
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: Center(
-                  child: Container(
-                    width: _width.clamp(2.0, 26.0),
-                    height: _width.clamp(2.0, 26.0),
-                    decoration: BoxDecoration(
-                      color: Color(_color),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Slider(
-                  key: const Key('folha_width_slider'),
-                  value: _width,
-                  min: _minWidth,
-                  max: _maxWidth,
-                  label: _width.toStringAsFixed(1).replaceAll('.', ','),
-                  onChanged: (value) => setState(() => _width = value),
-                ),
-              ),
-              SizedBox(
-                width: 36,
-                child: Text(
-                  _width.toStringAsFixed(1).replaceAll('.', ','),
-                  textAlign: TextAlign.end,
-                ),
-              ),
+              _widthPreview(),
+              Expanded(child: _widthSlider()),
+              _widthValueText(),
             ],
           ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2085,10 +2036,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// em tom suave, para dar para ver de relance qual está ativa.
   Widget _toolButton(IconData icon, String label, _FolhaTool tool) {
     final selected = _tool == tool;
-    void onPressed() => setState(() {
-          _tool = tool;
-          _lassoPoints = const [];
-        });
+    void onPressed() => _selectTool(tool);
     final labelWidget = Text(
       label,
       style: selected
@@ -2118,6 +2066,332 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         onPressed: _insertImageFromGallery,
         icon: const Icon(Icons.image_outlined),
         label: Text(tr('Imagem')),
+      ),
+    );
+  }
+
+  /// Ícone e rótulo do botão único da borracha: o modo atual fica
+  /// sempre visível no próprio botão (ícone e texto mudam), sem
+  /// botões filhos separados.
+  IconData get _eraserIcon => _eraserMode == _EraserMode.partial
+      ? Icons.blur_linear
+      : Icons.delete_outline;
+
+  String get _eraserModeLabel =>
+      tr(_eraserMode == _EraserMode.partial ? 'Só a parte' : 'Tudo');
+
+  String get _eraserButtonLabel => '${tr('Borracha')} · $_eraserModeLabel';
+
+  /// Troca de ferramenta (vertical e trilho da horizontal usam a
+  /// mesma). A borracha incorpora os antigos botões filhos: o
+  /// primeiro toque seleciona a borracha no modo atual; tocar de
+  /// novo, já com ela ativa, alterna entre apagar só uma parte e
+  /// apagar tudo. O modo escolhido vale até alternar de novo.
+  void _selectTool(_FolhaTool tool) {
+    setState(() {
+      if (tool == _FolhaTool.eraser && _tool == _FolhaTool.eraser) {
+        _eraserMode = _eraserMode == _EraserMode.partial
+            ? _EraserMode.whole
+            : _EraserMode.partial;
+      }
+      _tool = tool;
+      _lassoPoints = const [];
+    });
+  }
+
+  /// Ponto de cor da paleta (vertical e faixa da horizontal):
+  /// [visual] é o círculo desenhado, [target] o alvo de toque ao
+  /// redor dele quando maior. Tocar escolhe a cor e volta para
+  /// Desenhar, como sempre.
+  Widget _paletteColorChoice(
+    int color,
+    ColorScheme scheme, {
+    double visual = 28,
+    double? target,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() {
+        _color = color;
+        _tool = _FolhaTool.pen;
+      }),
+      child: SizedBox(
+        width: target ?? visual,
+        height: target ?? visual,
+        child: Center(
+          child: Container(
+            width: visual,
+            height: visual,
+            decoration: BoxDecoration(
+              color: Color(color),
+              shape: BoxShape.circle,
+              border: _color == color
+                  ? Border.all(color: scheme.primary, width: 3)
+                  : Border.all(
+                      color: color == 0xFFFFFFFF
+                          ? scheme.outline
+                          : scheme.outlineVariant,
+                      width: color == 0xFFFFFFFF ? 1.5 : 1,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Ponto da cor personalizada da caneta: abre a roda de cores.
+  /// Sem cor personalizada, mostra o arco-íris; com ela, mostra a
+  /// cor escolhida (com a borda de selecionada e o ✓).
+  Widget _customColorChoice(
+    ColorScheme scheme, {
+    double visual = 28,
+    double? target,
+    double iconSize = 16,
+  }) {
+    return GestureDetector(
+      key: const Key('folha_custom_color'),
+      behavior: HitTestBehavior.opaque,
+      onTap: _pickCustomPenColor,
+      child: SizedBox(
+        width: target ?? visual,
+        height: target ?? visual,
+        child: Center(
+          child: Container(
+            width: visual,
+            height: visual,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: _isCustomPenColor
+                  ? null
+                  : const SweepGradient(
+                      colors: [
+                        Color(0xFFFF0000),
+                        Color(0xFFFFFF00),
+                        Color(0xFF00FF00),
+                        Color(0xFF00FFFF),
+                        Color(0xFF0000FF),
+                        Color(0xFFFF00FF),
+                        Color(0xFFFF0000),
+                      ],
+                    ),
+              color: _isCustomPenColor ? Color(_color) : null,
+              border: _isCustomPenColor
+                  ? Border.all(color: scheme.primary, width: 3)
+                  : Border.all(color: scheme.outlineVariant),
+            ),
+            child: Icon(
+              _isCustomPenColor ? Icons.check : Icons.palette_outlined,
+              size: iconSize,
+              color: _isCustomPenColor
+                  ? (ThemeData.estimateBrightnessForColor(Color(_color)) ==
+                            Brightness.dark
+                        ? Colors.white
+                        : Colors.black87)
+                  : Colors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Cor de fundo do papel: a amostra mostra a cor atual; tocar
+  /// abre a roda de cores.
+  Widget _paperColorButton(ColorScheme scheme) {
+    return TextButton.icon(
+      key: const Key('folha_paper_color'),
+      onPressed: _pickPaperColor,
+      icon: Container(
+        width: 20,
+        height: 20,
+        decoration: BoxDecoration(
+          color: Color(_doc.backgroundColor),
+          shape: BoxShape.circle,
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+      ),
+      label: Text(tr('Fundo')),
+    );
+  }
+
+  /// Prévia da espessura: círculo do tamanho escolhido, na cor
+  /// atual da caneta.
+  Widget _widthPreview() {
+    return SizedBox(
+      width: 28,
+      height: 28,
+      child: Center(
+        child: Container(
+          width: _width.clamp(2.0, 26.0),
+          height: _width.clamp(2.0, 26.0),
+          decoration: BoxDecoration(
+            color: Color(_color),
+            shape: BoxShape.circle,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Slider analógico da espessura (a borracha usa o mesmo
+  /// tamanho para apagar).
+  Widget _widthSlider() {
+    return Slider(
+      key: const Key('folha_width_slider'),
+      value: _width,
+      min: _minWidth,
+      max: _maxWidth,
+      label: _width.toStringAsFixed(1).replaceAll('.', ','),
+      onChanged: (value) => setState(() => _width = value),
+    );
+  }
+
+  Widget _widthValueText() {
+    return SizedBox(
+      width: 36,
+      child: Text(
+        _width.toStringAsFixed(1).replaceAll('.', ','),
+        textAlign: TextAlign.end,
+      ),
+    );
+  }
+
+  /// Trilho da horizontal: as mesmas ferramentas, na mesma ordem
+  /// da barra da vertical (Desenhar, Borracha, Mover, Selecionar,
+  /// Texto, Imagem), com rótulo sob o ícone. Desfazer, refazer e
+  /// salvar continuam no cabeçalho, como já estavam. No fim, fixo
+  /// fora da rolagem, o botão Cor abre/fecha a faixa de opções.
+  Widget _landscapeRail(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return EditorToolRail(
+      // Fixo no fim do trilho, fora da rolagem: abrir/fechar a
+      // faixa continua à vista mesmo com as ferramentas rolando.
+      footer: EditorRailButton(
+        icon: Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: Color(_color),
+            shape: BoxShape.circle,
+            border: Border.all(color: scheme.outline),
+          ),
+        ),
+        label: tr('Cor'),
+        tooltip: '${tr('Cor')} · ${tr('Espessura')}',
+        selected: _landscapePanelOpen,
+        onPressed: () =>
+            setState(() => _landscapePanelOpen = !_landscapePanelOpen),
+      ),
+      children: [
+        EditorRailButton(
+          icon: const Icon(Icons.draw_outlined),
+          label: tr('Desenhar'),
+          selected: _tool == _FolhaTool.pen,
+          onPressed: () => _selectTool(_FolhaTool.pen),
+        ),
+        EditorRailButton(
+          icon: Icon(_eraserIcon),
+          label: '${tr('Borracha')}\n$_eraserModeLabel',
+          tooltip: _eraserButtonLabel,
+          selected: _tool == _FolhaTool.eraser,
+          onPressed: () => _selectTool(_FolhaTool.eraser),
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.pan_tool_outlined),
+          label: tr('Mover'),
+          selected: _tool == _FolhaTool.pan,
+          onPressed: () => _selectTool(_FolhaTool.pan),
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.touch_app),
+          label: tr('Selecionar'),
+          selected: _tool == _FolhaTool.select,
+          onPressed: () => _selectTool(_FolhaTool.select),
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.text_fields),
+          label: tr('Texto'),
+          selected: _tool == _FolhaTool.text,
+          onPressed: () => _selectTool(_FolhaTool.text),
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.image_outlined),
+          label: tr('Imagem'),
+          onPressed: _insertImageFromGallery,
+        ),
+      ],
+    );
+  }
+
+  /// Faixa de opções junto ao trilho na horizontal: a paleta +
+  /// cor personalizada (roda de cores), o fundo do papel e a
+  /// espessura — o mesmo conteúdo da barra da vertical, empilhado
+  /// e com rolagem própria. Fechável pelo X ou pelo botão Cor do
+  /// trilho; enquanto aberta, a folha encolhe à esquerda em vez
+  /// de ficar coberta.
+  Widget _landscapePanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final sectionTitle = theme.textTheme.titleSmall?.copyWith(
+      fontWeight: FontWeight.bold,
+    );
+    return EditorRailSidePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('Cor'),
+                  style: sectionTitle,
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: tr('Fechar'),
+                visualDensity: VisualDensity.compact,
+                onPressed: () =>
+                    setState(() => _landscapePanelOpen = false),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final c in _palette)
+                _paletteColorChoice(c, scheme, visual: 32, target: 36),
+              Tooltip(
+                message: tr('Cor personalizada'),
+                child: _customColorChoice(
+                  scheme,
+                  visual: 32,
+                  target: 36,
+                  iconSize: 18,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _paperColorButton(scheme),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(Icons.line_weight, size: 20),
+              const SizedBox(width: 6),
+              Expanded(child: Text(tr('Espessura'))),
+              _widthPreview(),
+              _widthValueText(),
+            ],
+          ),
+          _widthSlider(),
+        ],
       ),
     );
   }

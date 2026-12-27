@@ -57,7 +57,16 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
     AnimationStyle? snackBarAnimationStyle,
   }) {
     final size = MediaQuery.of(context).size;
-    final topPadding = MediaQuery.of(context).padding.top;
+    final padding = MediaQuery.of(context).padding;
+    final topPadding = padding.top;
+    // Largura útil dentro da área segura lateral da raiz (app.dart):
+    // na horizontal os botões de navegação do Android ocupam uma
+    // borda, e a geometria do aviso é porcentagem dessa largura
+    // segura, não da tela inteira — senão o cartão encolhe e sai
+    // do centro da metade direita. Este contexto fica acima do
+    // SafeArea da raiz, então o padding aqui ainda é o do sistema;
+    // o SnackBar em si é desenhado já dentro da área segura.
+    final safeWidth = size.width - padding.left - padding.right;
     final isLandscape = size.width > size.height && size.width >= 560;
     // Flutuante com margem inferior calculada pra encostar no topo.
     // Na horizontal a reserva é menor: a altura é pouca e o aviso
@@ -100,11 +109,11 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
             : snackBar.shape,
         behavior: SnackBarBehavior.floating,
         // Horizontal: aviso centrado na metade direita, ocupando
-        // 27,5% da largura total (margens 61,25% + 11,25%).
+        // 27,5% da largura segura (margens 61,25% + 11,25% dela).
         margin: isLandscape
             ? EdgeInsets.only(
-                left: size.width * 0.6125,
-                right: size.width * 0.1125,
+                left: safeWidth * 0.6125,
+                right: safeWidth * 0.1125,
                 bottom: bottomMargin,
               )
             : EdgeInsets.only(left: 16, right: 16, bottom: bottomMargin),

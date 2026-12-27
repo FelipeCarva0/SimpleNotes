@@ -135,13 +135,18 @@ class FolhaStroke {
   }
 }
 
+/// Largura máxima de quebra de uma caixa de texto sem largura
+/// definida pela alça: texto curto ocupa só o próprio tamanho e
+/// texto longo quebra aqui, em vez de virar uma linha infinita.
+const folhaTextBoxMaxWidth = 480.0;
+
 /// Caixa de texto da folha (Sprint 24).
 ///
 /// [position] é o canto superior esquerdo. [width] é a largura de
 /// quebra de linha: quando definida (pela alça de redimensionar), o
-/// texto refluí nela; quando `null`, a caixa tem a largura do conteúdo
-/// (uma linha por quebra de linha do texto). Arquivos antigos não têm
-/// `width` — decodificam com `null`.
+/// texto refluí nela; quando `null`, a caixa acompanha o conteúdo
+/// até [folhaTextBoxMaxWidth], quebrando linha a partir daí.
+/// Arquivos antigos não têm `width` — decodificam com `null`.
 class FolhaTextBox {
   final String id;
   final ui.Offset position;
@@ -325,8 +330,9 @@ ui.Rect imageBounds(FolhaImage image) {
 }
 
 /// Parágrafo pronto para desenhar/medir uma caixa de texto. Largura de
-/// quebra: [FolhaTextBox.width] quando definida, senão sem quebra (uma
-/// linha por quebra de linha do texto).
+/// quebra: [FolhaTextBox.width] quando definida, senão
+/// [folhaTextBoxMaxWidth] — a caixa acompanha o texto e só quebra
+/// quando ele passa desse limite.
 ui.Paragraph buildTextParagraph(FolhaTextBox box) {
   final builder = ui.ParagraphBuilder(
     ui.ParagraphStyle(
@@ -340,7 +346,7 @@ ui.Paragraph buildTextParagraph(FolhaTextBox box) {
   builder.addText(box.text);
   final paragraph = builder.build();
   paragraph.layout(
-    ui.ParagraphConstraints(width: box.width ?? 100000),
+    ui.ParagraphConstraints(width: box.width ?? folhaTextBoxMaxWidth),
   );
   return paragraph;
 }
@@ -356,10 +362,13 @@ ui.Rect textBoxBounds(FolhaTextBox box) {
     );
   }
   final paragraph = buildTextParagraph(box);
+  // `paragraph.width` é a largura da restrição, não a do texto:
+  // usar a linha mais longa para a caixa acompanhar o conteúdo,
+  // sem retângulo de seleção/toque gigante em volta de texto curto.
   return ui.Rect.fromLTWH(
     box.position.dx,
     box.position.dy,
-    paragraph.width,
+    math.min(paragraph.longestLine, box.width ?? folhaTextBoxMaxWidth),
     paragraph.height,
   );
 }
@@ -965,14 +974,8 @@ void drawFolhaDocument(
       final box = element.box;
       if (box.text.isEmpty) continue;
       final paragraph = buildTextParagraph(box);
-      if (viewport != null) {
-        final bounds = ui.Rect.fromLTWH(
-          box.position.dx,
-          box.position.dy,
-          paragraph.width,
-          paragraph.height,
-        );
-        if (!bounds.overlaps(viewport)) continue;
+      if (viewport != null && !textBoxBounds(box).overlaps(viewport)) {
+        continue;
       }
       canvas.drawParagraph(paragraph, box.position);
     } else if (element is FolhaImageElement) {

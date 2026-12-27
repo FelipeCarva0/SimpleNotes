@@ -57,13 +57,35 @@ class EnveloNotesApp extends ConsumerWidget {
         amoled: settings.amoled,
       ),
       themeMode: themeMode,
-      builder: (context, child) => TopScaffoldMessenger(
-        child: BackgroundLoadingOverlay(
-          child: MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(settings.fontScale)),
-            child: child ?? const SizedBox.shrink(),
+      // Área segura lateral na raiz, para todas as telas: na
+      // horizontal os botões de navegação do Android (e o recorte
+      // da câmera) ocupam uma borda lateral — direita ou esquerda,
+      // conforme o lado para o qual o aparelho girou — e o app
+      // desenhava embaixo deles, cortando cabeçalho, trilho de
+      // ferramentas, balões e botão de enviar. O SafeArea aqui,
+      // envolvendo o Navigator inteiro, reserva esse inset uma vez
+      // só: telas, diálogos e folhas nascem dentro da área segura,
+      // e os SafeArea internos recebem o padding já consumido (sem
+      // inset dobrado). Topo e base ficam de fora: a barra de
+      // status continua com o AppBar de cada tela e a base com o
+      // teclado/barra inferior como já era. O fundo pinta até a
+      // borda atrás dos botões; só conteúdo e controles recuam.
+      // Mídia em foco imersivo esconde as barras do sistema, o
+      // inset zera e a tela cheia continua tela cheia.
+      builder: (context, child) => ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: TopScaffoldMessenger(
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: BackgroundLoadingOverlay(
+              child: MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(settings.fontScale)),
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
           ),
         ),
       ),

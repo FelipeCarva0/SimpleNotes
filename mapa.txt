@@ -286,6 +286,8 @@ lib/
 │   ├── top_notices.dart           # 2026-12-15 — avisos no topo (máx. 4 s)
 │   ├── background_loading.dart    # 2026-12-20 — pílula de carregamento
 │   ├── landscape_form_dialog.dart # 2026-12-16 — formulários na horizontal
+│   ├── editor_tool_rail.dart     # 2026-12-27 — trilho lateral editores
+│   ├── editor_media_zoom.dart    # 2026-12-27 — borda mínima + pinça
 │   └── audio_message_player.dart  # player de áudio da anotação
 ├── utils/
 │   ├── format.dart                # formatBytes, formatDate
@@ -1629,7 +1631,11 @@ Cor de fundo do papel: campo opcional `backgroundColor` no manifest, só
 quando não-branco (formato v1; ausente/malformado = branco); miniatura,
 moldura e PNG compartilhado respeitam a cor; undo/redo cobre a troca.
 Espessura: slider contínuo 1–24 (caneta e borracha; "Só a parte" raio =
-metade exata, "Tudo" com mínimo de toque). Dois dedos movem/dão zoom em
+metade exata, "Tudo" com mínimo de toque), acima da área segura
+inferior na vertical. Paleta do lápis sem roxo: branco no lugar,
+com contorno. Borracha é um botão só: tocar de novo alterna
+"Só a parte"/"Tudo", com ícone e rótulo do modo atual. Caixa de
+texto acompanha o conteúdo (quebra em 480 sem largura definida). Dois dedos movem/dão zoom em
 qualquer ferramenta (traço em curso descartado). Botão OK libera seleção.
 Galeria (Android Photo Picker): `useAndroidPhotoPicker = true` em `main.dart` + deps diretas
 `image_picker_android`/`image_picker_platform_interface` (seleção
@@ -1690,7 +1696,7 @@ Padrões (instalação nova): tema sistema, estilo Padrão, paleta 0
   enum _FolhaTool { pen, eraser, pan, select, text }
   enum _EraserMode { partial, whole }   // "Só a parte" (default: corta só
       // o pedaço tocado, dividindo o traço) / "Tudo" (apaga o traço inteiro)
-      // SegmentedButton só quando a borracha está ativa; borracha só apaga
+      // botão único alterna o modo ao tocar de novo; borracha só apaga
       // traços de caneta — texto/imagem se apagam via seleção
   FolhaEditorScreen({message}) — canvas infinito (InteractiveViewer)
     Ferramenta ativa vira botão sólido primário com rótulo em negrito
@@ -1815,6 +1821,21 @@ visualizador deixa de ser só leitura p/ foto/vídeo; ZIP qualquer vira nota)
   edição de imagem/folha 64 MB (imagem interna de contêiner 16 MB);
   SVG 8 MB; extração só store/deflate. "Não respondendo" ao compartilhar
   2 GB: saturação tratada nas correções; reteste no aparelho pendente.
+
+- Editores na horizontal (2026-12-27): imagem, recorte de vídeo e
+  Folha alinham as ferramentas num trilho na borda direita
+  (`widgets/editor_tool_rail.dart`, padrão único), faixa de opções
+  junto ao trilho e conteúdo no resto; vertical intacta.
+- Área segura lateral (2026-12-27): botões de navegação do Android
+  na horizontal cortavam cabeçalho, trilho e balões; inset lateral
+  reservado uma vez na raiz (`SafeArea` em `lib/app.dart`, fundo até
+  a borda), aviso horizontal recalculado sobre a largura segura.
+- Borda mínima e pinça nos editores (2026-12-27): foto e vídeo com
+  12 de borda em volta da mídia nas duas orientações e ampliação
+  com dois dedos 1–6× + pan (`widgets/editor_media_zoom.dart`, só
+  visualização); desenhar/cortar ampliado acerta o ponto, segundo
+  dedo descarta traço/arrasto, vídeo ampliado navega com um dedo e
+  toque curto pausa/retoma.
 
 Pendências reais (2026-12-27): analyze/test limpos e provas no aparelho
 das frentes acima (inclusive backup grande salvar+restaurar e reteste do

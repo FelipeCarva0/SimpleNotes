@@ -222,7 +222,18 @@ void main() {
       expect(bounds.left, 10);
       expect(bounds.top, 20);
       expect(bounds.width, greaterThan(0));
+      expect(bounds.width, lessThan(200));
       expect(bounds.height, greaterThan(0));
+
+      final long = FolhaTextBox(
+        position: ui.Offset(0, 0),
+        text: 'palavra ' * 80,
+        fontSize: 20,
+        color: 0xFF000000,
+      );
+      final longBounds = textBoxBounds(long);
+      expect(longBounds.width, lessThanOrEqualTo(folhaTextBoxMaxWidth));
+      expect(longBounds.height, greaterThan(bounds.height));
 
       final wrapped = FolhaTextBox(
         position: ui.Offset(0, 0),

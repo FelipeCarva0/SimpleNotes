@@ -878,15 +878,21 @@ A Folha é uma **Anotação dentro da nota** (`MessageType.folha`,
 - Em nota protegida não há faixa de aviso no editor; o rascunho
   continua só em memória (invariante 67).
 - **Caixas de texto** posicionáveis (mover, redimensionar, editar,
-  remover), com tamanho de fonte e cor; **imagens** da galeria (mover,
+  remover), com tamanho de fonte e cor. O campo de edição nasce
+  pequeno e acompanha o texto digitado; na folha, a caixa ocupa só
+  o conteúdo e quebra linha em 480 unidades quando não há largura
+  definida pela alça (largura definida continua valendo). Paleta
+  predefinida do lápis: preto, vermelho, azul, verde, âmbar e
+  branco (com contorno), também no editor de imagem; **imagens** da galeria (mover,
   redimensionar, girar, remover), com o lado maior reduzido ao inserir
   para não inflar o `.folha`. Seleção de elementos, z-order básico e
   desfazer/refazer cobrindo todas as operações.
-- **Borracha com dois modos** (segmented control, só com a borracha
-  ativa): **"Só a parte"** (padrão — corta só o pedaço do traço por onde
-  a borracha passa, dividindo o traço) e **"Tudo"** (apaga o traço
-  inteiro). A borracha só apaga traços de caneta; texto e imagens são
-  excluídos via seleção.
+- **Borracha com dois modos num botão só**: o botão mostra o modo
+  atual (ícone e rótulo) — **"Só a parte"** (padrão — corta só o
+  pedaço do traço por onde a borracha passa, dividindo o traço) ou
+  **"Tudo"** (apaga o traço inteiro); tocar de novo com a borracha
+  ativa alterna o modo, sem botões filhos. A borracha só apaga
+  traços de caneta; texto e imagens são excluídos via seleção.
 - Entrada: **"Criar folha"** na folha de anexos.
 - Rascunho recuperável (`FolhaDraftStore`); em nota protegida o
   rascunho fica **só em memória** e se perde com a morte do processo
@@ -1111,6 +1117,14 @@ dados — é renderização e geometria:
   (`NavigationRail`, Calendário · Notas · Eu), devolvendo a altura à
   tela; com o teclado aberto e pouca altura visível, o trilho achata
   (sem rótulos) e rola, sem estourar.
+- **Área segura lateral**: na horizontal os botões de navegação do
+  Android (e o recorte da câmera) ocupam uma borda lateral, direita
+  ou esquerda conforme o lado do giro. O inset é reservado uma vez
+  na raiz do app (`SafeArea` lateral envolvendo o Navigator em
+  `lib/app.dart`): telas, diálogos e folhas nascem dentro da área
+  segura, nenhum controle ou texto fica atrás dos botões do
+  sistema, e o fundo pinta até a borda. Mídia em foco imersivo
+  esconde as barras, o inset zera e a tela cheia continua inteira.
 - **Calendário**: marcações da data selecionada à **esquerda** e o mês
   à **direita**, os dois lados na altura toda; a lista rola sozinha, o
   mês inteiro cabe sem rolagem (altura de linha calculada) e o botão
@@ -1139,7 +1153,17 @@ dados — é renderização e geometria:
   teto de **4 segundos**, e **morre ao trocar de tela ou de aba**
   (diálogo/folha/menu sobre a mesma tela não matam o aviso). Na
   horizontal, o cartão entra da direita e fica centrado na metade
-  direita, ocupando **27,5% da largura** total.
+  direita, ocupando **27,5% da largura segura** (a largura já sem o
+  inset lateral dos botões de navegação do Android).
+- **Editores na horizontal** (imagem, recorte de vídeo e Folha): as
+  ferramentas alinham num **trilho na borda direita** (76 px, ícone +
+  rótulo, rolagem própria, item fixo no rodapé), o cabeçalho continua
+  no topo e o conteúdo editável ocupa o resto à esquerda, nunca
+  coberto. Opções secundárias (paleta/espessura/corte na imagem;
+  slider duplo e tempos no vídeo, faixa de 240 px; paleta/fundo/
+  espessura e modos da borracha na Folha) abrem numa **faixa junto ao
+  trilho**, fechável. Na vertical, ordem, posição e comportamento são
+  os de sempre.
 - Ícone em todo item de escolha/opção continua valendo (RF28);
   exceções deliberadas: botões de ação de diálogos de confirmação e
   chips de dia da semana.
@@ -1206,6 +1230,17 @@ ZIP) esconde mostrar/compartilhar/excluir, que dependem da anotação.
   Formatos/codecs que o `MediaMuxer` não aceita viram erro claro, sem
   tocar no original. Progresso por percentual na pílula e cancelamento
   best-effort.
+- Nos dois editores, a mídia fica com **borda mínima de 12** em volta
+  da área dela (vertical e horizontal, sem invadir trilho/faixa nem
+  controles) e **dois dedos ampliam** (pinça 1–6×, mesma faixa do
+  visualizador, com pan sem perder a mídia de vista), só de
+  visualização: não altera arquivo, corte nem traços. Na foto, um
+  dedo continua desenhando/arrastando o corte — inclusive ampliado,
+  acertando o mesmo ponto da imagem — e o segundo dedo descarta o
+  traço/arrasto em curso; a ampliação fica ao trocar de ferramenta e
+  volta ao enquadramento ao girar/inverter/cortar/desfazer. No vídeo,
+  ampliado arrastar um dedo navega e o toque curto continua
+  pausando/retomando, sem mudar slider, tempos nem prévia.
 - Salvar edição de imagem/vídeo troca os bytes no mesmo caminho de
   forma atômica e atualiza só `arquivoTamanhoBytes`: `data`,
   `position`, tag, nome e `atualizadoEm` ficam intactos, e as prévias
@@ -2059,6 +2094,8 @@ lib/
 │   ├── search_options_sheet.dart
 │   ├── highlighted_text.dart     # destaque + links clicáveis
 │   ├── landscape_form_dialog.dart # novo em 8.0 — cabeçalho/formulário
+│   ├── editor_tool_rail.dart     # trilho lateral dos editores (horizontal)
+│   ├── editor_media_zoom.dart    # borda mínima + pinça foto/vídeo
 │   ├── top_notices.dart          # novo em 8.0 — avisos no topo
 │   ├── background_loading.dart   # novo em 8.0 — pílula de carregamento
 │   ├── app_state_view.dart

@@ -2,7 +2,7 @@ BÚSSOLA — onde cada comportamento está no código (app em simple_notes/).
 
 ENTRADA E NAVEGAÇÃO
 - Inicialização: lib/main.dart (main).
-- App, tema/idioma aplicados, gates montados: lib/app.dart (EnveloNotesApp).
+- App, tema/idioma aplicados, gates montados, área segura lateral da raiz: lib/app.dart (EnveloNotesApp).
 - Abas e barra principal: lib/screens/main_shell.dart (MainShell).
 - Estados vazios/carregando/erro: lib/widgets/app_state_view.dart (AppStateView).
 - Diálogo de texto genérico: lib/widgets/text_input_dialog.dart (showTextInputDialog).
@@ -132,6 +132,8 @@ AVISOS, CARREGAMENTO E HORIZONTAL
 - Avisos no topo: lib/widgets/top_notices.dart (TopScaffoldMessenger, TopNoticeRouteObserver).
 - Pílula de carregamento de operações pesadas e aviso imediato: lib/widgets/background_loading.dart (BackgroundLoading, BackgroundLoadingTask, BackgroundLoadingOverlay); montagem em lib/app.dart.
 - Formulários/diálogos no horizontal: lib/widgets/landscape_form_dialog.dart (LandscapeFormDialog, StandardDialog, LandscapeFieldPair, landscapeFormAppBar).
+- Trilho lateral de ferramentas dos editores (imagem, vídeo, Folha) na horizontal: lib/widgets/editor_tool_rail.dart (EditorToolRail, EditorRailButton, EditorRailSidePanel).
+- Borda mínima (12) e pinça 1-6x nos editores de foto/vídeo: lib/widgets/editor_media_zoom.dart (EditorMediaZoom, editorMediaMargin); uso em image_editor_screen.dart e video_trim_screen.dart (_zoomController, _canvasArea/_videoArea).
 - Adaptações ao horizontal nas telas: home_screen.dart, chat_screen.dart, calendar_screen.dart, main_shell.dart, file_viewer_screen.dart, settings_screen.dart, tags_screen.dart, search_results_screen.dart, destination_picker_screen.dart, file_editor_screen.dart, folha_editor_screen.dart, image_editor_screen.dart, video_trim_screen.dart, calendar_mark_editor.dart, calendar_settings_screen.dart.
 
 UTILITÁRIOS

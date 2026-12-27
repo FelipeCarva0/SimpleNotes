@@ -272,6 +272,39 @@ void main() {
       expect(find.text('Grossa'), findsNothing);
     });
 
+    testWidgets('borracha alterna o modo no próprio botão', (tester) async {
+      final conversation = await repo.create(titulo: 'Borracha');
+      await pumpEditor(tester, conversation.id);
+
+      expect(find.text('Borracha · Só a parte'), findsOneWidget);
+      await tester.tap(find.text('Borracha · Só a parte'));
+      await _pumpFrames(tester, 2);
+      expect(find.text('Borracha · Só a parte'), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is SegmentedButton), findsNothing);
+
+      await tester.tap(find.text('Borracha · Só a parte'));
+      await _pumpFrames(tester, 2);
+      expect(find.text('Borracha · Tudo'), findsOneWidget);
+
+      await tester.tap(find.text('Borracha · Tudo'));
+      await _pumpFrames(tester, 2);
+      expect(find.text('Borracha · Só a parte'), findsOneWidget);
+    });
+
+    testWidgets('espessura fica acima dos botões do Android', (tester) async {
+      tester.view.padding = const FakeViewPadding(bottom: 48);
+      addTearDown(tester.view.reset);
+      final conversation = await repo.create(titulo: 'Área segura');
+      await pumpEditor(tester, conversation.id);
+
+      final slider = tester.getRect(
+        find.byKey(const Key('folha_width_slider')),
+      );
+      final screenHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      expect(slider.bottom, lessThanOrEqualTo(screenHeight - 48));
+    });
+
     testWidgets('OK solta a seleção sem apagar o item', (tester) async {
       final conversation = await repo.create(titulo: 'Teste');
       await pumpEditor(tester, conversation.id);

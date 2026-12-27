@@ -12,6 +12,8 @@ import '../repositories/conversation_repository.dart';
 import '../storage/media_storage.dart';
 import '../widgets/background_loading.dart';
 import '../widgets/color_wheel.dart';
+import '../widgets/editor_media_zoom.dart';
+import '../widgets/editor_tool_rail.dart';
 import '../widgets/landscape_form_dialog.dart';
 import '../utils/format.dart';
 
@@ -39,6 +41,10 @@ const _maxEditImageBytes = 64 * 1024 * 1024;
 /// Editor de imagem da anotação: girar 90° para os dois lados,
 /// inverter os eixos horizontal/vertical, cortar com retângulo
 /// ajustável e desenhar por cima (cores/espessura da Folha).
+/// A imagem fica com a borda mínima de [editorMediaMargin] em
+/// volta, nas duas orientações, e dois dedos ampliam (pinça
+/// 1–6×, só visualização: desenhar/cortar ampliado acerta o
+/// mesmo ponto da imagem; ver editor_media_zoom.dart).
 ///
 /// Cada transformação é "assada" numa nova imagem em memória
 /// (dart:ui), com os traços desenhados junto; salvar exporta PNG e
@@ -63,7 +69,7 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
     0xFF1565C0,
     0xFF2E7D32,
     0xFFF9A825,
-    0xFF6A1B9A,
+    0xFFFFFFFF, // branco
   ];
   static const _minWidth = 1.0;
   static const _maxWidth = 24.0;
@@ -89,10 +95,30 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
   Rect _crop = const Rect.fromLTWH(0, 0, 1, 1);
   CropHandle? _activeHandle;
   int? _activePointer;
+
+  /// Retângulo do corte antes do arrasto em curso: se o segundo
+  /// dedo virar pinça no meio, o arrasto parcial é desfeito.
+  Rect? _cropBeforeDrag;
+
+  /// Onde a imagem cabe na cena (área dentro da borda mínima),
+  /// centrada e inteira; a ampliação da pinça atua por fora.
   Rect _displayRect = Rect.zero;
+
+  /// Ampliação da pinça (só visualização). Fica ao trocar de
+  /// ferramenta (ampliar para desenhar e cortar no mesmo ponto);
+  /// volta ao enquadramento quando a imagem muda de tamanho ou
+  /// orientação (girar/inverter/cortar/desfazer).
+  final _zoomController = TransformationController();
 
   int _color = _palette.first;
   double _width = 4;
+
+  /// Faixa de opções junto ao trilho na horizontal (cor/espessura
+  /// desenhando, aplicar/cancelar cortando). Abre por padrão para
+  /// as opções estarem à vista como na vertical, e fecha pelo
+  /// botão Cor do trilho ou pelo X da faixa, devolvendo a largura
+  /// para a imagem. Na vertical não é usada.
+  bool _landscapePanelOpen = true;
 
   bool get _pendingCrop =>
       _tool == _ImageTool.crop && _crop != const Rect.fromLTWH(0, 0, 1, 1);
@@ -111,6 +137,7 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
 
   @override
   void dispose() {
+    _zoomController.dispose();
     _base?.dispose();
     for (final snapshot in _undoStack) {
       snapshot.image.dispose();
@@ -285,6 +312,9 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
         _crop = const Rect.fromLTWH(0, 0, 1, 1);
         _busy = false;
       });
+      // Imagem nova (tamanho/orientação): volta ao enquadramento
+      // inteiro em vez de mostrar um pedaço qualquer ampliado.
+      _zoomController.value = Matrix4.identity();
     } catch (e) {
       debugPrint('Erro ao transformar imagem: $e');
       if (!mounted) return;
@@ -308,28 +338,30 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
       _currentStroke = null;
       _crop = const Rect.fromLTWH(0, 0, 1, 1);
     });
+    _zoomController.value = Matrix4.identity();
   }
 
   // ---------------------------------------------------------------
-  // Gestos: desenhar e arrastar o retângulo de corte
+  // Gestos: desenhar e arrastar o retângulo de corte. Um dedo é
+  // da ferramenta; dois dedos são pinça/pan (EditorMediaZoom).
+  // Os pontos chegam em coordenadas da cena (sem a ampliação),
+  // então o normalizado 0..1 vale igual ampliado ou não.
   // ---------------------------------------------------------------
 
-  Offset? _normalizedPoint(Offset local) {
+  Offset? _normalizedPoint(Offset scenePoint) {
     final rect = _displayRect;
     if (rect.isEmpty) return null;
     return Offset(
-      ((local.dx - rect.left) / rect.width).clamp(0.0, 1.0),
-      ((local.dy - rect.top) / rect.height).clamp(0.0, 1.0),
+      ((scenePoint.dx - rect.left) / rect.width).clamp(0.0, 1.0),
+      ((scenePoint.dy - rect.top) / rect.height).clamp(0.0, 1.0),
     );
   }
 
-  void _onPointerDown(PointerDownEvent event) {
+  void _onPointerDown(PointerDownEvent event, Offset scenePoint) {
     if (_activePointer != null || _busy || _saving || _base == null) return;
-    final point = _normalizedPoint(event.localPosition);
+    final point = _normalizedPoint(scenePoint);
     if (point == null) return;
     if (_tool == _ImageTool.crop) {
-      // Alça em pixels da tela: tolerância de toque constante,
-      // independente do tamanho da imagem.
       final rect = _displayRect;
       final cropPx = Rect.fromLTRB(
         _crop.left * rect.width,
@@ -341,33 +373,45 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
         point.dx * rect.width,
         point.dy * rect.height,
       );
-      final handle = cropHandleAt(cropPx, pointPx, 28);
+      // Alça com tolerância constante na tela (28), independente
+      // do tamanho da imagem: ampliado, ela encolhe na cena na
+      // mesma razão, para continuar pegável sem roubar o miolo.
+      final zoom = _zoomController.value.getMaxScaleOnAxis();
+      final handle = cropHandleAt(cropPx, pointPx, 28 / zoom);
       if (handle == null) return;
       _activePointer = event.pointer;
       _activeHandle = handle;
+      _cropBeforeDrag = _crop;
       return;
     }
-    if (!_displayRect.contains(event.localPosition)) return;
+    if (!_displayRect.contains(scenePoint)) return;
     _activePointer = event.pointer;
     setState(() {
       _currentStroke = _Stroke(
         points: [point],
         color: Color(_color),
+        // Fração da largura da imagem na cena: ampliado, o traço
+        // novo sai com a mesma espessura relativa dos já feitos
+        // (e a mesma no arquivo salvo).
         widthFraction: _width / _displayRect.width,
       );
     });
   }
 
-  void _onPointerMove(PointerMoveEvent event) {
+  void _onPointerMove(PointerMoveEvent event, Offset scenePoint) {
     if (event.pointer != _activePointer) return;
-    final point = _normalizedPoint(event.localPosition);
+    final point = _normalizedPoint(scenePoint);
     if (point == null) return;
     if (_tool == _ImageTool.crop) {
       final handle = _activeHandle;
       if (handle == null) return;
+      // Arrasto em pixels da tela -> fração da imagem: divide
+      // também pela ampliação, senão ampliado o corte andaria
+      // mais rápido que o dedo.
+      final zoom = _zoomController.value.getMaxScaleOnAxis();
       final delta = Offset(
-        event.delta.dx / _displayRect.width,
-        event.delta.dy / _displayRect.height,
+        event.delta.dx / zoom / _displayRect.width,
+        event.delta.dy / zoom / _displayRect.height,
       );
       setState(() => _crop = dragCropRect(_crop, handle, delta));
       return;
@@ -378,10 +422,11 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
     setState(() => stroke.points.add(point));
   }
 
-  void _onPointerEnd(PointerEvent event) {
+  void _onPointerEnd(PointerEvent event, Offset _) {
     if (event.pointer != _activePointer) return;
     _activePointer = null;
     _activeHandle = null;
+    _cropBeforeDrag = null;
     final stroke = _currentStroke;
     if (stroke != null) {
       setState(() {
@@ -389,6 +434,21 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
         _currentStroke = null;
       });
     }
+  }
+
+  /// Segundo dedo desceu e virou pinça: o traço em andamento é
+  /// descartado (como na Folha) e o arrasto do corte volta ao
+  /// retângulo de antes dele — nada parcial fica aplicado.
+  void _onTwoFingerStart() {
+    _activePointer = null;
+    _activeHandle = null;
+    final cropBeforeDrag = _cropBeforeDrag;
+    _cropBeforeDrag = null;
+    if (_currentStroke == null && cropBeforeDrag == null) return;
+    setState(() {
+      _currentStroke = null;
+      if (cropBeforeDrag != null) _crop = cropBeforeDrag;
+    });
   }
 
   // ---------------------------------------------------------------
@@ -503,6 +563,32 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// Troca de ferramenta (vertical e trilho da horizontal usam a
+  /// mesma): entrar no corte recomeça o retângulo inteiro e abre
+  /// a faixa da horizontal, onde ficam aplicar/cancelar.
+  void _selectTool(_ImageTool tool) {
+    setState(() {
+      _tool = tool;
+      if (tool == _ImageTool.crop) {
+        _crop = const Rect.fromLTWH(0, 0, 1, 1);
+        _landscapePanelOpen = true;
+      }
+    });
+  }
+
+  void _cancelCrop() => setState(() => _tool = _ImageTool.draw);
+
+  Future<void> _applyCrop() async {
+    if (_crop == const Rect.fromLTWH(0, 0, 1, 1)) {
+      setState(() => _tool = _ImageTool.draw);
+      return;
+    }
+    await _applyTransform(cropNormalized: _crop);
+    if (mounted) {
+      setState(() => _tool = _ImageTool.draw);
+    }
+  }
+
   Future<void> _pickCustomColor() async {
     final picked = await showColorWheelDialog(
       context,
@@ -522,6 +608,12 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    // Horizontal do app: ferramentas no trilho da borda direita
+    // (padrão único dos editores, ver editor_tool_rail.dart) e a
+    // imagem com toda a altura restante. Na vertical, a barra de
+    // baixo de sempre, intacta.
+    final isLandscape = size.width > size.height && size.width >= 560;
     return PopScope(
       canPop: !_dirty && !_saving,
       onPopInvokedWithResult: (didPop, _) {
@@ -555,6 +647,15 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
                   child: Text(_loadError!, textAlign: TextAlign.center),
                 ),
               )
+            : isLandscape
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _canvasArea(context)),
+                  if (_landscapePanelOpen) _landscapePanel(context),
+                  _landscapeRail(context),
+                ],
+              )
             : Column(
                 children: [
                   Expanded(child: _canvasArea(context)),
@@ -565,53 +666,61 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
     );
   }
 
+  /// Área da imagem, nas duas orientações: borda mínima e pinça
+  /// do [EditorMediaZoom] (trilho/faixa/controles ficam fora, a
+  /// borda não invade nenhum deles); dentro, a imagem inteira e
+  /// centrada na cena, sem corte.
   Widget _canvasArea(BuildContext context) {
     final base = _base!;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final avail = Size(constraints.maxWidth, constraints.maxHeight);
-        final scale = math.min(
-          avail.width / base.width,
-          avail.height / base.height,
-        );
-        final size = Size(base.width * scale, base.height * scale);
-        _displayRect = Rect.fromCenter(
-          center: Offset(avail.width / 2, avail.height / 2),
-          width: size.width,
-          height: size.height,
-        );
-        return Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: _onPointerDown,
-          onPointerMove: _onPointerMove,
-          onPointerUp: _onPointerEnd,
-          onPointerCancel: _onPointerEnd,
-          child: CustomPaint(
-            size: avail,
-            painter: _ImageEditorPainter(
-              image: base,
-              displayRect: _displayRect,
-              strokes: _strokes,
-              currentStroke: _currentStroke,
-              crop: _crop,
-              showCrop: _tool == _ImageTool.crop,
-              accent: Theme.of(context).colorScheme.primary,
-              paintStroke: _paintStroke,
+    return EditorMediaZoom(
+      controller: _zoomController,
+      mediaRectFor: (_) => _displayRect.isEmpty ? null : _displayRect,
+      onPointerDown: _onPointerDown,
+      onPointerMove: _onPointerMove,
+      onPointerUp: _onPointerEnd,
+      onPointerCancel: _onPointerEnd,
+      onTwoFingerStart: _onTwoFingerStart,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final avail = Size(constraints.maxWidth, constraints.maxHeight);
+          final scale = math.min(
+            avail.width / base.width,
+            avail.height / base.height,
+          );
+          final size = Size(base.width * scale, base.height * scale);
+          _displayRect = Rect.fromCenter(
+            center: Offset(avail.width / 2, avail.height / 2),
+            width: size.width,
+            height: size.height,
+          );
+          // O pintor ouve a ampliação só para as alças/grade do
+          // corte manterem o tamanho na tela ampliado; imagem e
+          // traços escalam junto, como devem.
+          return AnimatedBuilder(
+            animation: _zoomController,
+            builder: (context, _) => CustomPaint(
+              size: avail,
+              painter: _ImageEditorPainter(
+                image: base,
+                displayRect: _displayRect,
+                strokes: _strokes,
+                currentStroke: _currentStroke,
+                crop: _crop,
+                showCrop: _tool == _ImageTool.crop,
+                accent: Theme.of(context).colorScheme.primary,
+                paintStroke: _paintStroke,
+                zoom: _zoomController.value.getMaxScaleOnAxis(),
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
   Widget _toolButton(IconData icon, String label, _ImageTool tool) {
     final selected = _tool == tool;
-    void onPressed() => setState(() {
-      _tool = tool;
-      if (tool == _ImageTool.crop) {
-        _crop = const Rect.fromLTWH(0, 0, 1, 1);
-      }
-    });
+    void onPressed() => _selectTool(tool);
     final labelWidget = Text(
       label,
       style: selected ? const TextStyle(fontWeight: FontWeight.bold) : null,
@@ -629,6 +738,296 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
               icon: Icon(icon),
               label: labelWidget,
             ),
+    );
+  }
+
+  /// Ponto de cor da paleta (vertical e faixa da horizontal):
+  /// [visual] é o círculo desenhado, [target] o alvo de toque
+  /// ao redor dele quando maior.
+  Widget _colorChoice(
+    int color,
+    ColorScheme scheme, {
+    double visual = 28,
+    double? target,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _color = color),
+      child: SizedBox(
+        width: target ?? visual,
+        height: target ?? visual,
+        child: Center(
+          child: Container(
+            width: visual,
+            height: visual,
+            decoration: BoxDecoration(
+              color: Color(color),
+              shape: BoxShape.circle,
+              border: _color == color
+                  ? Border.all(color: scheme.primary, width: 3)
+                  : Border.all(
+                      color: color == 0xFFFFFFFF
+                          ? scheme.outline
+                          : scheme.outlineVariant,
+                      width: color == 0xFFFFFFFF ? 1.5 : 1,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Ponto da cor personalizada: arco-íris, ou a cor escolhida
+  /// com ✓ quando ela não está na paleta. Abre a roda de cores.
+  Widget _customColorChoice(
+    ColorScheme scheme, {
+    double visual = 28,
+    double? target,
+    double iconSize = 16,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _pickCustomColor,
+      child: SizedBox(
+        width: target ?? visual,
+        height: target ?? visual,
+        child: Center(
+          child: Container(
+            width: visual,
+            height: visual,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: _isCustomColor
+                  ? null
+                  : const SweepGradient(
+                      colors: [
+                        Color(0xFFFF0000),
+                        Color(0xFFFFFF00),
+                        Color(0xFF00FF00),
+                        Color(0xFF00FFFF),
+                        Color(0xFF0000FF),
+                        Color(0xFFFF00FF),
+                        Color(0xFFFF0000),
+                      ],
+                    ),
+              color: _isCustomColor ? Color(_color) : null,
+              border: _isCustomColor
+                  ? Border.all(color: scheme.primary, width: 3)
+                  : Border.all(color: scheme.outlineVariant),
+            ),
+            child: Icon(
+              _isCustomColor ? Icons.check : Icons.palette_outlined,
+              size: iconSize,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Trilho da horizontal: as mesmas ferramentas, na mesma ordem
+  /// da barra da vertical, com rótulo curto sob o ícone (o nome
+  /// completo fica no tooltip). No fim, o botão Cor abre/fecha a
+  /// faixa de opções; cortando ele desabilita, porque a faixa
+  /// está com aplicar/cancelar e não fecha até sair do corte.
+  Widget _landscapeRail(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final inCrop = _tool == _ImageTool.crop;
+    final transformEnabled = !_busy && !_saving && !inCrop;
+    return EditorToolRail(
+      // Fixo no fim do trilho, fora da rolagem: abrir/fechar a
+      // faixa continua à vista mesmo com as ferramentas rolando.
+      footer: EditorRailButton(
+        icon: Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: Color(_color),
+            shape: BoxShape.circle,
+            border: Border.all(color: scheme.outline),
+          ),
+        ),
+        label: tr('Cor'),
+        tooltip: '${tr('Cor')} · ${tr('Espessura')}',
+        selected: _landscapePanelOpen && !inCrop,
+        onPressed: inCrop
+            ? null
+            : () => setState(
+                () => _landscapePanelOpen = !_landscapePanelOpen,
+              ),
+      ),
+      children: [
+        EditorRailButton(
+          icon: const Icon(Icons.draw_outlined),
+          label: tr('Desenhar'),
+          selected: _tool == _ImageTool.draw,
+          onPressed: () => _selectTool(_ImageTool.draw),
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.crop),
+          label: tr('Cortar'),
+          selected: inCrop,
+          onPressed: () => _selectTool(_ImageTool.crop),
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.undo),
+          label: tr('Desfazer'),
+          onPressed: _canUndo ? _undo : null,
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.rotate_left),
+          label: tr('Esq.'),
+          tooltip: tr('Girar para a esquerda'),
+          onPressed: transformEnabled
+              ? () => _applyTransform(quarterTurns: -1)
+              : null,
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.rotate_right),
+          label: tr('Dir.'),
+          tooltip: tr('Girar para a direita'),
+          onPressed: transformEnabled
+              ? () => _applyTransform(quarterTurns: 1)
+              : null,
+        ),
+        EditorRailButton(
+          icon: const Icon(Icons.flip),
+          label: tr('Horiz.'),
+          tooltip: tr('Inverter horizontal'),
+          onPressed: transformEnabled
+              ? () => _applyTransform(flipHorizontal: true)
+              : null,
+        ),
+        EditorRailButton(
+          icon: const RotatedBox(quarterTurns: 1, child: Icon(Icons.flip)),
+          label: tr('Vert.'),
+          tooltip: tr('Inverter vertical'),
+          onPressed: transformEnabled
+              ? () => _applyTransform(flipVertical: true)
+              : null,
+        ),
+      ],
+    );
+  }
+
+  /// Faixa de opções junto ao trilho na horizontal: desenhando,
+  /// paleta + cor personalizada (roda de cores) + espessura;
+  /// cortando, aplicar/cancelar o corte. A nota do PNG fica no
+  /// fim da faixa, como na barra da vertical.
+  Widget _landscapePanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final inCrop = _tool == _ImageTool.crop;
+    final note = Text(
+      tr('Ao salvar, a imagem é gravada em PNG no mesmo arquivo.'),
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: scheme.onSurfaceVariant,
+      ),
+    );
+    return EditorRailSidePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (inCrop) ...[
+            Text(
+              tr('Cortar'),
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _busy ? null : _applyCrop,
+              icon: const Icon(Icons.check),
+              label: Text(tr('Aplicar corte'), textAlign: TextAlign.center),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: _busy ? null : _cancelCrop,
+              icon: const Icon(Icons.close),
+              label: Text(tr('Cancelar'), textAlign: TextAlign.center),
+            ),
+          ] else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr('Cor'),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: tr('Fechar'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () =>
+                      setState(() => _landscapePanelOpen = false),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final c in _palette)
+                  _colorChoice(c, scheme, visual: 32, target: 36),
+                Tooltip(
+                  message: tr('Cor personalizada'),
+                  child: _customColorChoice(
+                    scheme,
+                    visual: 32,
+                    target: 36,
+                    iconSize: 18,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Icon(Icons.line_weight, size: 20),
+                const SizedBox(width: 6),
+                Expanded(child: Text(tr('Espessura'))),
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Center(
+                    child: Container(
+                      width: _width.clamp(2.0, 26.0),
+                      height: _width.clamp(2.0, 26.0),
+                      decoration: BoxDecoration(
+                        color: Color(_color),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 36,
+                  child: Text(
+                    _width.toStringAsFixed(1).replaceAll('.', ','),
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+              ],
+            ),
+            Slider(
+              value: _width,
+              min: _minWidth,
+              max: _maxWidth,
+              label: _width.toStringAsFixed(1).replaceAll('.', ','),
+              onChanged: (value) => setState(() => _width = value),
+            ),
+          ],
+          const SizedBox(height: 12),
+          note,
+        ],
+      ),
     );
   }
 
@@ -696,26 +1095,13 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     TextButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : () => setState(() => _tool = _ImageTool.draw),
+                      onPressed: _busy ? null : _cancelCrop,
                       icon: const Icon(Icons.close),
                       label: Text(tr('Cancelar')),
                     ),
                     const SizedBox(width: 12),
                     FilledButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : () async {
-                              if (_crop == const Rect.fromLTWH(0, 0, 1, 1)) {
-                                setState(() => _tool = _ImageTool.draw);
-                                return;
-                              }
-                              await _applyTransform(cropNormalized: _crop);
-                              if (mounted) {
-                                setState(() => _tool = _ImageTool.draw);
-                              }
-                            },
+                      onPressed: _busy ? null : _applyCrop,
                       icon: const Icon(Icons.check),
                       label: Text(tr('Aplicar corte')),
                     ),
@@ -732,57 +1118,11 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
                     for (final c in _palette)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: GestureDetector(
-                          onTap: () => setState(() => _color = c),
-                          child: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: Color(c),
-                              shape: BoxShape.circle,
-                              border: _color == c
-                                  ? Border.all(color: scheme.primary, width: 3)
-                                  : Border.all(color: scheme.outlineVariant),
-                            ),
-                          ),
-                        ),
+                        child: _colorChoice(c, scheme),
                       ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: GestureDetector(
-                        onTap: _pickCustomColor,
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: _isCustomColor
-                                ? null
-                                : const SweepGradient(
-                                    colors: [
-                                      Color(0xFFFF0000),
-                                      Color(0xFFFFFF00),
-                                      Color(0xFF00FF00),
-                                      Color(0xFF00FFFF),
-                                      Color(0xFF0000FF),
-                                      Color(0xFFFF00FF),
-                                      Color(0xFFFF0000),
-                                    ],
-                                  ),
-                            color: _isCustomColor ? Color(_color) : null,
-                            border: _isCustomColor
-                                ? Border.all(color: scheme.primary, width: 3)
-                                : Border.all(color: scheme.outlineVariant),
-                          ),
-                          child: Icon(
-                            _isCustomColor
-                                ? Icons.check
-                                : Icons.palette_outlined,
-                            size: 16,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
+                      child: _customColorChoice(scheme),
                     ),
                   ],
                 ),
@@ -848,6 +1188,10 @@ class _ImageEditorPainter extends CustomPainter {
   final Rect crop;
   final bool showCrop;
   final Color accent;
+
+  /// Ampliação atual da pinça: alças e grade do corte dividem
+  /// por ela para não crescerem na tela junto com a imagem.
+  final double zoom;
   final void Function(
     Canvas canvas,
     _Stroke stroke,
@@ -865,6 +1209,7 @@ class _ImageEditorPainter extends CustomPainter {
     required this.showCrop,
     required this.accent,
     required this.paintStroke,
+    required this.zoom,
   });
 
   @override
@@ -920,7 +1265,7 @@ class _ImageEditorPainter extends CustomPainter {
     // Grade de terços dentro do corte.
     final gridPaint = Paint()
       ..color = const Color(0x66FFFFFF)
-      ..strokeWidth = 1;
+      ..strokeWidth = 1 / zoom;
     for (var i = 1; i < 3; i++) {
       final x = cropRect.left + cropRect.width * i / 3;
       final y = cropRect.top + cropRect.height * i / 3;
@@ -940,14 +1285,14 @@ class _ImageEditorPainter extends CustomPainter {
       Paint()
         ..color = accent
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
+        ..strokeWidth = 2 / zoom,
     );
     // Alças nos cantos e meios das bordas.
     final handleFill = Paint()..color = accent;
     final handleStroke = Paint()
       ..color = const Color(0xFFFFFFFF)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.5 / zoom;
     final centers = [
       cropRect.topLeft,
       cropRect.topCenter,
@@ -959,8 +1304,8 @@ class _ImageEditorPainter extends CustomPainter {
       cropRect.bottomRight,
     ];
     for (final center in centers) {
-      canvas.drawCircle(center, 7, handleFill);
-      canvas.drawCircle(center, 7, handleStroke);
+      canvas.drawCircle(center, 7 / zoom, handleFill);
+      canvas.drawCircle(center, 7 / zoom, handleStroke);
     }
   }
 

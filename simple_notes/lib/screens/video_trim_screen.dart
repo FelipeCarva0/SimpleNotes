@@ -17,6 +17,8 @@ import '../services/video_trim_service.dart';
 import '../storage/media_storage.dart';
 import '../utils/format.dart';
 import '../widgets/background_loading.dart';
+import '../widgets/editor_media_zoom.dart';
+import '../widgets/editor_tool_rail.dart';
 import '../widgets/landscape_form_dialog.dart';
 
 /// Recorte de vídeo da anotação: só início/fim, com prévia do trecho.
@@ -30,6 +32,12 @@ import '../widgets/landscape_form_dialog.dart';
 /// duração que o arquivo salvo realmente terá (não a do trecho
 /// escolhido). A saída é MP4 no mesmo caminho/nome — formato sem
 /// suporte falha com erro claro e o original fica intacto.
+///
+/// O vídeo fica com a borda mínima de [editorMediaMargin] em
+/// volta, nas duas orientações, e dois dedos ampliam (pinça
+/// 1–6×, só visualização; ver editor_media_zoom.dart): ampliado,
+/// arrastar um dedo navega e o toque curto continua
+/// pausando/retomando; slider, tempos e prévia não mudam.
 class VideoTrimScreen extends ConsumerStatefulWidget {
   final Message message;
   const VideoTrimScreen({super.key, required this.message});
@@ -52,6 +60,14 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
   bool _saving = false;
   double _progress = 0;
   bool _previewing = false;
+
+  // Faixa de opções da horizontal (slider/tempos) aberta; fechar
+  // devolve a largura dela ao vídeo, restando só o trilho.
+  bool _landscapePanelOpen = true;
+
+  /// Ampliação da pinça (só visualização): fica ao mexer no
+  /// trecho e ao abrir/fechar a faixa; sair da tela descarta.
+  final _zoomController = TransformationController();
 
   // Plano real do recorte (início no quadro-chave + duração do
   // arquivo salvo), sondado no nativo a cada mudança de trecho.
@@ -77,6 +93,7 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
     WidgetsBinding.instance.removeObserver(this);
     _controller?.removeListener(_onPlayerChanged);
     _controller?.dispose();
+    _zoomController.dispose();
     super.dispose();
   }
 
@@ -216,6 +233,10 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
       _saving = true;
       _progress = 0;
       _previewing = false;
+      // Progresso e cancelar o recorte moram na faixa da
+      // horizontal: ela abre para salvar e não fecha até terminar
+      // (na vertical, sem efeito).
+      _landscapePanelOpen = true;
     });
 
     File? output;
@@ -368,16 +389,18 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
                   final isLandscape =
                       constraints.maxWidth > constraints.maxHeight &&
                       constraints.maxWidth >= 560;
+                  // Horizontal: padrão único dos editores (ver
+                  // editor_tool_rail.dart) — vídeo com todo o resto
+                  // à esquerda, faixa de recorte fechável junto ao
+                  // trilho de ferramentas na borda direita. Na
+                  // vertical, os controles de baixo de sempre.
                   if (isLandscape) {
                     return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(child: _videoArea(context)),
-                        SizedBox(
-                          width: 340,
-                          child: SingleChildScrollView(
-                            child: _controls(context),
-                          ),
-                        ),
+                        if (_landscapePanelOpen) _landscapePanel(context),
+                        _landscapeRail(context),
                       ],
                     );
                   }
@@ -393,17 +416,281 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
     );
   }
 
+  /// Área do vídeo, nas duas orientações: borda mínima e pinça
+  /// do [EditorMediaZoom] (trilho/faixa/controles ficam fora, a
+  /// borda não invade nenhum deles); dentro, o vídeo inteiro e
+  /// centrado na cena, sem corte. Toque curto pausa/retoma como
+  /// antes; ampliado, arrastar um dedo navega sem pausar.
   Widget _videoArea(BuildContext context) {
     final controller = _controller!;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final aspectRatio = controller.value.aspectRatio;
+    return EditorMediaZoom(
+      controller: _zoomController,
+      panWithOneFingerWhenZoomed: true,
       onTap: _togglePlay,
+      mediaRectFor: (sceneSize) {
+        if (aspectRatio <= 0 || sceneSize.isEmpty) return null;
+        var width = sceneSize.width;
+        var height = width / aspectRatio;
+        if (height > sceneSize.height) {
+          height = sceneSize.height;
+          width = height * aspectRatio;
+        }
+        return Rect.fromCenter(
+          center: Offset(sceneSize.width / 2, sceneSize.height / 2),
+          width: width,
+          height: height,
+        );
+      },
       child: Center(
         child: AspectRatio(
-          aspectRatio: controller.value.aspectRatio,
+          aspectRatio: aspectRatio,
           child: VideoPlayer(controller),
         ),
       ),
+    );
+  }
+
+  /// Trilho da horizontal: prévia do trecho e os passos de ±1s do
+  /// início/fim (os mesmos ajustes das linhas da vertical), com
+  /// rótulo curto sob o ícone e o nome completo no tooltip. No
+  /// fim, fixo fora da rolagem, o botão Cortar abre/fecha a faixa
+  /// do slider; salvando ele desabilita, porque a faixa está com
+  /// o progresso/cancelar e não fecha até o recorte terminar.
+  Widget _landscapeRail(BuildContext context) {
+    final controller = _controller!;
+    final range = _range!;
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) => EditorToolRail(
+        footer: EditorRailButton(
+          icon: const Icon(Icons.content_cut),
+          label: tr('Cortar'),
+          selected: _landscapePanelOpen,
+          onPressed: _saving
+              ? null
+              : () => setState(
+                  () => _landscapePanelOpen = !_landscapePanelOpen,
+                ),
+        ),
+        children: [
+          EditorRailButton(
+            icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
+            label: tr('Trecho'),
+            tooltip: tr('Pré-visualizar trecho'),
+            selected: value.isPlaying,
+            onPressed: _saving
+                ? null
+                : value.isPlaying
+                ? _togglePlay
+                : _preview,
+          ),
+          const EditorRailDivider(),
+          EditorRailButton(
+            icon: const Icon(Icons.remove_circle_outline),
+            label: '${tr('Início')} −1s',
+            tooltip: '${tr('Início')} · ${tr('Um segundo antes')}',
+            onPressed: _saving
+                ? null
+                : () => _setRange(
+                    range.withStart(
+                      range.start - const Duration(seconds: 1),
+                    ),
+                    seekToStart: true,
+                  ),
+          ),
+          EditorRailButton(
+            icon: const Icon(Icons.add_circle_outline),
+            label: '${tr('Início')} +1s',
+            tooltip: '${tr('Início')} · ${tr('Um segundo depois')}',
+            onPressed: _saving
+                ? null
+                : () => _setRange(
+                    range.withStart(
+                      range.start + const Duration(seconds: 1),
+                    ),
+                    seekToStart: true,
+                  ),
+          ),
+          EditorRailButton(
+            icon: const Icon(Icons.remove_circle_outline),
+            label: '${tr('Fim')} −1s',
+            tooltip: '${tr('Fim')} · ${tr('Um segundo antes')}',
+            onPressed: _saving
+                ? null
+                : () => _setRange(
+                    range.withEnd(range.end - const Duration(seconds: 1)),
+                    seekToStart: false,
+                  ),
+          ),
+          EditorRailButton(
+            icon: const Icon(Icons.add_circle_outline),
+            label: '${tr('Fim')} +1s',
+            tooltip: '${tr('Fim')} · ${tr('Um segundo depois')}',
+            onPressed: _saving
+                ? null
+                : () => _setRange(
+                    range.withEnd(range.end + const Duration(seconds: 1)),
+                    seekToStart: false,
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Faixa de recorte junto ao trilho na horizontal: posição,
+  /// slider duplo, tempos de início/fim, duração do trecho,
+  /// início real e a nota do quadro-chave — empilhados, com
+  /// rolagem própria para altura curta/fonte grande.
+  ///
+  /// Largura 240 (acima dos 184 do padrão): o slider duplo é
+  /// horizontal de propósito — vertical inverteria a leitura do
+  /// tempo e os rótulos mm:ss — e precisa de pista larga para os
+  /// dois polegares não se atropelarem com o dedo; 240 deixa
+  /// 216 de pista e ainda é menos que os 340 que os controles
+  /// ocupavam antes na horizontal, e fechar a faixa devolve
+  /// tudo ao vídeo, restando só o trilho de 76.
+  Widget _landscapePanel(BuildContext context) {
+    final controller = _controller!;
+    final range = _range!;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return EditorRailSidePanel(
+      width: 240,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('Cortar'),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: tr('Fechar'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _saving
+                    ? null
+                    : () => setState(() => _landscapePanelOpen = false),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          _positionRow(controller, range.duration),
+          _rangeSlider(range),
+          _timeRow(tr('Início'), range.start),
+          _timeRow(tr('Fim'), range.end),
+          const SizedBox(height: 8),
+          Text(
+            '${tr('Trecho')}: '
+            '${formatDuration(_plan?.expectedLength ?? range.length)}',
+            style: theme.textTheme.bodyMedium,
+          ),
+          if (_plan != null && _plan!.actualStart != range.start) ...[
+            const SizedBox(height: 2),
+            Text(
+              '${tr('Início real (quadro-chave)')}: '
+              '${formatDuration(_plan!.actualStart)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (_saving) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(value: _progress),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _cancelTrim,
+              icon: const Icon(Icons.close),
+              label: Text(
+                tr('Cancelar recorte'),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Text(
+            tr(
+              'O corte começa no quadro-chave anterior ao início '
+              'escolhido, sem re-encodar; a duração do trecho acima '
+              'já é a do arquivo salvo, um MP4 no mesmo arquivo.',
+            ),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Linha "rótulo .... mm:ss" da faixa da horizontal.
+  Widget _timeRow(String label, Duration value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label)),
+          Text(
+            formatDuration(value),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Posição atual / duração total, nas duas orientações.
+  Widget _positionRow(VideoPlayerController controller, Duration duration) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) => Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(formatDuration(value.position)),
+          Text(formatDuration(duration)),
+        ],
+      ),
+    );
+  }
+
+  /// Slider duplo início/fim, nas duas orientações: arrastar uma
+  /// ponta busca o quadro dela e agenda a sondagem do plano real.
+  Widget _rangeSlider(TrimRange range) {
+    final duration = range.duration;
+    return RangeSlider(
+      values: RangeValues(
+        range.start.inMilliseconds.toDouble(),
+        range.end.inMilliseconds.toDouble(),
+      ),
+      min: 0,
+      max: duration.inMilliseconds.toDouble().clamp(1, double.infinity),
+      labels: RangeLabels(
+        formatDuration(range.start),
+        formatDuration(range.end),
+      ),
+      onChanged: _saving
+          ? null
+          : (values) {
+              final newStart = Duration(milliseconds: values.start.round());
+              final newEnd = Duration(milliseconds: values.end.round());
+              final startMoved = newStart != range.start;
+              _setRange(
+                TrimRange.clamped(
+                  start: newStart,
+                  end: newEnd,
+                  duration: duration,
+                ),
+                seekToStart: startMoved,
+              );
+            },
     );
   }
 
@@ -450,47 +737,8 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ValueListenableBuilder<VideoPlayerValue>(
-              valueListenable: controller,
-              builder: (context, value, _) => Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(formatDuration(value.position)),
-                  Text(formatDuration(duration)),
-                ],
-              ),
-            ),
-            RangeSlider(
-              values: RangeValues(
-                range.start.inMilliseconds.toDouble(),
-                range.end.inMilliseconds.toDouble(),
-              ),
-              min: 0,
-              max: duration.inMilliseconds.toDouble().clamp(1, double.infinity),
-              labels: RangeLabels(
-                formatDuration(range.start),
-                formatDuration(range.end),
-              ),
-              onChanged: _saving
-                  ? null
-                  : (values) {
-                      final newStart = Duration(
-                        milliseconds: values.start.round(),
-                      );
-                      final newEnd = Duration(
-                        milliseconds: values.end.round(),
-                      );
-                      final startMoved = newStart != range.start;
-                      _setRange(
-                        TrimRange.clamped(
-                          start: newStart,
-                          end: newEnd,
-                          duration: duration,
-                        ),
-                        seekToStart: startMoved,
-                      );
-                    },
-            ),
+            _positionRow(controller, duration),
+            _rangeSlider(range),
             _stepRow(
               label: tr('Início'),
               value: range.start,

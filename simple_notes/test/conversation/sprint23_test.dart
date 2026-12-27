@@ -649,7 +649,7 @@ void main() {
 
       expect(find.text('Nova folha'), findsOneWidget);
       expect(find.text('Desenhar'), findsOneWidget);
-      expect(find.text('Borracha'), findsOneWidget);
+      expect(find.text('Borracha · Só a parte'), findsOneWidget);
       expect(find.text('Mover'), findsOneWidget);
       expect(find.byTooltip('Desfazer'), findsOneWidget);
       expect(find.byTooltip('Refazer'), findsOneWidget);
