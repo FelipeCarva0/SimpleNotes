@@ -13,9 +13,11 @@ import 'tag_repository.dart';
 import '../folha/folha_draft_store.dart';
 import '../services/edit_draft_store.dart';
 import '../utils/envelope_tree.dart';
+import '../utils/format.dart';
 import '../folha/folha_document.dart' show folhaMimeType;
 import '../utils/file_kind.dart' show createdTextDocumentMimeType;
 import '../l10n/translations.dart';
+import '../media/media_cache.dart';
 import '../widgets/background_loading.dart';
 
 class _DecryptedFields {
@@ -51,11 +53,15 @@ class ConversationRepository {
   void lockConversation(String conversationId) {
     _unlockedKeys.remove(conversationId);
     _plaintextCache.removeWhere((_, _) => true);
+    // Rascunho de edição decifrado é conteúdo da nota: sai da
+    // memória junto com a chave (o arquivo cifrado fica em disco).
+    EditDraftStore.clearAnnotationMemory(conversationId);
   }
 
   void lockAll() {
     _unlockedKeys.clear();
     _plaintextCache.clear();
+    EditDraftStore.clearAnnotationMemory();
   }
 
   ConversationRepository(this.db, this.storage);
@@ -330,6 +336,7 @@ class ConversationRepository {
     Map<String, String> markReminderIds = const {},
     required Map<String, File> extractedMedia,
     required void Function(int current, int total)? onProgress,
+    void Function(int bytesDone, int bytesTotal)? onByteProgress,
   }) async {
     final oldConversationId = conversation['id'] as String;
     final newConversationId = conversationIds[oldConversationId] ?? _uuid.v4();
@@ -352,6 +359,19 @@ class ConversationRepository {
           .where((raw) => raw['arquivoZipName'] is String)
           .length;
       var copiedCount = 0;
+      // Bytes acumulados da movimentação: rename no mesmo volume é
+      // instantâneo e não emite nada; cópia entre volumes de um
+      // arquivo gigante avança por bytes em vez de travar a
+      // contagem.
+      var movedBytes = 0;
+      var totalMoveBytes = 0;
+      for (final raw in messages) {
+        final zipName = raw['arquivoZipName'] as String?;
+        final source = zipName == null ? null : extractedMedia[zipName];
+        if (source != null && await source.exists()) {
+          totalMoveBytes += await source.length();
+        }
+      }
       for (final raw in messages) {
         final messageId = raw['id'] as String;
         final zipName = raw['arquivoZipName'] as String?;
@@ -363,7 +383,15 @@ class ConversationRepository {
         final source = extractedMedia[zipName];
         if (source != null && await source.exists()) {
           // Mídia extraída é temporária do app: move, sem segunda cópia.
-          final stored = await storage.moveFile(source, newConversationId);
+          final baseBytes = movedBytes;
+          final stored = await storage.moveFile(
+            source,
+            newConversationId,
+            onCopyProgress: (done, _) =>
+                onByteProgress?.call(baseBytes + done, totalMoveBytes),
+          );
+          movedBytes += stored.sizeBytes;
+          onByteProgress?.call(movedBytes, totalMoveBytes);
           copiedPaths.add(stored.relativePath);
           messageFiles[messageId] = stored;
         }
@@ -1096,6 +1124,8 @@ class ConversationRepository {
     bool Function()? isCancelled,
     String? envelopeId,
     void Function(int done)? onProgress,
+    void Function(double fraction, String? progressText)?
+    onFractionProgress,
     bool nestedLoading = false,
   }) {
     final hasFiles = items.any(
@@ -1110,6 +1140,7 @@ class ConversationRepository {
         envelopeId: envelopeId,
         loadingTask: task,
         onProgress: onProgress,
+        onFractionProgress: onFractionProgress,
       ),
       total: items.length,
       nested: nestedLoading,
@@ -1123,6 +1154,8 @@ class ConversationRepository {
     String? envelopeId,
     BackgroundLoadingTask? loadingTask,
     void Function(int done)? onProgress,
+    void Function(double fraction, String? progressText)?
+    onFractionProgress,
   }) async {
     if (items.isEmpty) return const [];
 
@@ -1239,9 +1272,34 @@ class ConversationRepository {
         // Não-texto: copia (ou move, se temporário do app) + cifra.
         // No move, um rollback posterior apaga o destino e a origem
         // temporária já não existe — ela era descartável por definição.
+        // Progresso por bytes dentro do arquivo: a fração do lote
+        // avança durante a cópia de um arquivo gigante (não só ao
+        // concluir o item) e, no arquivo único, a pílula mostra
+        // "X GB de Y GB". No move por rename não há cópia e nenhum
+        // evento é emitido — a conclusão do item avança a barra.
+        void copyProgress(int done, int total) {
+          if (total <= 0) return;
+          final fraction = (i + done / total) / items.length;
+          final text = items.length == 1
+              ? '${formatBytes(done)} ${tr('de')} ${formatBytes(total)}'
+              : null;
+          loadingTask?.update(fraction: fraction, progressText: text);
+          onFractionProgress?.call(fraction, text);
+        }
+
         final stored = item.arquivoTemporario
-            ? await storage.moveFile(item.arquivo!, conversationId)
-            : await storage.saveFile(item.arquivo!, conversationId);
+            ? await storage.moveFile(
+                item.arquivo!,
+                conversationId,
+                onCopyProgress: copyProgress,
+                isCancelled: isCancelled,
+              )
+            : await storage.saveFile(
+                item.arquivo!,
+                conversationId,
+                onCopyProgress: copyProgress,
+                isCancelled: isCancelled,
+              );
         copiedPaths.add(stored.relativePath);
 
         final nomeExibicao = item.nomeExibicao ?? item.nomeOriginal!;
@@ -1276,6 +1334,15 @@ class ConversationRepository {
         loadingTask?.update(current: i + 1, total: items.length);
         onProgress?.call(i + 1);
       }
+    } on MediaCopyCancelled {
+      // Cancelado no meio da cópia de um arquivo gigante: mesmo
+      // desfecho do cancelamento entre itens — nada entra, o
+      // parcial já foi apagado pelo storage e o resto do lote é
+      // desfeito aqui.
+      for (final p in copiedPaths) {
+        await storage.delete(p);
+      }
+      return const [];
     } catch (_) {
       // Rollback da fase 1: apaga tudo o que copiou.
       for (final p in copiedPaths) {
@@ -1552,6 +1619,15 @@ class ConversationRepository {
         nestedLoading: true,
         onProgress: (done) =>
             loadingTask?.update(current: base + done, total: ids.length),
+        // Sem isto a fração por bytes ficava na tarefa aninhada
+        // (invisível) e a pílula congelava na contagem durante a
+        // cópia de um arquivo gigante.
+        onFractionProgress: (fraction, text) => loadingTask?.update(
+          fraction: ids.isEmpty
+              ? null
+              : (base + fraction * chunk.length) / ids.length,
+          progressText: ids.length == 1 ? text : null,
+        ),
       );
       createdIds.addAll(created);
     }
@@ -1717,6 +1793,45 @@ class ConversationRepository {
     await (db.update(db.messages)..where((m) => m.id.equals(messageId))).write(
       MessagesCompanion(arquivoTamanhoBytes: Value(size)),
     );
+    await _invalidateAttachmentCache(path);
+  }
+
+  /// Substitui o arquivo de um anexo pelo conteúdo de [file] (ex.:
+  /// vídeo recortado), sem passar os bytes pela memória. Mesma regra
+  /// de [updateAttachmentContent]: só `arquivoTamanhoBytes` muda;
+  /// caminho, nome, `data`, `position` e `tagId` ficam intactos. A
+  /// troca no disco é atômica (temporário + rename) e [file] é
+  /// consumido; se falhar, o arquivo original continua no lugar.
+  Future<void> updateAttachmentFile(String messageId, File file) async {
+    final row = await (db.select(
+      db.messages,
+    )..where((m) => m.id.equals(messageId))).getSingleOrNull();
+    if (row == null) throw StateError('A anotação não existe mais.');
+    final path = row.arquivoPath;
+    if (path == null) throw StateError('A anotação não tem arquivo.');
+
+    final size = await storage.replaceWithFile(path, file);
+
+    await (db.update(db.messages)..where((m) => m.id.equals(messageId))).write(
+      MessagesCompanion(arquivoTamanhoBytes: Value(size)),
+    );
+    await _invalidateAttachmentCache(path);
+  }
+
+  /// O arquivo foi substituído no mesmo caminho (imagem editada,
+  /// vídeo recortado, folha salva): invalida explicitamente as
+  /// prévias do arquivo e da miniatura, para nenhuma tela continuar
+  /// mostrando o conteúdo antigo do cache de imagens — sem depender
+  /// de mtime/tamanho. A miniatura em disco já foi apagada pela
+  /// troca; quem exibe vídeo/folha regenera ao ouvir o aviso.
+  /// Best-effort: falhar aqui não desfaz o salvamento.
+  Future<void> _invalidateAttachmentCache(String path) async {
+    try {
+      await invalidateMediaFile(await storage.resolve(path));
+      await invalidateMediaFile(await storage.thumbnailFileFor(path));
+    } catch (_) {
+      // Prévia pode ficar antiga até reabrir; o arquivo está salvo.
+    }
   }
 
   /// Dos [ids] informados, quais ainda existem (blocos de 500). Usado pela
@@ -2428,7 +2543,9 @@ class ConversationRepository {
     });
 
     // Rascunhos criados enquanto a nota estava aberta estavam em
-    // texto puro no disco: apaga (edição de arquivo e folha).
+    // texto puro no disco: apaga (edição de arquivo, de anotação e
+    // folha). Rascunhos criados já com a nota protegida nascem
+    // cifrados e sobrevivem ao bloqueio.
     final messageIds = await getMessageIds(id, allContainers: true);
     await EditDraftStore.deleteMany(messageIds);
     for (final messageId in messageIds) {
@@ -2545,6 +2662,17 @@ class ConversationRepository {
           ),
         ),
       );
+    });
+
+    // Rascunhos de edição estavam cifrados com a chave: voltam ao
+    // JSON puro, como o resto da nota. O que não decifrar é apagado.
+    await EditDraftStore.transformAnnotationPayloads(id, (stored) async {
+      if (!PasswordCrypto.looksEncrypted(stored)) return stored;
+      try {
+        return await PasswordCrypto.decryptField(stored, key);
+      } catch (_) {
+        return null;
+      }
     });
 
     _unlockedKeys.remove(id);
@@ -2681,6 +2809,21 @@ class ConversationRepository {
       );
     });
 
+    // Rascunhos de edição cifrados com a chave antiga são
+    // re-cifrados com a nova (um payload em texto puro, que não
+    // deveria existir em nota protegida, é cifrado agora). O que
+    // não decifrar com a chave antiga é apagado.
+    await EditDraftStore.transformAnnotationPayloads(id, (stored) async {
+      try {
+        final plain = PasswordCrypto.looksEncrypted(stored)
+            ? await PasswordCrypto.decryptField(stored, oldKey)
+            : stored;
+        return await PasswordCrypto.encryptField(plain, newKey);
+      } catch (_) {
+        return null;
+      }
+    });
+
     // Mantém a sessão desbloqueada com a nova chave.
     _unlockedKeys[id] = newKey;
   }
@@ -2742,6 +2885,53 @@ class ConversationRepository {
   /// provar com a senha (evita pedir de novo).
   List<int>? unlockedKeyOrNull(String conversationId) =>
       _unlockedKeys[conversationId];
+
+  /// Forma de armazenamento do rascunho de edição de uma anotação
+  /// (JSON de `AnnotationEditDraft`): nota comum devolve o próprio
+  /// texto; nota protegida devolve o texto cifrado com a chave da
+  /// sessão, como o conteúdo da anotação. Nota protegida SEM chave
+  /// na sessão devolve `null` — quem chama não grava nada em disco
+  /// (nunca texto puro de nota protegida) e mantém o rascunho só em
+  /// memória.
+  ///
+  /// A chave é capturada antes da consulta ao banco: se a nota
+  /// bloquear no meio da gravação (app em segundo plano), o rascunho
+  /// ainda é cifrado com a chave que estava na sessão em vez de se
+  /// perder.
+  Future<String?> encodeEditDraftPayload(
+    String conversationId,
+    String plaintext,
+  ) async {
+    final key = _unlockedKeys[conversationId];
+    final conv = await (db.select(
+      db.conversations,
+    )..where((c) => c.id.equals(conversationId))).getSingleOrNull();
+    if (conv == null || !conv.protegidoPorSenha) return plaintext;
+    if (key == null) return null;
+    return PasswordCrypto.encryptField(plaintext, key);
+  }
+
+  /// Inverso de [encodeEditDraftPayload]. `null` quando o rascunho
+  /// não pode ser lido agora: nota protegida sem chave na sessão,
+  /// payload em texto puro dentro de nota protegida (não deveria
+  /// existir — ativar a senha apaga os rascunhos; ler assim mesmo
+  /// perpetuaria o vazamento) ou payload corrompido/chave errada.
+  Future<String?> decodeEditDraftPayload(
+    String conversationId,
+    String stored,
+  ) async {
+    final key = _unlockedKeys[conversationId];
+    final conv = await (db.select(
+      db.conversations,
+    )..where((c) => c.id.equals(conversationId))).getSingleOrNull();
+    if (conv == null || !conv.protegidoPorSenha) return stored;
+    if (key == null || !PasswordCrypto.looksEncrypted(stored)) return null;
+    try {
+      return await PasswordCrypto.decryptField(stored, key);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Devolve o valor a ser gravado em [field], conforme o estado da nota:
   /// - Nota **não protegida** → devolve [plaintext] como está.

@@ -608,6 +608,12 @@ Uint8List encodeFolhaFile(
 /// para a memória — e a miniatura dispara essa leitura só de exibir a
 /// anotação. Os valores são generosos para qualquer folha real.
 const _maxFolhaFileBytes = 64 * 1024 * 1024;
+
+/// Limite técnico do arquivo `.folha` para abrir/editar/miniatura:
+/// o documento é analisado em memória. Quem lê do disco confere o
+/// tamanho ANTES de ler (stat), para um arquivo gigante renomeado
+/// para `.folha` não ser carregado inteiro só para ser recusado.
+const maxFolhaFileBytes = _maxFolhaFileBytes;
 const _maxFolhaEntries = 512;
 const _maxFolhaManifestBytes = 16 * 1024 * 1024;
 const _maxFolhaImageBytes = 32 * 1024 * 1024;

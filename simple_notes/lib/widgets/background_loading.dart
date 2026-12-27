@@ -21,7 +21,12 @@ import '../l10n/translations.dart';
 /// ```
 ///
 /// Operações instantâneas não piscam: o aviso só aparece se a operação
-/// passar de [showAfter]; ao terminar, some imediatamente.
+/// passar de [showAfter]; ao terminar, some imediatamente. A exceção é
+/// `showImmediately` em `begin`/`run`, para operações em que o usuário
+/// já fez a escolha e a espera sem aviso é o próprio problema (ex.: o
+/// seletor de arquivos fechou e o sistema ainda está copiando um ZIP
+/// gigante para o cache antes de devolver o caminho — sem o aviso
+/// imediato, a tela volta "morta" e parece que nada acontece).
 class BackgroundLoading {
   BackgroundLoading._();
 
@@ -40,8 +45,14 @@ class BackgroundLoading {
     Future<T> Function(BackgroundLoadingTask task) action, {
     int? total,
     bool nested = false,
+    bool showImmediately = false,
   }) async {
-    final task = begin(label, total: total, nested: nested);
+    final task = begin(
+      label,
+      total: total,
+      nested: nested,
+      showImmediately: showImmediately,
+    );
     try {
       return await action(task);
     } finally {
@@ -58,12 +69,24 @@ class BackgroundLoading {
   /// total é a externa, que recebe o progresso via callback do
   /// chamador. Sem isso, a pílula mostrava a interna e a barra
   /// reiniciava a cada lote.
+  ///
+  /// [showImmediately]: pula o anti-flicker de [showAfter]. Só para
+  /// quando a espera já é visível para o usuário (ele acabou de
+  /// selecionar o arquivo e a tela voltou sem resposta); nas demais
+  /// operações o limiar continua evitando o piscar em trabalho rápido.
   static BackgroundLoadingTask begin(
     String label, {
     int? total,
     bool nested = false,
+    bool showImmediately = false,
   }) {
-    final task = BackgroundLoadingTask._(_nextId++, label, total, nested);
+    final task = BackgroundLoadingTask._(
+      _nextId++,
+      label,
+      total,
+      nested,
+      showImmediately,
+    );
     if (!nested) tasks.value = [...tasks.value, task];
     return task;
   }
@@ -80,16 +103,42 @@ class BackgroundLoading {
 }
 
 class BackgroundLoadingTask {
-  BackgroundLoadingTask._(this._id, this.label, this.total, this.nested)
-    : startedAt = DateTime.now();
+  BackgroundLoadingTask._(
+    this._id,
+    this.label,
+    this.total,
+    this.nested,
+    this.showImmediately,
+  ) : startedAt = DateTime.now();
 
   final int _id;
   final bool nested;
+
+  /// Sem anti-flicker: visível desde o nascimento (ver
+  /// [BackgroundLoading.begin]).
+  final bool showImmediately;
   final DateTime startedAt;
   String label;
   int current = 0;
   int? total;
+
+  /// Progresso fracionário 0..1 (ex.: bytes copiados de um arquivo
+  /// único gigante, onde "1 de 1" não diz nada). Monotônico como
+  /// [current]. Quando presente, manda na barra.
+  double? fraction;
+
+  /// Texto de progresso no lugar de "N de total" (ex.: "1.2 GB de
+  /// 2.0 GB" na cópia de um arquivo único).
+  String? progressText;
   bool _ended = false;
+  DateTime? _lastNotify;
+  Timer? _pendingNotify;
+
+  /// Intervalo mínimo entre notificações do overlay: progresso por
+  /// bytes chega várias vezes por segundo e cada notificação reconstrói
+  /// a pílula; coalescer mantém a barra suave sem enxurrada de rebuilds
+  /// competindo com a interface durante uma cópia gigante.
+  static const Duration notifyInterval = Duration(milliseconds: 100);
 
   bool get ended => _ended;
 
@@ -97,24 +146,70 @@ class BackgroundLoadingTask {
   ///
   /// Monotônico: [current] nunca volta (lote novo não reinicia a
   /// barra) e nunca passa do total.
-  void update({int? current, int? total, String? label}) {
+  void update({
+    int? current,
+    int? total,
+    String? label,
+    double? fraction,
+    String? progressText,
+  }) {
     if (_ended) return;
-    if (total != null) this.total = total;
+    if (total != null) {
+      this.total = total;
+      // Fase nova com total menor não pode deixar "120 de 50" na
+      // pílula: o atual é limitado ao novo total (a barra fica
+      // cheia, nunca passa do fim).
+      if (this.current > total) this.current = total;
+    }
     if (current != null && current > this.current) {
       this.current = this.total != null && current > this.total!
           ? this.total!
           : current;
     }
+    if (fraction != null) {
+      final clamped = fraction.clamp(0.0, 1.0);
+      if (this.fraction == null || clamped > this.fraction!) {
+        this.fraction = clamped;
+      }
+    }
+    if (progressText != null) this.progressText = progressText;
     if (label != null) this.label = label;
     if (nested) return;
-    // Notifica com uma nova lista (mesmas tarefas) para o overlay reler.
-    BackgroundLoading.tasks.value = [...BackgroundLoading.tasks.value];
+    _notifyCoalesced();
+  }
+
+  void _notifyCoalesced() {
+    final now = DateTime.now();
+    final last = _lastNotify;
+    final complete =
+        (fraction != null && fraction! >= 1) ||
+        (total != null && total! > 0 && current >= total!);
+    if (last == null ||
+        complete ||
+        now.difference(last) >= notifyInterval) {
+      _pendingNotify?.cancel();
+      _pendingNotify = null;
+      _lastNotify = now;
+      // Notifica com uma nova lista (mesmas tarefas) para o overlay reler.
+      BackgroundLoading.tasks.value = [...BackgroundLoading.tasks.value];
+      return;
+    }
+    // Dentro do intervalo: agenda uma única notificação ao fim dele
+    // para o valor mais recente aparecer sem esperar o próximo evento.
+    _pendingNotify ??= Timer(notifyInterval - now.difference(last), () {
+      _pendingNotify = null;
+      if (_ended) return;
+      _lastNotify = DateTime.now();
+      BackgroundLoading.tasks.value = [...BackgroundLoading.tasks.value];
+    });
   }
 
   /// Encerra a operação. Idempotente.
   void end() {
     if (_ended) return;
     _ended = true;
+    _pendingNotify?.cancel();
+    _pendingNotify = null;
     if (!nested) BackgroundLoading._remove(this);
   }
 
@@ -166,7 +261,11 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
   /// vencer para o aviso nascer sem precisar de outro evento.
   void _scheduleWake() {
     _wakeTimer?.cancel();
-    final tasks = BackgroundLoading.tasks.value;
+    // Imediatas já estão visíveis; o despertar é só para as que
+    // ainda esperam o limiar anti-flicker vencer.
+    final tasks = BackgroundLoading.tasks.value
+        .where((t) => !t.showImmediately)
+        .toList();
     if (tasks.isEmpty) return;
     final oldest = tasks
         .map((t) => t.startedAt)
@@ -185,7 +284,11 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
     final tasks = BackgroundLoading.tasks.value;
     final now = DateTime.now();
     final visible = tasks
-        .where((t) => now.difference(t.startedAt) >= BackgroundLoading.showAfter)
+        .where(
+          (t) =>
+              t.showImmediately ||
+              now.difference(t.startedAt) >= BackgroundLoading.showAfter,
+        )
         .toList();
     if (visible.isEmpty) return widget.child;
 
@@ -193,8 +296,14 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
     final task = visible.last;
     final theme = Theme.of(context);
     final total = task.total;
-    final hasProgress = total != null && total > 1;
-    final label = hasProgress
+    final fraction = task.fraction;
+    // Barra quando há fração (bytes de arquivo único/lote) ou contagem
+    // de vários itens; arquivo único sem tamanho conhecido fica só no
+    // spinner honesto.
+    final hasProgress = fraction != null || (total != null && total > 1);
+    final label = task.progressText != null
+        ? '${task.label} ${task.progressText}'
+        : hasProgress && total != null && total > 1
         ? '${task.label} ${task.current} ${tr('de')} $total'
         : task.label;
     final media = MediaQuery.of(context);
@@ -260,7 +369,8 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
                         if (hasProgress) ...[
                           const SizedBox(height: 8),
                           LinearProgressIndicator(
-                            value: (task.current / total).clamp(0.0, 1.0),
+                            value: (fraction ?? task.current / total!)
+                                .clamp(0.0, 1.0),
                             minHeight: 3,
                             backgroundColor: theme
                                 .colorScheme

@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
+import '../media/media_cache.dart';
+import '../media/video_thumbnail_service.dart';
 
 import '../database/tables.dart' show MessageType;
 import '../folha/folha_thumbnail.dart';
@@ -236,10 +237,40 @@ class _VideoContentView extends ConsumerStatefulWidget {
 class _VideoContentViewState extends ConsumerState<_VideoContentView> {
   late Future<_VideoThumbData?> _future;
 
+  // Como no balão: recortar o vídeo apaga a miniatura e substitui o
+  // arquivo no mesmo caminho; ouvir a invalidação regenera a
+  // miniatura em vez de manter a antiga nos detalhes.
+  String? _thumbPath;
+  int _thumbVersion = 0;
+
   @override
   void initState() {
     super.initState();
+    mediaFileVersionSignal.addListener(_onMediaVersionChanged);
     _future = _load();
+  }
+
+  @override
+  void dispose() {
+    mediaFileVersionSignal.removeListener(_onMediaVersionChanged);
+    super.dispose();
+  }
+
+  void _onMediaVersionChanged() {
+    final path = _thumbPath;
+    if (path == null || mediaFileVersion(path) == _thumbVersion) return;
+    _thumbVersion = mediaFileVersion(path);
+    if (mounted) setState(() => _future = _load());
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoContentView old) {
+    super.didUpdateWidget(old);
+    if (old.message.arquivoPath != widget.message.arquivoPath ||
+        old.message.arquivoTamanhoBytes !=
+            widget.message.arquivoTamanhoBytes) {
+      _future = _load();
+    }
   }
 
   Future<_VideoThumbData?> _load() async {
@@ -251,20 +282,13 @@ class _VideoContentViewState extends ConsumerState<_VideoContentView> {
     if (!await video.exists()) return null;
 
     final thumb = await storage.thumbnailFileFor(path);
-    if (!await thumb.exists()) {
-      try {
-        await VideoThumbnail.thumbnailFile(
-          video: video.path,
-          thumbnailPath: thumb.path,
-          imageFormat: ImageFormat.JPEG,
-          maxWidth: 440,
-          quality: 70,
-        );
-      } catch (_) {
-        // Sem thumbnail: segue com placeholder.
-      }
-    }
-    return _VideoThumbData(await thumb.exists() ? thumb : null);
+    _thumbPath = thumb.path;
+    _thumbVersion = mediaFileVersion(thumb.path);
+    final generated = await VideoThumbnailService.ensure(
+      video: video,
+      thumb: thumb,
+    );
+    return _VideoThumbData(generated);
   }
 
   @override
@@ -290,7 +314,7 @@ class _VideoContentViewState extends ConsumerState<_VideoContentView> {
                 fit: StackFit.expand,
                 children: [
                   if (data.thumb != null)
-                    Image.file(
+                    MediaFileImage(
                       data.thumb!,
                       fit: BoxFit.cover,
                       cacheWidth: 440,

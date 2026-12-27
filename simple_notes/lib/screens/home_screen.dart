@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
+import 'dart:async';
 import 'dart:io';
 import '../models/conversation.dart';
 import '../providers/conversation_providers.dart';
@@ -19,8 +20,10 @@ import '../widgets/text_input_dialog.dart';
 import '../utils/format.dart';
 import '../l10n/translations.dart';
 import '../widgets/structured_text.dart';
+import '../widgets/background_loading.dart';
 import '../database/tables.dart' show MessageType;
 import '../folha/folha_thumbnail.dart';
+import '../media/media_cache.dart';
 import '../models/message.dart';
 import '../widgets/landscape_form_dialog.dart';
 
@@ -59,6 +62,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _backupTotal = 0;
   bool _backupCancelled = false;
   bool _backupDialogShown = false;
+
+  /// Anti-reentrância do backup: dois toques não podem gerar dois
+  /// backups ao mesmo tempo disputando disco/memória (o segundo
+  /// toque avisa em vez de empilhar diálogo e processo).
+  bool _backupRunning = false;
+
+  /// Fase de gravação no destino escolhido (salvar no dispositivo):
+  /// o mesmo diálogo muda de "Criando backup" para "Salvando
+  /// backup..." com progresso por bytes, sem fechar e reabrir.
+  bool _backupSaving = false;
+  int _backupSaveDone = 0;
+  int _backupSaveTotal = 0;
+
+  /// Bytes de mídia já escritos no ZIP: arquivo gigante avança por
+  /// bytes mesmo com o contador de itens parado nele.
+  int _backupBytesDone = 0;
+  int _backupBytesTotal = 0;
+  bool _backupFinalizing = false;
+
+  /// Anti-reentrância da importação de ZIP: a pílula não bloqueia a
+  /// tela, então sem isto dava para abrir o seletor de novo (e
+  /// importar dois ZIPs ao mesmo tempo) enquanto o primeiro carrega.
+  bool _zipImportBusy = false;
 
   List<({String value, String label, IconData icon})> _actionsFor(
     Conversation c,
@@ -441,28 +467,69 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _backupConversation(Conversation conversation) async {
-    final confirm = await showDialog<bool>(
+    if (_backupRunning) {
+      _showSnack(tr('Já há um backup em andamento.'));
+      return;
+    }
+    _backupRunning = true;
+    try {
+      await _backupConversationInner(conversation);
+    } finally {
+      _backupRunning = false;
+    }
+  }
+
+  Future<void> _backupConversationInner(Conversation conversation) async {
+    final destination = await showDialog<BackupDestination>(
       context: context,
       builder: (context) => StandardDialog(
         icon: Icons.backup_outlined,
         title: Text(tr('Fazer backup')),
-        content: Text(
-          '${tr('A mídia será exportada em claro dentro do arquivo ZIP. ')}'
-          'Guarde o backup em um local seguro.',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${tr('A mídia será exportada em claro dentro do arquivo ZIP. ')}'
+              '${tr('Guarde o backup em um local seguro.')}',
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.share_outlined),
+              title: Text(tr('Compartilhar')),
+              subtitle: Text(
+                tr('Abre a folha de compartilhamento do sistema.'),
+              ),
+              onTap: () =>
+                  Navigator.pop(context, BackupDestination.share),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.save_alt_outlined),
+              title: Text(tr('Salvar no dispositivo')),
+              subtitle: Text(
+                tr(
+                  'Escolher a pasta no gerenciador de arquivos '
+                  'do dispositivo.',
+                ),
+              ),
+              onTap: () => Navigator.pop(
+                context,
+                BackupDestination.saveToDevice,
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context),
             child: Text(tr('Cancelar')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('Continuar')),
           ),
         ],
       ),
     );
-    if (confirm != true || !mounted) return;
+    if (destination == null || !mounted) return;
 
     final repo = ref.read(conversationRepositoryProvider);
     if (conversation.protegidoPorSenha && !repo.isUnlocked(conversation.id)) {
@@ -476,6 +543,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (!mounted) return;
       if (outcome != UnlockOutcome.unlockedByBiometric &&
           outcome != UnlockOutcome.unlockedByPassword) {
+        // Desbloqueio não concluído: avisar, nunca voltar em
+        // silêncio como se nada tivesse sido pedido.
+        _showSnack(tr('Backup cancelado.'));
+        return;
+      }
+    }
+
+    // Destino escolhido antes de gerar o ZIP: cancelar o seletor
+    // do sistema não gera arquivo à toa nem deixa aviso preso
+    // (esperar o usuário no seletor não é carregamento).
+    String? saveUri;
+    if (destination == BackupDestination.saveToDevice) {
+      try {
+        saveUri = await ref
+            .read(backupServiceProvider)
+            .pickSaveDestination();
+      } catch (e) {
+        if (mounted) {
+          _showSnack(
+            tr('Não foi possível abrir o gerenciador de arquivos: $e'),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (saveUri == null) {
+        _showSnack(tr('Backup cancelado.'));
         return;
       }
     }
@@ -483,8 +577,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _backupCurrent = 0;
     _backupTotal = 0;
     _backupCancelled = false;
+    _backupSaving = false;
+    _backupSaveDone = 0;
+    _backupSaveTotal = 0;
+    _backupBytesDone = 0;
+    _backupBytesTotal = 0;
+    _backupFinalizing = false;
     _backupDialogShown = true;
     void Function(VoidCallback)? dialogProgress;
+    // Rebuild do diálogo no máximo a cada 100 ms: progresso de
+    // milhares de itens não pode inundar a thread principal (era
+    // parte do congelamento em nota grande). Transições de fase
+    // forçam o rebuild imediato.
+    var lastDialogRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+    void refreshDialog({bool force = false}) {
+      final now = DateTime.now();
+      if (!force &&
+          now.difference(lastDialogRefresh) <
+              const Duration(milliseconds: 100)) {
+        return;
+      }
+      lastDialogRefresh = now;
+      dialogProgress?.call(() {});
+    }
 
     showDialog<void>(
       context: context,
@@ -492,45 +607,90 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
           dialogProgress = setDialogState;
-          return StandardDialog(
-            icon: Icons.backup_outlined,
-            title: Text(tr('Criando backup')),
-            content: Text(
-              _backupTotal == 0
-                  ? tr('Preparando...')
-                  : '$_backupCurrent ${tr('de')} $_backupTotal',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  _backupCancelled = true;
-                  _backupDialogShown = false;
-                  Navigator.pop(dialogContext);
-                },
-                child: Text(tr('Cancelar')),
+          // PopScope como no diálogo de restauração: sem ele, o
+          // voltar do Android fecha o diálogo sem baixar
+          // _backupDialogShown, e o onPrepared depois desempilha a
+          // rota errada (a Home) ao fechar o "diálogo".
+          return PopScope(
+            canPop: false,
+            child: StandardDialog(
+              icon: Icons.backup_outlined,
+              title: Text(
+                tr(_backupSaving ? 'Salvando backup...' : 'Criando backup'),
               ),
-            ],
+              content: Text(
+                _backupSaving
+                    ? '${formatBytes(_backupSaveDone)} ${tr('de')} '
+                        '${formatBytes(_backupSaveTotal)}'
+                    : _backupFinalizing
+                        ? tr('Finalizando backup...')
+                        : _backupTotal == 0
+                            ? tr('Preparando...')
+                            : '$_backupCurrent ${tr('de')} $_backupTotal'
+                                '${_backupBytesTotal > 0 ? ' • ${formatBytes(_backupBytesDone)} ${tr('de')} ${formatBytes(_backupBytesTotal)}' : ''}',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    _backupCancelled = true;
+                    _backupDialogShown = false;
+                    // Se já está gravando no destino, para a cópia
+                    // nativa; o parcial é apagado lá.
+                    unawaited(
+                      ref
+                          .read(backupServiceProvider)
+                          .cancelSaveToDevice(),
+                    );
+                    Navigator.pop(dialogContext);
+                  },
+                  child: Text(tr('Cancelar')),
+                ),
+              ],
+            ),
           );
         },
       ),
     );
 
     try {
-      await ref
+      final outcome = await ref
           .read(backupServiceProvider)
           .exportConversation(
             conversation.id,
             onProgress: (current, total) {
               _backupCurrent = current;
               _backupTotal = total;
-              if (mounted) setState(() {});
-              dialogProgress?.call(() {});
+              // Só o diálogo reconstrói: setState na Home a cada
+              // item (milhares) pesava à toa.
+              refreshDialog();
+            },
+            onByteProgress: (done, total) {
+              _backupBytesDone = done;
+              _backupBytesTotal = total;
+              refreshDialog();
+            },
+            onFinalizing: () {
+              _backupFinalizing = true;
+              refreshDialog(force: true);
             },
             isCancelled: () => _backupCancelled,
-            // ZIP pronto: fecha o diálogo antes da folha do sistema
-            // (esperar o usuário nela não é carregamento).
+            destination: destination,
+            saveUri: saveUri,
+            onSaveProgress: (done, total) {
+              _backupSaveDone = done;
+              _backupSaveTotal = total;
+              refreshDialog();
+            },
+            // ZIP pronto: compartilhando, fecha o diálogo antes da
+            // folha do sistema (esperar o usuário nela não é
+            // carregamento); salvando, o mesmo diálogo vira a fase
+            // de gravação com progresso por bytes.
             onPrepared: () {
-              if (mounted && _backupDialogShown) {
+              if (!mounted || !_backupDialogShown) return;
+              if (destination == BackupDestination.saveToDevice) {
+                _backupSaving = true;
+                refreshDialog(force: true);
+              } else {
                 _backupDialogShown = false;
                 Navigator.of(context, rootNavigator: true).pop();
               }
@@ -540,91 +700,280 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _backupDialogShown = false;
         Navigator.of(context, rootNavigator: true).pop();
       }
-      _showSnack('Backup criado.');
+      if (mounted) {
+        // A verdade do que aconteceu: folha fechada sem enviar não
+        // é "Backup criado.".
+        _showSnack(
+          tr(switch (outcome) {
+            BackupExportOutcome.savedToDevice =>
+              'Backup salvo no dispositivo.',
+            BackupExportOutcome.shared => 'Backup criado.',
+            BackupExportOutcome.shareDismissed =>
+              'Compartilhamento cancelado. O backup não foi enviado.',
+          }),
+        );
+      }
     } on BackupCancelled {
-      if (mounted) _showSnack('Backup cancelado.');
+      if (mounted && _backupDialogShown) {
+        _backupDialogShown = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      if (mounted) _showSnack(tr('Backup cancelado.'));
     } catch (e) {
+      // Erro no meio da geração: o diálogo de progresso precisa
+      // fechar, senão fica preso na tela com o aviso atrás dele.
+      if (mounted && _backupDialogShown) {
+        _backupDialogShown = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
       if (mounted) _showSnack(tr('Não foi possível criar o backup: $e'));
     }
   }
 
-  Future<void> _restoreBackup() async {
-    final picked = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['zip'],
-      withData: false,
-    );
-    if (picked == null || picked.files.isEmpty || !mounted) return;
-    final path = picked.files.single.path;
-    if (path == null) return;
-
-    var progress = BackupRestoreProgress(
-      message: tr('Preparando restauração...'),
-    );
-    StateSetter? updateProgress;
-    var progressDialogOpen = true;
-    showDialog<void>(
+  /// Opção única do ícone de restauração: o usuário só escolhe o
+  /// ZIP. Backup válido do app restaura direto, sem pergunta; ZIP
+  /// qualquer ou com entradas inseguras pergunta antes de criar uma
+  /// nota com os arquivos dele (pastas viram envelopes).
+  Future<void> _showZipImportSheet() async {
+    if (_zipImportBusy) return;
+    _dismissKeyboard();
+    final choice = await showModalBottomSheet<String>(
       context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          updateProgress = setDialogState;
-          return PopScope(
-            canPop: false,
-            child: StandardDialog(
-              icon: Icons.settings_backup_restore,
-              title: Text(tr('Restaurando backup')),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '${tr('A restauração está em andamento. Não feche o aplicativo ')}'
-                    'nem interrompa este processo.',
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.settings_backup_restore),
+                title: Text(
+                  tr('Restaurar backup ou criar nota de um ZIP'),
+                ),
+                subtitle: Text(
+                  tr(
+                    'Backup válido é restaurado direto. Outro ZIP '
+                    'vira uma nota: pastas viram envelopes e as '
+                    'datas são preservadas.',
                   ),
-                  const SizedBox(height: 20),
-                  LinearProgressIndicator(value: progress.fraction),
-                  const SizedBox(height: 12),
-                  Text(tr(progress.message)),
-                  if (progress.total > 0) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${progress.current} ${tr('de')} ${progress.total}',
-                      textAlign: TextAlign.end,
-                    ),
-                  ],
-                ],
+                ),
+                onTap: () => Navigator.pop(ctx, 'import'),
               ),
-            ),
-          );
-        },
+            ],
+          ),
+        ),
       ),
     );
+    if (choice == null || !mounted) return;
+    await _importZip();
+  }
+
+  /// Confirmação quando o ZIP escolhido para restaurar não é um
+  /// backup válido ou contém entradas inseguras. Cancelar não
+  /// cria nada.
+  Future<bool> _confirmCreateNoteFromZip(ZipImportProblem problem) async {
+    final unsafe = problem == ZipImportProblem.unsafeEntries;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => StandardDialog(
+        icon: Icons.archive_outlined,
+        title: Text(
+          tr(
+            unsafe
+                ? 'Este ZIP contém entradas inseguras'
+                : 'Este ZIP não é um backup válido',
+          ),
+        ),
+        content: Text(
+          tr(
+            unsafe
+                ? 'O arquivo contém caminhos ou entradas inseguras. '
+                      'Nada será escrito fora da biblioteca: caminhos '
+                      'perigosos serão ajustados e links simbólicos '
+                      'serão ignorados. Deseja criar uma nota com os '
+                      'arquivos dele? As pastas viram envelopes e as '
+                      'datas dos arquivos são preservadas.'
+                : 'O arquivo escolhido não é um backup válido do '
+                      'Envelo Notes. Deseja criar uma nota com os '
+                      'arquivos dele? As pastas viram envelopes e as '
+                      'datas dos arquivos são preservadas.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Cancelar')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Criar nota')),
+          ),
+        ],
+      ),
+    );
+    return confirm == true;
+  }
+
+  /// Importação unificada de ZIP, com aviso de carregamento do
+  /// início ao fim do trabalho:
+  ///
+  /// - A pílula nasce ANTES de abrir o seletor, imediata (sem o
+  ///   anti-flicker de 300 ms). É o único momento em que dá para
+  ///   cobrir o trecho que ficava sem aviso: ao selecionar, o
+  ///   seletor fecha e o sistema ainda copia o arquivo (que pode
+  ///   ter vários GB) para o cache do app antes de o `pickFiles`
+  ///   devolver o caminho — a tela já voltou, mas nada acontecia
+  ///   aos olhos do usuário. Com a pílula já viva atrás do
+  ///   seletor, ela está na tela assim que ele fecha.
+  /// - Análise/validação do ZIP (estrutura, manifesto) roda sob a
+  ///   mesma pílula, só com spinner e rótulo; quando uma fase sabe
+  ///   o total, o progresso vira "N de M" monotônico (fases em
+  ///   sequência somam na mesma barra, nunca reiniciam).
+  /// - Se precisar perguntar (ZIP que não é backup válido ou tem
+  ///   entradas inseguras), a pílula morre antes do diálogo —
+  ///   esperar o usuário não é carregamento — e renasce imediata
+  ///   na confirmação, cobrindo a extração/importação. Recusar,
+  ///   cancelar o seletor, erro e sucesso liberam o token.
+  Future<void> _importZip() async {
+    if (_zipImportBusy) return;
+    _zipImportBusy = true;
+    var creatingNote = false;
+    var pickedFile = false;
+    BackgroundLoadingTask? loadingTask = BackgroundLoading.begin(
+      tr('Carregando dados...'),
+      showImmediately: true,
+    );
+
+    // Progresso por fases numa barra só: cada fase com total novo
+    // (extrair, depois mover/gravar) entra depois da anterior, em
+    // vez de reiniciar o "N de M". Fase sem total só troca o
+    // rótulo e mantém a barra onde estava.
+    var segmentBase = 0;
+    var segmentTotal = 0;
+    var segmentCurrent = 0;
+    String? segmentMessage;
+    void onProgress(BackupRestoreProgress next) {
+      final task = loadingTask;
+      if (task == null) return;
+      if (next.total > 0) {
+        if (next.current < segmentCurrent && segmentTotal > 0) {
+          // O atual voltou: fase nova contando do zero (ex.:
+          // extraiu N arquivos, agora move os mesmos N). O que a
+          // fase anterior contou vira base, e a barra só anda
+          // para a frente. Na criação da nota, extrair e gravar
+          // já contam na mesma barra do serviço — o atual nunca
+          // volta, então nada é somado duas vezes.
+          segmentBase += segmentTotal;
+          segmentCurrent = 0;
+        }
+        if (segmentMessage != next.message) {
+          segmentMessage = next.message;
+          segmentCurrent = next.current;
+        } else if (next.current > segmentCurrent) {
+          segmentCurrent = next.current;
+        }
+        segmentTotal = next.total;
+        task.update(
+          label: tr(next.message),
+          current: segmentBase + next.current,
+          total: segmentBase + next.total,
+          // Arquivo único gigante: a contagem fica parada por
+          // minutos; os bytes mostram o avanço real na pílula.
+          progressText: next.bytesTotal > 0
+              ? '${formatBytes(next.bytesDone)} ${tr('de')} '
+                    '${formatBytes(next.bytesTotal)}'
+              : null,
+        );
+      } else {
+        task.update(
+          label: tr(next.message),
+          progressText: next.bytesTotal > 0
+              ? '${formatBytes(next.bytesDone)} ${tr('de')} '
+                    '${formatBytes(next.bytesTotal)}'
+              : null,
+        );
+      }
+    }
 
     try {
-      await ref
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['zip'],
+        withData: false,
+      );
+      if (picked == null || picked.files.isEmpty || !mounted) return;
+      final path = picked.files.single.path;
+      if (path == null) return;
+      pickedFile = true;
+
+      final result = await ref
           .read(backupServiceProvider)
-          .restoreBackup(
+          .importZip(
             File(path),
-            onProgress: (next) {
-              progress = next;
-              updateProgress?.call(() {});
+            onProgress: onProgress,
+            fallbackTitle: tr('Nota do ZIP'),
+            confirmCreateNote: (problem) async {
+              // Esperar o usuário não é carregamento: a pílula
+              // morre antes da pergunta e renasce na confirmação.
+              loadingTask?.end();
+              loadingTask = null;
+              if (!mounted) return false;
+              final confirmed = await _confirmCreateNoteFromZip(problem);
+              if (confirmed && mounted) {
+                creatingNote = true;
+                segmentBase = 0;
+                segmentTotal = 0;
+                segmentCurrent = 0;
+                segmentMessage = null;
+                loadingTask = BackgroundLoading.begin(
+                  tr('Carregando dados...'),
+                  showImmediately: true,
+                );
+              }
+              return confirmed;
             },
           );
-      if (mounted && progressDialogOpen) {
-        progressDialogOpen = false;
-        Navigator.of(context, rootNavigator: true).pop();
-      }
       if (!mounted) return;
-      ref.invalidate(conversationsStreamProvider);
-      _showSnack(tr('Backup restaurado como nova nota.'));
+      switch (result.outcome) {
+        case ZipImportOutcome.restoredBackup:
+          ref.invalidate(conversationsStreamProvider);
+          _showSnack(tr('Backup restaurado como nova nota.'));
+        case ZipImportOutcome.createdNote:
+          ref.invalidate(conversationsStreamProvider);
+          _showSnack(tr('Nota criada a partir do ZIP.'));
+        case ZipImportOutcome.cancelled:
+          // Cancelar = nada acontece (nenhuma nota foi criada).
+          break;
+      }
     } catch (e) {
-      if (mounted && progressDialogOpen) {
-        progressDialogOpen = false;
-        Navigator.of(context, rootNavigator: true).pop();
-      }
       if (!mounted) return;
-      _showSnack(tr('Não foi possível restaurar o backup: $e'));
+      final detail = e.toString().toLowerCase();
+      if (!pickedFile) {
+        _showSnack(tr('Não foi possível abrir o seletor de arquivos.'));
+      } else if (detail.contains('password') ||
+          detail.contains('encrypt') ||
+          detail.contains('protegido por senha')) {
+        // ZIP protegido por senha: erro claro, sem o texto cru do
+        // decodificador.
+        _showSnack(
+          tr(
+            'Este ZIP está protegido por senha e não pode ser '
+            'importado.',
+          ),
+        );
+      } else {
+        _showSnack(
+          tr(
+            creatingNote
+                ? 'Não foi possível criar a nota do ZIP: $e'
+                : 'Não foi possível restaurar o backup: $e',
+          ),
+        );
+      }
+    } finally {
+      loadingTask?.end();
+      _zipImportBusy = false;
     }
   }
 
@@ -809,8 +1158,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.restore),
-            tooltip: tr('Restaurar backup'),
-            onPressed: _restoreBackup,
+            tooltip: tr('Restaurar backup ou criar nota de um ZIP'),
+            onPressed: _showZipImportSheet,
           ),
           IconButton(
             icon: const Icon(Icons.search),
@@ -1414,7 +1763,7 @@ class _GridFilePreview extends ConsumerWidget {
           FutureBuilder<File>(
             future: ref.read(mediaStorageProvider).resolve(path),
             builder: (context, snap) => snap.hasData
-                ? Image.file(
+                ? MediaFileImage(
                     snap.data!,
                     fit: BoxFit.cover,
                     cacheWidth: 300,

@@ -158,6 +158,51 @@ void main() {
     expect(shareCalls, hasLength(1));
   });
 
+  test('preparação reporta progresso por bytes até o total', () async {
+    final big = File(p.join(base.path, 'media', 'c1', 'grande.bin'));
+    await big.writeAsBytes(List.filled(3 * 1024 * 1024, 9), flush: true);
+    final events = <(int, int)>[];
+    final prepared = await service.prepareShare(
+      [
+        _msg(
+          id: 'g1',
+          position: 0,
+          arquivoPath: p.join('media', 'c1', 'grande.bin'),
+          nome: 'grande.bin',
+        ),
+      ],
+      onByteProgress: (done, total) => events.add((done, total)),
+    );
+    expect(prepared.files, hasLength(1));
+    expect(await prepared.files.single.length(), 3 * 1024 * 1024);
+    expect(events, isNotEmpty);
+    expect(events.last, (3 * 1024 * 1024, 3 * 1024 * 1024));
+    await prepared.dispose();
+  });
+
+  test('sem espaço para a cópia, recusa antes com mensagem clara',
+      () async {
+    final noSpace = ShareService(
+      MediaStorage.withBaseDir(() async => base),
+      baseDirProvider: () async => base,
+      availableBytesProvider: () async => 10,
+      shareFn: (params) async =>
+          const ShareResult('', ShareResultStatus.dismissed),
+    );
+    await expectLater(
+      noSpace.prepareShare(selection()),
+      throwsA(
+        isA<Exception>().having(
+          (e) => e.toString(),
+          'mensagem',
+          contains('Espaço insuficiente para compartilhar'),
+        ),
+      ),
+    );
+    // Nada foi materializado nem compartilhado.
+    expect(shareCalls, isEmpty);
+  });
+
   test('seleção vazia não abre a folha', () async {
     final prepared = await service.prepareShare(const []);
     expect(prepared.isEmpty, isTrue);

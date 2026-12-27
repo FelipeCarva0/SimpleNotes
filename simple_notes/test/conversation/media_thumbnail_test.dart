@@ -630,15 +630,28 @@ void main() {
       );
       await _pumpFrames(tester);
 
-      // "Ocultar nome de foto, vídeo, folha e áudio" nasce ligado
-      // (padrão novo de instalação).
+      // Ocultar nome da mídia nasce ligado (padrão novo de
+      // instalação): com os nomes ocultos, a opção diz "Mostrar
+      // nome da mídia" e o interruptor segue ligado.
       final hideTile = find.widgetWithText(
         SwitchListTile,
-        'Ocultar nome de foto, vídeo, folha e áudio',
+        'Mostrar nome da mídia',
       );
       await tester.scrollUntilVisible(hideTile, 200);
       await _pumpFrames(tester, 5);
       expect(tester.widget<SwitchListTile>(hideTile).value, isTrue);
+      expect(find.byIcon(Icons.visibility_off_outlined), findsWidgets);
+
+      // Desligar mostra os nomes e o rótulo vira "Ocultar nome da
+      // mídia", com o ícone do estado visível.
+      await tester.tap(hideTile);
+      await _pumpFrames(tester, 5);
+      expect(fake.saved.hideMediaNames, isFalse);
+      final showTile = find.widgetWithText(
+        SwitchListTile,
+        'Ocultar nome da mídia',
+      );
+      expect(tester.widget<SwitchListTile>(showTile).value, isFalse);
 
       final tile = find.widgetWithText(SwitchListTile, 'Mídia em miniatura');
       await tester.scrollUntilVisible(tile, 200);

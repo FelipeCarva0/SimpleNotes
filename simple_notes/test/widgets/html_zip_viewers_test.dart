@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,14 +49,22 @@ void main() {
   });
 
   group('ZIP', () {
-    test('lista entradas normalizadas sem extrair para o disco', () {
+    Future<File> writeZip(List<int> bytes) async {
+      final dir = await Directory.systemTemp.createTemp('envelo_zip_test_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/arquivo.zip');
+      await file.writeAsBytes(bytes, flush: true);
+      return file;
+    }
+
+    test('lista entradas normalizadas pelo diretório central', () async {
       final archive = Archive()
         ..addFile(ArchiveFile('pasta/nota.txt', 4, utf8.encode('nota')))
         ..addFile(ArchiveFile('pasta/sub/pagina.html', 9, utf8.encode('<p>oi</p>')))
         ..addFile(ArchiveFile('../fora.txt', 4, utf8.encode('fora')));
-      final bytes = ZipEncoder().encode(archive);
+      final file = await writeZip(ZipEncoder().encode(archive));
 
-      final entries = parseZipEntries(bytes);
+      final entries = await readZipEntries(file);
       expect(
         entries.map((e) => e.path),
         containsAll(['pasta/nota.txt', 'pasta/sub/pagina.html', 'fora.txt']),
@@ -65,6 +74,40 @@ void main() {
         entries.firstWhere((e) => e.path == 'pasta/nota.txt').size,
         4,
       );
+    });
+
+    test('sem teto de quantidade de entradas', () async {
+      final archive = Archive();
+      for (var i = 0; i < 10001; i++) {
+        archive.addFile(ArchiveFile('pasta/item$i.txt', 1, [65]));
+      }
+      final file = await writeZip(ZipEncoder().encode(archive));
+
+      final entries = await readZipEntries(file);
+      expect(entries.length, 10001);
+    });
+  });
+
+  group('documentos em contêiner', () {
+    test('imagem embutida grande demais vira aviso, resto abre', () {
+      final blocks = parseDocx({
+        'word/document.xml': utf8.encode(
+          '<w:body><w:p><w:r><w:t>Olá</w:t></w:r>'
+          '<a:blip r:embed="rId1"/></w:p></w:body>',
+        ),
+        'word/_rels/document.xml.rels': utf8.encode(
+          '<Relationship Id="rId1" Target="media/foto.png"/>',
+        ),
+        // Lista vazia = imagem não extraída por passar do limite.
+        'word/media/foto.png': const [],
+      });
+
+      expect(blocks.map((b) => b.plainText), contains('Olá'));
+      expect(
+        blocks.any((b) => b.plainText.contains('grande demais')),
+        isTrue,
+      );
+      expect(blocks.whereType<DocxImage>(), isEmpty);
     });
   });
 }

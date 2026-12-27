@@ -53,12 +53,18 @@ class ShareService {
   /// Abertura da folha do sistema (injetável em testes).
   final Future<ShareResult> Function(ShareParams params) _shareFn;
 
+  /// Espaço livre para a cópia temporária (injetável em testes).
+  final Future<int?> Function() _availableBytesProvider;
+
   ShareService(
     this.storage, {
     Future<Directory> Function()? baseDirProvider,
     Future<ShareResult> Function(ShareParams params)? shareFn,
+    Future<int?> Function()? availableBytesProvider,
   }) : _baseDirProvider = baseDirProvider ?? getApplicationDocumentsDirectory,
-       _shareFn = shareFn ?? SharePlus.instance.share;
+       _shareFn = shareFn ?? SharePlus.instance.share,
+       _availableBytesProvider =
+           availableBytesProvider ?? storage.availableBytes;
 
   static const _tmpFolder = 'share_tmp';
   final _uuid = const Uuid();
@@ -77,6 +83,7 @@ class ShareService {
     List<Message> messages,
     Directory dir, {
     void Function(int done, int total)? onProgress,
+    void Function(int bytesDone, int bytesTotal)? onByteProgress,
   }) async {
     final total = shareFileCount(messages);
     var done = 0;
@@ -85,13 +92,44 @@ class ShareService {
       onProgress?.call(done, total);
     }
 
-    final used = <String>{};
-    final out = <_ShareFile>[];
+    // Varredura primeiro: tamanhos para o precheck de espaço e
+    // para o progresso por bytes. Arquivo sumido do disco é
+    // pulado (conta no progresso), como sempre foi.
+    final pending = <(Message, File, int)>[];
+    var totalBytes = 0;
     for (final m in messages) {
       if (m.tipo == MessageType.texto) continue;
       final relPath = m.arquivoPath;
       if (relPath == null) continue;
+      final src = await storage.resolve(relPath);
+      if (!await src.exists()) {
+        tick();
+        continue;
+      }
+      final size = await src.length();
+      pending.add((m, src, size));
+      totalBytes += size;
+    }
 
+    // Compartilhar duplica o arquivo no temporário: sem espaço
+    // para a cópia, recusa ANTES com mensagem clara — antes a
+    // cópia falhava no meio, o arquivo sumia do share em silêncio
+    // e o usuário compartilhava sem ele (ou nada).
+    if (totalBytes > 0) {
+      final free = await _availableBytesProvider();
+      if (free != null && free < totalBytes) {
+        throw Exception(
+          'Espaço insuficiente para compartilhar: os arquivos '
+          'somam ${(totalBytes / (1024 * 1024)).toStringAsFixed(0)} MB '
+          'e há ${(free / (1024 * 1024)).toStringAsFixed(0)} MB livres.',
+        );
+      }
+    }
+
+    final used = <String>{};
+    final out = <_ShareFile>[];
+    var copiedBytes = 0;
+    for (final (m, src, size) in pending) {
       try {
         // Sprint 25: a folha é compartilhada como PNG exportado (área
         // com conteúdo, com teto de resolução), não como `.folha`. Se a
@@ -118,11 +156,12 @@ class ShareService {
               }
             }
           }
-          if (exported) continue;
+          if (exported) {
+            copiedBytes += size;
+            onByteProgress?.call(copiedBytes, totalBytes);
+            continue;
+          }
         }
-
-        final src = await storage.resolve(relPath);
-        if (!await src.exists()) continue;
 
         final display = m.arquivoNomeExibicao?.trim().isNotEmpty == true
             ? m.arquivoNomeExibicao!.trim()
@@ -136,12 +175,34 @@ class ShareService {
 
         final dest = File(p.join(dir.path, uniqueName));
         try {
-          await src.copy(dest.path);
+          // Cópia em streaming com progresso por bytes: arquivo
+          // único de vários GB avança a pílula em vez de ficar
+          // parada na contagem (e nada é lido inteiro em memória).
+          final baseBytes = copiedBytes;
+          await MediaStorage.copyStreaming(src, dest, size, (fileDone, _) {
+            onByteProgress?.call(baseBytes + fileDone, totalBytes);
+          });
+          if (await dest.length() != size) {
+            throw FileSystemException(
+              'Cópia incompleta para compartilhar',
+              src.path,
+            );
+          }
           out.add(_ShareFile(file: dest, displayName: uniqueName));
-        } catch (_) {
-          // Um anexo indisponível não deve impedir o envio dos demais nem do
-          // texto; o resultado conterá somente os arquivos copiados.
+        } catch (e) {
+          // Falha de cópia NÃO é arquivo indisponível: compartilhar
+          // sem ele em silêncio é pior que não compartilhar.
+          // Parcial apagado e erro claro nomeando o arquivo.
+          try {
+            if (await dest.exists()) await dest.delete();
+          } catch (_) {}
+          throw Exception(
+            'Não foi possível preparar o arquivo "$display" '
+            'para compartilhar: $e',
+          );
         }
+        copiedBytes += size;
+        onByteProgress?.call(copiedBytes, totalBytes);
       } finally {
         tick();
       }
@@ -187,6 +248,7 @@ class ShareService {
   Future<PreparedShare> prepareShare(
     List<Message> messages, {
     void Function(int done, int total)? onProgress,
+    void Function(int bytesDone, int bytesTotal)? onByteProgress,
   }) async {
     final texts = <String>[];
     for (final m in messages) {
@@ -201,7 +263,12 @@ class ShareService {
     final dir = Directory(p.join(base.path, _tmpFolder, _uuid.v4()));
     await dir.create(recursive: true);
     try {
-      final files = await _materialize(messages, dir, onProgress: onProgress);
+      final files = await _materialize(
+        messages,
+        dir,
+        onProgress: onProgress,
+        onByteProgress: onByteProgress,
+      );
       return PreparedShare._(
         text: joinedText,
         files: files.map((f) => f.file).toList(),

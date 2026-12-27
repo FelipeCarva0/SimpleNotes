@@ -90,4 +90,70 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
   });
+
+  test('saveFile reporta progresso por bytes monotônico até o total',
+      () async {
+    // 3 MB: vários flushes de ~1 MB no streaming.
+    final bytes = List<int>.generate(3 * 1024 * 1024, (i) => i % 251);
+    final source = await makeSource('grande.bin', bytes);
+    final events = <int>[];
+    final stored = await storage.saveFile(
+      source,
+      'conv1',
+      onCopyProgress: (done, total) {
+        expect(total, bytes.length);
+        events.add(done);
+      },
+    );
+    expect(stored.sizeBytes, bytes.length);
+    expect(events, isNotEmpty);
+    expect(events.last, bytes.length);
+    for (var i = 1; i < events.length; i++) {
+      expect(events[i], greaterThanOrEqualTo(events[i - 1]));
+    }
+    final copy = await storage.resolve(stored.relativePath);
+    expect(await copy.length(), bytes.length);
+  });
+
+  test('replaceWithFile reporta progresso e consome a origem', () async {
+    final stored = await storage.saveFile(
+      await makeSource('video.mp4', [1, 2, 3]),
+      'conv1',
+    );
+    final bytes = List<int>.generate(2 * 1024 * 1024, (i) => i % 241);
+    final trimmed = await makeSource('recortado.mp4', bytes);
+    final events = <int>[];
+    final size = await storage.replaceWithFile(
+      stored.relativePath,
+      trimmed,
+      onCopyProgress: (done, total) => events.add(done),
+    );
+    expect(size, bytes.length);
+    // Mesmo volume: rename instantâneo, sem eventos de cópia. Se
+    // copiar, o último evento é o total.
+    if (events.isNotEmpty) expect(events.last, bytes.length);
+    final replaced = await storage.resolve(stored.relativePath);
+    expect(await replaced.length(), bytes.length);
+});
+
+    test('cópia em streaming cancelada no meio lança MediaCopyCancelled',
+      () async {
+    final source = await makeSource(
+      'gigante.bin',
+      List.filled(4 * 1024 * 1024, 5),
+    );
+    final dest = File(p.join(tmp.path, 'copia.bin'));
+    var checks = 0;
+    await expectLater(
+      MediaStorage.copyStreaming(
+        source,
+        dest,
+        4 * 1024 * 1024,
+        null,
+        isCancelled: () => ++checks > 2,
+      ),
+      throwsA(isA<MediaCopyCancelled>()),
+    );
+  });
+
 }

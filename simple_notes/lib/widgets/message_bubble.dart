@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../folha/folha_thumbnail.dart';
 import '../screens/file_viewer_screen.dart';
 import '../screens/folha_editor_screen.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
+import '../media/media_cache.dart';
+import '../media/video_thumbnail_service.dart';
 import '../database/tables.dart' show MessageType;
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
+import '../utils/file_kind.dart' show maxSvgBytes;
 import '../models/tag.dart';
 import 'audio_message_player.dart';
 import 'inline_text_editor.dart';
@@ -67,6 +69,11 @@ class MessageBubble extends ConsumerWidget {
   /// Salvamento da edição em andamento: trava o campo do balão.
   final bool editSaving;
 
+  /// Edição de lista/tabela tratada pela tela da nota (rascunho da
+  /// alteração parcial). `null` = editor interno do
+  /// `StructuredTextView`, sem rascunho.
+  final Future<void> Function(Message message)? onStructuredEdit;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -81,6 +88,7 @@ class MessageBubble extends ConsumerWidget {
     this.mediaThumbnail = true,
     this.editController,
     this.editSaving = false,
+    this.onStructuredEdit,
   });
 
   @override
@@ -256,6 +264,12 @@ class MessageBubble extends ConsumerWidget {
               : (newText) => ref
                     .read(conversationRepositoryProvider)
                     .updateMessageContent(message.id, newText),
+          onEditChecklist: selectionMode || onStructuredEdit == null
+              ? null
+              : () => onStructuredEdit!(message),
+          onEditTable: selectionMode || onStructuredEdit == null
+              ? null
+              : () => onStructuredEdit!(message),
         );
       case MessageType.imagem:
         // "Mídia em miniatura" desligado: cartão de ícone (como
@@ -596,14 +610,27 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
             }
             final file = snap.data;
             if (file == null) return const _MissingFile();
-            final isSvg = p.extension(file.path).toLowerCase() == '.svg';
+            // SVG gigante é texto analisado inteiro na memória:
+            // acima do limite, ícone no lugar da prévia (abrir a
+            // anotação mostra o aviso com o limite nomeado).
+            final isSvg =
+                p.extension(file.path).toLowerCase() == '.svg' &&
+                (widget.message.arquivoTamanhoBytes ?? 0) <= maxSvgBytes;
+            final svgTooLarge =
+                p.extension(file.path).toLowerCase() == '.svg' && !isSvg;
 
             final dpr = MediaQuery.of(context).devicePixelRatio;
             return ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: GestureDetector(
                 onTap: () => openFileViewer(context, widget.message),
-                child: isSvg
+                child: svgTooLarge
+                    ? const SizedBox(
+                        width: size,
+                        height: size,
+                        child: Icon(Icons.image_outlined, size: 56),
+                      )
+                    : isSvg
                     ? SvgPicture.file(
                         file,
                         width: size,
@@ -611,7 +638,7 @@ class _ImageContentState extends ConsumerState<_ImageContent> {
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => const _MissingFile(),
                       )
-                    : Image.file(
+                    : MediaFileImage(
                         file,
                         width: size,
                         height: size,
@@ -653,16 +680,38 @@ class _VideoContent extends ConsumerStatefulWidget {
 class _VideoContentState extends ConsumerState<_VideoContent> {
   late Future<_VideoData?> _future;
 
+  // Miniatura acompanhada: recortar o vídeo substitui o arquivo no
+  // mesmo caminho e apaga a miniatura; sem ouvir a invalidação, o
+  // future já resolvido mantinha a miniatura antiga no balão.
+  String? _thumbPath;
+  int _thumbVersion = 0;
+
   @override
   void initState() {
     super.initState();
+    mediaFileVersionSignal.addListener(_onMediaVersionChanged);
     _future = _load();
+  }
+
+  @override
+  void dispose() {
+    mediaFileVersionSignal.removeListener(_onMediaVersionChanged);
+    super.dispose();
+  }
+
+  void _onMediaVersionChanged() {
+    final path = _thumbPath;
+    if (path == null || mediaFileVersion(path) == _thumbVersion) return;
+    _thumbVersion = mediaFileVersion(path);
+    if (mounted) setState(() => _future = _load());
   }
 
   @override
   void didUpdateWidget(covariant _VideoContent old) {
     super.didUpdateWidget(old);
-    if (old.message.arquivoPath != widget.message.arquivoPath) {
+    if (old.message.arquivoPath != widget.message.arquivoPath ||
+        old.message.arquivoTamanhoBytes !=
+            widget.message.arquivoTamanhoBytes) {
       _future = _load();
     }
   }
@@ -676,20 +725,13 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
     if (!await video.exists()) return null;
 
     final thumb = await storage.thumbnailFileFor(path);
-    if (!await thumb.exists()) {
-      try {
-        await VideoThumbnail.thumbnailFile(
-          video: video.path,
-          thumbnailPath: thumb.path,
-          imageFormat: ImageFormat.JPEG,
-          maxWidth: 440,
-          quality: 70,
-        );
-      } catch (_) {
-        // Sem thumbnail: segue com placeholder.
-      }
-    }
-    return _VideoData(video, await thumb.exists() ? thumb : null);
+    _thumbPath = thumb.path;
+    _thumbVersion = mediaFileVersion(thumb.path);
+    final generated = await VideoThumbnailService.ensure(
+      video: video,
+      thumb: thumb,
+    );
+    return _VideoData(video, generated);
   }
 
   @override
@@ -725,7 +767,7 @@ class _VideoContentState extends ConsumerState<_VideoContent> {
                     fit: StackFit.expand,
                     children: [
                       if (data.thumb != null)
-                        Image.file(
+                        MediaFileImage(
                           data.thumb!,
                           fit: BoxFit.cover,
                           cacheWidth: 440,
@@ -893,7 +935,7 @@ class _FileCardState extends ConsumerState<_FileCard> {
     final rawName =
         widget.hideName ? null : widget.message.arquivoNomeExibicao;
     final name = (rawName == null || rawName.isEmpty)
-        ? tr((widget.fallbackLabel ?? tr('Arquivo')))
+        ? tr(widget.fallbackLabel ?? tr('Arquivo'))
         : rawName;
     final size = formatBytes(widget.message.arquivoTamanhoBytes);
 

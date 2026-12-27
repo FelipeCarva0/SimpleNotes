@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:simple_notes/services/open_with_receiver.dart';
 import 'package:simple_notes/services/share_receiver.dart';
 import 'package:simple_notes/widgets/background_loading.dart';
 
@@ -175,5 +176,129 @@ void main() {
       messenger.setMockMethodCallHandler(channel, null);
       ShareReceiver.debugSimulateShareArrived();
     }
+  });
+
+  test('fração por bytes: monotônica, com texto, arquivo único', () {
+    final task = BackgroundLoading.begin('Recebendo arquivos...', total: 1);
+    task.update(fraction: 0.5, progressText: '1.0 GB de 2.0 GB');
+    expect(task.fraction, 0.5);
+    expect(task.progressText, '1.0 GB de 2.0 GB');
+    // Não volta.
+    task.update(fraction: 0.25);
+    expect(task.fraction, 0.5);
+    // Não passa de 1.
+    task.update(fraction: 1.5);
+    expect(task.fraction, 1.0);
+    task.end();
+  });
+
+  testWidgets('overlay mostra barra e texto de bytes no arquivo único',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: BackgroundLoadingOverlay(child: Scaffold(body: SizedBox())),
+      ),
+    );
+    final task = BackgroundLoading.begin('Recebendo arquivos...', total: 1);
+    task.update(fraction: 0.5, progressText: '1.0 GB de 2.0 GB');
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.textContaining('1.0 GB de 2.0 GB'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    task.end();
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  test('notificações de progresso são coalescidas', () async {
+    var notifications = 0;
+    void listener() => notifications++;
+    BackgroundLoading.tasks.addListener(listener);
+    try {
+      final task = BackgroundLoading.begin('Recebendo arquivos...', total: 1);
+      final afterBegin = notifications;
+      for (var i = 1; i <= 20; i++) {
+        task.update(fraction: i / 100);
+      }
+      // Primeira notifica; as demais dentro do intervalo coalescem.
+      expect(notifications - afterBegin, lessThan(5));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      // A notificação agendada entrega o valor mais recente.
+      expect(task.fraction, 0.2);
+      expect(notifications - afterBegin, lessThan(6));
+      task.end();
+    } finally {
+      BackgroundLoading.tasks.removeListener(listener);
+    }
+  });
+
+  test('share por bytes alimenta fração e morre na chegada', () {
+    ShareReceiver.debugSimulateShareStarted(total: 1);
+    ShareReceiver.debugSimulateShareBytes(1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024);
+    final task = BackgroundLoading.tasks.value.single;
+    expect(task.fraction, 0.5);
+    expect(task.progressText, contains('GB'));
+    ShareReceiver.debugSimulateShareArrived();
+    expect(BackgroundLoading.tasks.value, isEmpty);
+  });
+
+  test('abrir com: pílula por bytes nasce, avança e morre', () {
+    OpenWithReceiver.debugSimulateViewStarted();
+    expect(BackgroundLoading.tasks.value, hasLength(1));
+    OpenWithReceiver.debugSimulateViewBytes(512 * 1024 * 1024, 1024 * 1024 * 1024);
+    expect(BackgroundLoading.tasks.value.single.fraction, 0.5);
+    OpenWithReceiver.debugSimulateViewArrived();
+    expect(BackgroundLoading.tasks.value, isEmpty);
+  });
+
+  testWidgets(
+    'showImmediately aparece sem esperar o anti-flicker e some '
+    'ao liberar o token',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: BackgroundLoadingOverlay(
+            child: Scaffold(body: SizedBox()),
+          ),
+        ),
+      );
+
+      // Seleção de arquivo: a espera já é visível, o aviso não
+      // pode esperar 300 ms para nascer.
+      final task = BackgroundLoading.begin(
+        'Carregando dados...',
+        showImmediately: true,
+      );
+      await tester.pump();
+      expect(find.text('Carregando dados...'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      // Cancelamento do seletor / fim do trabalho: token liberado,
+      // nada fica preso na tela.
+      task.end();
+      await tester.pump();
+      expect(find.text('Carregando dados...'), findsNothing);
+      expect(BackgroundLoading.tasks.value, isEmpty);
+    },
+  );
+
+  test('run com showImmediately não vaza token em erro', () async {
+    await expectLater(
+      BackgroundLoading.run(
+        'Carregando dados...',
+        (_) async => throw StateError('boom'),
+        showImmediately: true,
+      ),
+      throwsStateError,
+    );
+    expect(BackgroundLoading.tasks.value, isEmpty);
+  });
+
+  test('total menor numa fase nova não deixa atual acima do total', () {
+    final task = BackgroundLoading.begin('Extraindo...', total: 100);
+    task.update(current: 100, total: 100);
+    task.update(current: 0, total: 50);
+    expect(task.current, lessThanOrEqualTo(task.total!));
+    task.end();
+    expect(BackgroundLoading.tasks.value, isEmpty);
   });
 }

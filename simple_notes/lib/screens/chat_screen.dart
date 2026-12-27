@@ -40,6 +40,7 @@ import '../repositories/new_message.dart';
 import 'destination_picker_screen.dart';
 import '../repositories/conversation_repository.dart';
 import '../widgets/landscape_form_dialog.dart';
+import '../services/edit_draft_store.dart';
 import '../services/share_service.dart';
 import 'package:share_plus/share_plus.dart' show ShareResult, ShareResultStatus;
 import 'calendar_screen.dart';
@@ -136,6 +137,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Salvamento da edição em andamento: a barra mostra progresso e
   /// desativa os botões; o campo do balão/linha trava.
   bool _savingEdit = false;
+
+  /// Envelope da anotação em edição inline (para o rascunho saber em
+  /// que nível ela mora ao reabrir a nota).
+  String? _editingEnvelopeId;
+
+  /// Rascunhos de edição não salva das anotações deste nível
+  /// (texto/lista/tabela), por id da anotação. A alteração parcial é
+  /// guardada a cada mudança (memória já, disco com debounce — em
+  /// nota protegida, cifrada com a chave da sessão): sair da tela,
+  /// trocar de nota ou fechar o app não perde o que foi mexido. Ao
+  /// voltar, o texto reabre em edição e lista/tabela mostram o
+  /// indicador "Edição não salva" com Continuar/Descartar.
+  final Map<String, AnnotationEditDraft> _pendingDrafts = {};
+  final Map<String, Timer> _editDraftDebounces = {};
+  bool _annotationDraftsLoaded = false;
+  bool _autoResumeDraftDone = false;
+
+  /// Rascunho de texto que já existia ao abrir a tela e deve reabrir
+  /// em edição. Rascunho criado nesta tela (estacionar uma edição
+  /// para mexer noutra anotação) NÃO entra aqui: ele fica no
+  /// indicador, sem reabrir sozinho no meio da leitura.
+  String? _autoResumeDraftId;
   bool _draftLoaded = false;
   bool _sendingAttachment = false;
   int _batchTotal = 0;
@@ -207,8 +230,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _repo = ref.read(conversationRepositoryProvider);
     _searchSession = widget.searchSession ?? WordSearchSession();
     _searchSession.addListener(_onSearchSessionChanged);
+    showInNoteSignal.addListener(_onShowInNote);
     WidgetsBinding.instance.addObserver(this);
     _loadInitialDraft();
+    _loadAnnotationDrafts();
     _loadEnvelopePath();
     _initPagination();
   }
@@ -218,6 +243,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// sincronizados ao ir e voltar entre envelopes.
   void _onSearchSessionChanged() {
     if (mounted) setState(() {});
+  }
+
+  /// "Mostrar na nota" do visualizador de mídia: rola até a anotação
+  /// e a destaca, com o mesmo mecanismo da busca (inclusive trocando
+  /// de envelope, se a anotação mora em outro nível).
+  void _onShowInNote() {
+    final request = showInNoteSignal.value;
+    if (request == null || request.conversationId != widget.conversationId) {
+      return;
+    }
+    if (request.envelopeId == widget.envelopeId) {
+      unawaited(_scrollToMessageById(request.messageId));
+      return;
+    }
+    unawaited(() async {
+      final found = await _repo.getMessagesByIds([request.messageId]);
+      if (!mounted || _disposed || found.isEmpty) return;
+      await _navigateToMessage(found.first);
+    }());
   }
 
   @override
@@ -258,6 +302,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Sair do app no meio de uma edição: grava o rascunho já (em
+    // nota protegida, cifrado com a chave da sessão antes de ela
+    // sair da memória), para voltar e continuar de onde parou.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _flushAnnotationDrafts();
+    }
     if (!_protected) return;
 
     if (state == AppLifecycleState.paused ||
@@ -290,6 +342,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // A sessão guarda consulta e ocorrências (conteúdo decifrado):
     // fecha junto, em todas as telas da nota.
     _searchSession.close();
+    // O rascunho decifrado sai da memória junto com o resto do
+    // conteúdo; o arquivo cifrado fica para depois do desbloqueio.
+    EditDraftStore.clearAnnotationMemory(widget.conversationId);
+    _pendingDrafts.clear();
+    final editController = _editController;
+    if (editController != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => editController.dispose(),
+      );
+    }
     setState(() {
       _locked = true;
       _ordered.clear();
@@ -297,6 +359,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _selecting = false;
       _selectedIds.clear();
       _anchorId = null;
+      _editingMessageId = null;
+      _editingInitialText = null;
+      _editingEnvelopeId = null;
+      _editController = null;
+      _savingEdit = false;
     });
   }
 
@@ -388,6 +455,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _pageSignal = null;
 
     if (hasNewAtEnd) _scrollToBottomOnNextFrame();
+    unawaited(_maybeAutoResumeDraft());
     if (widget.initialMessageId != null && !_initialNavigationStarted) {
       _initialNavigationStarted = true;
       unawaited(_openInitialMessage(widget.initialMessageId!));
@@ -738,7 +806,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               .toList();
 
           final base = sent;
-          await repo.appendMessages(
+          final created = await repo.appendMessages(
             widget.conversationId,
             items,
             isCancelled: () => _batchCancelled,
@@ -746,8 +814,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             nestedLoading: true,
             onProgress: (done) =>
                 loadingTask.update(current: base + done, total: total),
+            // Arquivo gigante no lote: bytes na pílula externa,
+            // não só a contagem parada.
+            onFractionProgress: (fraction, text) => loadingTask.update(
+              fraction: total == 0
+                  ? null
+                  : (base + fraction * chunk.length) / total,
+              progressText: total == 1 ? text : null,
+            ),
           );
-          sent += chunk.length;
+          // Lote cancelado no meio devolve [] (nada entrou): contar
+          // chunk.length marcava como enviados arquivos descartados
+          // e o aviso final dizia "Cancelado. N de N enviados".
+          sent += created.length;
           loadingTask.update(current: sent, total: total);
           if (mounted) {
             setState(() => _batchSent = sent);
@@ -1410,12 +1489,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final conversation = await _repo.getById(widget.conversationId);
     if (!mounted || conversation == null) return;
     var selected = conversation.ocultarNomesMidia;
+    // Título pelo estado efetivo, igual ao item do menu: nomes
+    // ocultos, "Mostrar nome da mídia"; visíveis, "Ocultar nome da
+    // mídia". As opções (Seguir global · Mostrar · Ocultar) e o
+    // comportamento são os mesmos de antes.
+    final hideMediaName = resolveHideMediaNames(
+      conversationValue: conversation.ocultarNomesMidia,
+      globalValue: ref.read(settingsProvider).hideMediaNames,
+    );
     final result = await showDialog<({bool confirmed, int? value})>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => StandardDialog(
-          icon: Icons.visibility_outlined,
-          title: Text(tr('Nome de foto, vídeo, folha e áudio')),
+          icon: hideMediaName
+              ? Icons.visibility_off_outlined
+              : Icons.visibility_outlined,
+          title: Text(
+            hideMediaName
+                ? tr('Mostrar nome da mídia')
+                : tr('Ocultar nome da mídia'),
+          ),
           content: RadioGroup<int?>(
             groupValue: selected,
             onChanged: (value) =>
@@ -2299,13 +2392,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           messages,
           onProgress: (done, total) =>
               task.update(current: done, total: total),
+          onByteProgress: (bytesDone, bytesTotal) => task.update(
+            fraction: bytesTotal > 0 ? bytesDone / bytesTotal : null,
+            progressText: bytesTotal > 0
+                ? '${formatBytes(bytesDone)} ${tr('de')} '
+                      '${formatBytes(bytesTotal)}'
+                : null,
+          ),
         ),
         total: ShareService.shareFileCount(messages),
       );
       result = await shield.run(() => shareService.sharePrepared(prepared));
     } catch (e) {
       debugPrint('Erro ao compartilhar: $e');
-      if (mounted) _showSnack(tr('Não foi possível compartilhar.'));
+      // Falha de espaço/cópia nomeia o problema; o resto fica no
+      // aviso genérico de sempre.
+      final detail = e.toString();
+      if (mounted) {
+        _showSnack(
+          detail.contains('Espaço insuficiente') ||
+                  detail.contains('Não foi possível preparar o arquivo')
+              ? tr(detail.replaceFirst('Exception: ', ''))
+              : tr('Não foi possível compartilhar.'),
+        );
+      }
       return;
     }
     if (!mounted) return;
@@ -2557,6 +2667,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     try {
       await repo.deleteMessagesMany(_selectedIds);
+      // O repositório já apaga os rascunhos das excluídas; o mapa
+      // desta tela também, para um flush posterior não ressuscitar
+      // rascunho de anotação que não existe mais.
+      for (final id in _selectedIds) {
+        _pendingDrafts.remove(id);
+        _editDraftDebounces.remove(id)?.cancel();
+      }
       if (!mounted) return;
       // Seleção zerada e volta ao modo normal.
       _exitSelection();
@@ -2741,6 +2858,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void dispose() {
     _disposed = true;
     _searchSession.removeListener(_onSearchSessionChanged);
+    showInNoteSignal.removeListener(_onShowInNote);
     if (_registeredRoute != null) {
       _searchSession.unregisterScreen(_registeredRoute!);
     }
@@ -2757,6 +2875,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (_draftLoaded && !_protected) {
       unawaited(_repo.saveDraft(widget.conversationId, _controller.text));
     }
+
+    // Idem a alteração parcial de uma anotação em edição: o
+    // rascunho já está em memória e a gravação em disco sai agora.
+    _flushAnnotationDrafts();
 
     _controller.dispose();
     _blankFocus.dispose();
@@ -2816,28 +2938,319 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!mounted) return;
     final text = message.conteudoTexto ?? '';
     if (isTableText(text)) {
-      final rows = await showTableEditorDialog(
-        context,
-        initial: tableRows(text),
-      );
-      if (rows == null || !mounted) return;
-      await ref
-          .read(conversationRepositoryProvider)
-          .updateMessageContent(message.id, replaceTable(text, rows));
+      await _editTableAnnotation(message);
       return;
     }
     if (isChecklistText(text)) {
-      final items = await showChecklistEditorDialog(
-        context,
-        initial: checklistItems(text),
-      );
-      if (items == null || !mounted) return;
-      await ref
-          .read(conversationRepositoryProvider)
-          .updateMessageContent(message.id, replaceChecklist(text, items));
+      await _editChecklistAnnotation(message);
       return;
     }
-    _startInlineEdit(message);
+    // Com rascunho pendente, a edição continua da alteração parcial,
+    // não do texto salvo.
+    final draft = _pendingDrafts[message.id];
+    _startInlineEdit(
+      message,
+      draftText: draft != null && draft.kind == AnnotationEditKind.text
+          ? draft.draftText
+          : null,
+    );
+  }
+
+  // -------------------------------------------------------------------
+  // Rascunho de edição de anotação (texto / lista / tabela)
+  // -------------------------------------------------------------------
+
+  /// Guarda a alteração parcial: memória já (trocar de tela/anotação
+  /// na mesma sessão nunca perde) e disco com debounce de 400 ms —
+  /// ou já, com [persistNow] (sair da tela/app). Voltar ao texto
+  /// original apaga o rascunho: não há mais alteração pendente.
+  void _rememberAnnotationDraft({
+    required String messageId,
+    required String? envelopeId,
+    required AnnotationEditKind kind,
+    required String baseText,
+    required String draftText,
+    bool persistNow = false,
+  }) {
+    if (draftText == baseText) {
+      _forgetAnnotationDraft(messageId);
+      return;
+    }
+    final draft = AnnotationEditDraft(
+      messageId: messageId,
+      conversationId: widget.conversationId,
+      envelopeId: envelopeId,
+      kind: kind,
+      baseText: baseText,
+      draftText: draftText,
+      updatedAt: DateTime.now(),
+    );
+    EditDraftStore.rememberAnnotation(draft);
+    _pendingDrafts[messageId] = draft;
+    _editDraftDebounces.remove(messageId)?.cancel();
+    if (persistNow) {
+      unawaited(_persistAnnotationDraft(draft));
+    } else {
+      _editDraftDebounces[messageId] = Timer(
+        const Duration(milliseconds: 400),
+        () => unawaited(_persistAnnotationDraft(draft)),
+      );
+    }
+  }
+
+  Future<void> _persistAnnotationDraft(AnnotationEditDraft draft) async {
+    // Um rascunho mais novo (ou o descarte) já tomou o lugar deste:
+    // gravar agora ressuscitaria a alteração antiga.
+    if (!identical(
+      EditDraftStore.annotationInMemory(draft.messageId),
+      draft,
+    )) {
+      return;
+    }
+    final encoded = await _repo.encodeEditDraftPayload(
+      widget.conversationId,
+      draft.encode(),
+    );
+    // Cancelou/salvou enquanto cifrava: não ressuscita o rascunho.
+    if (!identical(
+      EditDraftStore.annotationInMemory(draft.messageId),
+      draft,
+    )) {
+      return;
+    }
+    await EditDraftStore.persistAnnotation(draft, encoded);
+  }
+
+  /// Descarta o rascunho (salvou ou cancelou): o original volta a
+  /// ser o que aparece, sem indicador.
+  void _forgetAnnotationDraft(String messageId) {
+    _editDraftDebounces.remove(messageId)?.cancel();
+    _pendingDrafts.remove(messageId);
+    unawaited(EditDraftStore.forgetAnnotation(messageId));
+  }
+
+  /// Grava já todos os rascunhos pendentes (sair da tela, trocar de
+  /// nota/envelope, app em segundo plano, fechar). A edição inline
+  /// aberta entra com o texto como está no campo.
+  void _flushAnnotationDrafts() {
+    final editingId = _editingMessageId;
+    final controller = _editController;
+    final initialText = _editingInitialText;
+    if (editingId != null && controller != null && initialText != null) {
+      _rememberAnnotationDraft(
+        messageId: editingId,
+        envelopeId: _editingEnvelopeId,
+        kind: AnnotationEditKind.text,
+        baseText: initialText,
+        draftText: controller.text,
+        persistNow: true,
+      );
+    }
+    for (final draft in _pendingDrafts.values.toList()) {
+      _editDraftDebounces.remove(draft.messageId)?.cancel();
+      unawaited(_persistAnnotationDraft(draft));
+    }
+  }
+
+  /// Carrega os rascunhos pendentes deste nível ao abrir a nota e
+  /// retoma a edição de texto mais recente. Rascunho de anotação
+  /// excluída ou já salva por outro caminho é descartado; o de outro
+  /// envelope fica para a tela daquele nível.
+  Future<void> _loadAnnotationDrafts() async {
+    final drafts = await EditDraftStore.loadAnnotationDrafts(
+      widget.conversationId,
+      decode: (stored) =>
+          _repo.decodeEditDraftPayload(widget.conversationId, stored),
+    );
+    if (!mounted || _disposed) return;
+    // Sem filtrar pelo envelope gravado no rascunho: a anotação pode
+    // ter mudado de nível depois, e quem decide é o envelope atual
+    // dela — assim o rascunho acompanha a anotação dentro da nota.
+    if (drafts.isNotEmpty) {
+      final messages = await _repo.getMessagesByIds(
+        drafts.map((draft) => draft.messageId),
+      );
+      if (!mounted || _disposed) return;
+      final byId = {for (final message in messages) message.id: message};
+      for (final draft in drafts) {
+        final message = byId[draft.messageId];
+        if (message == null || message.tipo != MessageType.texto) {
+          unawaited(EditDraftStore.forgetAnnotation(draft.messageId));
+          continue;
+        }
+        // Mudou de nível depois do rascunho: ele espera na tela de lá.
+        if (message.envelopeId != widget.envelopeId) continue;
+        // O conteúdo salvo já é o do rascunho (salvou por outro
+        // caminho): nada pendente.
+        if ((message.conteudoTexto ?? '') == draft.draftText) {
+          unawaited(EditDraftStore.forgetAnnotation(draft.messageId));
+          continue;
+        }
+        _pendingDrafts[draft.messageId] = draft;
+      }
+    }
+    _annotationDraftsLoaded = true;
+    final textDrafts =
+        _pendingDrafts.values
+            .where((draft) => draft.kind == AnnotationEditKind.text)
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    _autoResumeDraftId = textDrafts.firstOrNull?.messageId;
+    if (mounted) setState(() {});
+    unawaited(_maybeAutoResumeDraft());
+  }
+
+  /// Ao voltar para a nota, a edição de texto pendente mais recente
+  /// reabre em estado de alteração, com a mudança parcial no campo
+  /// (rolando até a anotação se ela estiver fora da janela). Lista e
+  /// tabela não reabrem o editor sozinhas: mostram o indicador
+  /// "Edição não salva" com Continuar/Descartar. Uma vez por tela —
+  /// cancelar/salvar resolve, e os demais rascunhos ficam no
+  /// indicador.
+  Future<void> _maybeAutoResumeDraft() async {
+    if (_autoResumeDraftDone ||
+        !_annotationDraftsLoaded ||
+        !_paginationReady) {
+      return;
+    }
+    if (widget.initialMessageId != null ||
+        _locked ||
+        _selecting ||
+        _searchActive ||
+        _editingMessageId != null) {
+      _autoResumeDraftDone = true;
+      return;
+    }
+    final draftId = _autoResumeDraftId;
+    if (draftId == null) return;
+    final draft = _pendingDrafts[draftId];
+    _autoResumeDraftDone = true;
+    if (draft == null) return;
+    if (!_ids.contains(draft.messageId)) {
+      await _scrollToMessageById(draft.messageId);
+    }
+    if (!mounted || _disposed || _editingMessageId != null) return;
+    final message = _ordered
+        .where((m) => m.id == draft.messageId)
+        .firstOrNull;
+    if (message == null) return;
+    _startInlineEdit(message, draftText: draft.draftText);
+  }
+
+  /// Indicador "Edição não salva": continuar de onde parou (o mesmo
+  /// caminho do toque na anotação) ou descartar e voltar ao
+  /// original.
+  void _resumePendingDraft(Message message) => _editMessage(message);
+
+  void _discardPendingDraft(Message message) {
+    _forgetAnnotationDraft(message.id);
+    if (mounted) setState(() {});
+  }
+
+  /// Estaciona a edição inline aberta antes de abrir outro editor:
+  /// a alteração parcial vira rascunho pendente (indicador), em vez
+  /// de ser descartada como antes.
+  void _parkInlineEdit() {
+    if (_editingMessageId == null) return;
+    _flushAnnotationDrafts();
+    _endInlineEdit();
+  }
+
+  /// Edição da lista de tarefas com rascunho: cada alteração parcial
+  /// é guardada; sair sem salvar mantém o rascunho (indicador),
+  /// Cancelar descarta e volta ao original, Salvar grava pelo
+  /// caminho de sempre e limpa o rascunho.
+  Future<void> _editChecklistAnnotation(Message message) async {
+    _parkInlineEdit();
+    final base = message.conteudoTexto ?? '';
+    final draft = _pendingDrafts[message.id];
+    final initial =
+        draft != null && draft.kind == AnnotationEditKind.checklist
+        ? checklistItems(draft.draftText)
+        : checklistItems(base);
+    var discarded = false;
+    final items = await showChecklistEditorDialog(
+      context,
+      initial: initial,
+      onChanged: (items) => _rememberAnnotationDraft(
+        messageId: message.id,
+        envelopeId: message.envelopeId,
+        kind: AnnotationEditKind.checklist,
+        baseText: base,
+        draftText: replaceChecklist(base, items),
+      ),
+      onDiscardDraft: () {
+        discarded = true;
+        _forgetAnnotationDraft(message.id);
+      },
+    );
+    if (!mounted) return;
+    if (items == null) {
+      if (!discarded) _flushAnnotationDrafts();
+      setState(() {});
+      return;
+    }
+    try {
+      await _repo.updateMessageContent(
+        message.id,
+        replaceChecklist(base, items),
+      );
+    } catch (e) {
+      debugPrint('Erro ao salvar anotação: $e');
+      if (!mounted) return;
+      _showSnack(tr('Não foi possível salvar a anotação.'));
+      _flushAnnotationDrafts();
+      setState(() {});
+      return;
+    }
+    _forgetAnnotationDraft(message.id);
+    if (mounted) setState(() {});
+  }
+
+  /// Idem [_editChecklistAnnotation], para a tabela.
+  Future<void> _editTableAnnotation(Message message) async {
+    _parkInlineEdit();
+    final base = message.conteudoTexto ?? '';
+    final draft = _pendingDrafts[message.id];
+    final initial =
+        (draft != null && draft.kind == AnnotationEditKind.table
+            ? tableRows(draft.draftText)
+            : null) ??
+        tableRows(base);
+    var discarded = false;
+    final rows = await showTableEditorDialog(
+      context,
+      initial: initial,
+      onChanged: (rows) => _rememberAnnotationDraft(
+        messageId: message.id,
+        envelopeId: message.envelopeId,
+        kind: AnnotationEditKind.table,
+        baseText: base,
+        draftText: replaceTable(base, rows),
+      ),
+      onDiscardDraft: () {
+        discarded = true;
+        _forgetAnnotationDraft(message.id);
+      },
+    );
+    if (!mounted) return;
+    if (rows == null) {
+      if (!discarded) _flushAnnotationDrafts();
+      setState(() {});
+      return;
+    }
+    try {
+      await _repo.updateMessageContent(message.id, replaceTable(base, rows));
+    } catch (e) {
+      debugPrint('Erro ao salvar anotação: $e');
+      if (!mounted) return;
+      _showSnack(tr('Não foi possível salvar a anotação.'));
+      _flushAnnotationDrafts();
+      setState(() {});
+      return;
+    }
+    _forgetAnnotationDraft(message.id);
+    if (mounted) setState(() {});
   }
 
   /// Começa a edição inline: o balão/linha vira o campo editável e,
@@ -2846,15 +3259,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// tempo confundiam o usuário. O rascunho de nova anotação
   /// ([_controller]) não é tocado: ao sair da edição ele volta como
   /// estava. Tocar noutra anotação enquanto edita troca a edição
-  /// para ela, descartando o texto em andamento (comportamento de
-  /// antes).
-  void _startInlineEdit(Message message) {
+  /// para ela; a alteração parcial da anterior vira rascunho
+  /// pendente (indicador "Edição não salva"), não é descartada.
+  /// Com [draftText], o campo abre com a alteração parcial guardada
+  /// e o Salvar já nasce habilitado contra o texto salvo.
+  void _startInlineEdit(Message message, {String? draftText}) {
+    if (_editingMessageId != null && _editingMessageId != message.id) {
+      _flushAnnotationDrafts();
+    }
     final previous = _editController;
     final initialText = message.conteudoTexto ?? '';
+    final controller = TextEditingController(text: draftText ?? initialText);
+    if (draftText != null) {
+      controller.selection = TextSelection.collapsed(
+        offset: controller.text.length,
+      );
+    }
+    // Cada tecla alimenta o rascunho da alteração parcial.
+    controller.addListener(() {
+      if (_editingMessageId != message.id ||
+          !identical(_editController, controller)) {
+        return;
+      }
+      _rememberAnnotationDraft(
+        messageId: message.id,
+        envelopeId: message.envelopeId,
+        kind: AnnotationEditKind.text,
+        baseText: initialText,
+        draftText: controller.text,
+      );
+    });
     setState(() {
       _editingMessageId = message.id;
       _editingInitialText = initialText;
-      _editController = TextEditingController(text: initialText);
+      _editingEnvelopeId = message.envelopeId;
+      _editController = controller;
       _savingEdit = false;
     });
     // O campo da edição anterior desmonta neste rebuild; descartar o
@@ -2917,6 +3356,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     setState(() {
       _editingMessageId = null;
       _editingInitialText = null;
+      _editingEnvelopeId = null;
       _editController = null;
       _savingEdit = false;
     });
@@ -2945,19 +3385,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           .updateMessageContent(messageId, controller.text.trim());
     } catch (e) {
       debugPrint('Erro ao salvar anotação: $e');
+      // Não salvou: o rascunho continua guardado para tentar de novo.
+      _flushAnnotationDrafts();
       if (!mounted) return;
       _showSnack(tr('Não foi possível salvar a anotação.'));
       setState(() => _savingEdit = false);
       return;
     }
+    _forgetAnnotationDraft(messageId);
     if (!mounted) return;
     _endInlineEdit();
   }
 
-  /// Cancela a edição inline: descarta o campo e o texto original
-  /// volta (o balão é reconstruído com o conteúdo do banco).
+  /// Cancela a edição inline: descarta o rascunho da alteração
+  /// parcial e o texto original volta (o balão é reconstruído com o
+  /// conteúdo do banco). Sair da tela sem cancelar, ao contrário,
+  /// mantém o rascunho para continuar depois.
   void _cancelInlineEdit() {
     if (_savingEdit) return;
+    final messageId = _editingMessageId;
+    if (messageId != null) _forgetAnnotationDraft(messageId);
     _endInlineEdit();
   }
 
@@ -3000,6 +3447,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
     if (message.tipo == MessageType.envelope) {
       return () {
+        _flushAnnotationDrafts();
         _dismissKeyboard();
         Navigator.push<void>(
           context,
@@ -3063,9 +3511,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  /// [hideMediaName] é o estado efetivo (nota > global): o item de
+  /// nome da mídia diz "Mostrar nome da mídia" com os nomes ocultos
+  /// e "Ocultar nome da mídia" com eles visíveis, com o ícone do
+  /// estado.
   PreferredSizeWidget _buildNormalAppBar(
     AsyncValue<Conversation?> conversationAsync, {
     required bool notebook,
+    required bool hideMediaName,
   }) {
     final title = conversationAsync.maybeWhen(
       data: (conversation) => conversation?.titulo ?? '',
@@ -3162,8 +3615,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             PopupMenuItem(
               value: 'hide_media_names',
               child: ListTile(
-                leading: Icon(Icons.image_outlined),
-                title: Text(tr('Nome de foto, vídeo, folha e áudio…')),
+                leading: Icon(
+                  hideMediaName
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+                title: Text(
+                  hideMediaName
+                      ? tr('Mostrar nome da mídia')
+                      : tr('Ocultar nome da mídia'),
+                ),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -3244,6 +3705,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // precisa ser gravado (e aguardado) aqui — senão a nova tela pode
     // carregar o rascunho antigo antes do save do dispose terminar.
     _debounce?.cancel();
+    _flushAnnotationDrafts();
     if (_draftLoaded && !_protected) {
       await _repo.saveDraft(widget.conversationId, _controller.text);
     }
@@ -3363,6 +3825,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           _closeWordSearch();
         } else {
           _debounce?.cancel();
+          _flushAnnotationDrafts();
           final navigator = Navigator.of(context);
           if (_draftLoaded && !_protected) {
             await _repo.saveDraft(widget.conversationId, _controller.text);
@@ -3377,7 +3840,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ? _buildSelectionAppBar(notebook: notebook)
             : _editingMessageId != null && _editController != null
             ? _buildEditingAppBar()
-            : _buildNormalAppBar(conversationAsync, notebook: notebook),
+            : _buildNormalAppBar(
+              conversationAsync,
+              notebook: notebook,
+              hideMediaName: hideMediaName,
+            ),
         body: Focus(
           focusNode: _blankFocus,
           child: Column(
@@ -3485,6 +3952,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                     ? _editController
                                     : null,
                                 editSaving: _savingEdit,
+                                onStructuredEdit: _selecting
+                                    ? null
+                                    : _editMessage,
+                                pendingEditDraft:
+                                    !_selecting &&
+                                    _pendingDrafts.containsKey(message.id),
+                                onResumeEditDraft: () =>
+                                    _resumePendingDraft(message),
+                                onDiscardEditDraft: () =>
+                                    _discardPendingDraft(message),
                                 onLongPressStart: canDrag
                                     ? (_) => HapticFeedback.mediumImpact()
                                     : null,

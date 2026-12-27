@@ -461,6 +461,99 @@ void main() {
         await unmount(tester);
       },
     );
+
+    testWidgets(
+      'sair no meio da edição e voltar retoma a alteração parcial; '
+      'cancelar volta ao original',
+      (tester) async {
+        await pumpChat(tester);
+        await tester.tap(find.text('Texto original'));
+        await _pumpFrames(tester);
+        await tester.enterText(find.byType(TextField), 'Texto parcial');
+        await _pumpFrames(tester, 3);
+
+        // Sai da nota sem salvar nem cancelar.
+        await unmount(tester);
+
+        // Ao voltar, a anotação continua em estado de alteração,
+        // com a mudança parcial no campo e Salvar habilitado.
+        await pumpChat(tester);
+        expect(find.text('Editando anotação'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'Texto parcial',
+        );
+        expect(saveButton(tester).onPressed, isNotNull);
+        // O banco continua com o original: rascunho não é salvamento.
+        expect(
+          (await repo.getMessagesByIds([messageId])).single.conteudoTexto,
+          'Texto original',
+        );
+
+        // Cancelar descarta o rascunho e volta ao original...
+        await tester.tap(find.widgetWithText(TextButton, 'Cancelar'));
+        await _pumpFrames(tester);
+        expect(find.text('Editando anotação'), findsNothing);
+        expect(find.text('Texto original'), findsOneWidget);
+        expect(find.text('Edição não salva'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // ...e reabrir não retoma mais nada.
+        await unmount(tester);
+        await pumpChat(tester);
+        expect(find.text('Editando anotação'), findsNothing);
+        expect(find.text('Texto original'), findsOneWidget);
+        await unmount(tester);
+      },
+    );
+
+    testWidgets(
+      'lista de tarefas: sair sem salvar mostra "Edição não salva" e '
+      'Continuar retoma; Cancelar volta ao original',
+      (tester) async {
+        await repo.appendMessages(conversationId, [
+          const NewMessage.texto('- [ ] Comprar leite\n- [ ] Pagar conta'),
+        ]);
+        await pumpChat(tester);
+
+        await tester.tap(find.text('Comprar leite'));
+        await _pumpFrames(tester);
+        expect(find.text('Lista de tarefas'), findsOneWidget);
+        await tester.enterText(
+          find.byType(TextField).first,
+          'Comprar pão',
+        );
+        await _pumpFrames(tester, 3);
+
+        // Volta (sistema) sem salvar nem cancelar: o rascunho fica.
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester);
+        expect(find.text('Lista de tarefas'), findsNothing);
+        expect(find.text('Edição não salva'), findsOneWidget);
+        expect(find.text('Comprar leite'), findsOneWidget);
+
+        // Continuar retoma a alteração parcial no editor.
+        await tester.tap(find.widgetWithText(TextButton, 'Continuar'));
+        await _pumpFrames(tester);
+        expect(find.text('Lista de tarefas'), findsOneWidget);
+        expect(
+          tester
+              .widget<TextField>(find.byType(TextField).first)
+              .controller!
+              .text,
+          'Comprar pão',
+        );
+
+        // Cancelar descarta o rascunho: indicador some, original fica.
+        await tester.tap(find.widgetWithText(TextButton, 'Cancelar'));
+        await _pumpFrames(tester);
+        expect(find.text('Edição não salva'), findsNothing);
+        expect(find.text('Comprar leite'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await unmount(tester);
+      },
+    );
   });
 
   group('persistência da edição inline', () {

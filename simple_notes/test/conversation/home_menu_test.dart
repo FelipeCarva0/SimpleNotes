@@ -218,5 +218,26 @@ void main() {
       expect(find.text('Exibir'), findsOneWidget);
       expect(find.text('Por atividade'), findsNothing);
     });
+
+    testWidgets(
+      'restaurar/criar nota de ZIP é uma opção única, com ícone',
+      (tester) async {
+        await pumpHome(tester);
+        await tester.tap(
+          find.byTooltip('Restaurar backup ou criar nota de um ZIP'),
+        );
+        await _pumpFrames(tester);
+
+        // Uma opção só: as duas antigas não existem mais.
+        expect(
+          find.text('Restaurar backup ou criar nota de um ZIP'),
+          findsOneWidget,
+        );
+        expect(find.text('Restaurar backup'), findsNothing);
+        expect(find.text('Criar nota de um ZIP'), findsNothing);
+        expect(find.byIcon(Icons.settings_backup_restore), findsOneWidget);
+        expect(find.byType(ListTile), findsOneWidget);
+      },
+    );
   });
 }

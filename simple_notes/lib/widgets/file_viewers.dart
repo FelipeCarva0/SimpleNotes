@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter_highlight/flutter_highlight.dart';
 import 'package:flutter_highlight/themes/atom-one-dark.dart';
@@ -15,8 +15,14 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
+import '../backup/zip_reader.dart' as zipstream;
+import '../media/media_cache.dart';
+import '../storage/media_storage.dart';
+import '../utils/file_kind.dart' show maxSvgBytes;
+import 'background_loading.dart';
 import '../utils/format.dart';
 import '../utils/text_normalize.dart';
+import '../l10n/app_strings.dart';
 import '../l10n/translations.dart';
 import 'highlighted_text.dart';
 import 'landscape_form_dialog.dart';
@@ -56,6 +62,187 @@ class UnsupportedView extends StatelessWidget {
       ),
     );
   }
+}
+
+
+// ---------------------------------------------------------------------
+// Arquivo gigante nos visualizadores de contêiner (ZIP e os formatos
+// que são ZIP por dentro: XLSX/DOCX/EPUB/PPTX)
+// ---------------------------------------------------------------------
+//
+// Regra: qualquer tamanho de arquivo abre sem carregar o arquivo
+// inteiro na memória. A estrutura vem do diretório central do ZIP
+// (StreamingZipReader, só metadados) e cada entrada necessária é
+// extraída em fluxo. O que continua inevitável é analisar o
+// conteúdo (XML/texto/imagens embutidas) em memória para montar a
+// tela: esse conteúdo analisado tem o limite técnico declarado
+// abaixo, e passar dele recusa com mensagem nomeando o limite e
+// oferecendo abrir em outro app — nunca morte silenciosa. Entradas
+// que o visualizador não usa (ex.: um vídeo de 2 GB embutido num
+// DOCX) nem são extraídas, então não contam para o limite.
+
+/// Limite do conteúdo extraído para análise em memória nos
+/// visualizadores XLSX/DOCX/EPUB/PPTX (soma das entradas usadas).
+const maxContainerParsedBytes = 64 * 1024 * 1024;
+
+/// Imagem embutida maior que isto não é carregada na tela do
+/// documento: vira um aviso no lugar dela (o resto abre normal).
+const maxContainerImageBytes = 16 * 1024 * 1024;
+
+/// Recusa clara de visualização interna, com a mensagem já pronta
+/// para a tela (nomeando o limite, quando é limite).
+class ViewerLimitException implements Exception {
+  final String message;
+  const ViewerLimitException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Motivo a mostrar quando a abertura falhou por limite declarado.
+String? _limitReason(Object? error) =>
+    error is ViewerLimitException ? error.message : null;
+
+String _containerTooLargeMessage() =>
+    '${tr('Este arquivo é grande demais para a visualização interna: o conteúdo a analisar passa do limite de')} '
+    '${formatBytes(maxContainerParsedBytes)}. '
+    '${tr('Abra em outro app para ver o conteúdo completo.')}';
+
+/// Extrai de [file] (um ZIP) só as entradas que [include] aceita,
+/// em fluxo, devolvendo nome -> bytes. Entrada recusada por
+/// [include] não é lida. Se a soma das aceitas passar de
+/// [maxContainerParsedBytes], recusa nomeando o limite antes de
+/// extrair a entrada que estoura (o tamanho vem do diretório
+/// central; a extração em fluxo confere o tamanho real durante).
+Future<Map<String, List<int>>> _readContainerEntries(
+  File file,
+  bool Function(String name, int size) include, {
+  bool Function(String name, int size)? oversizedImage,
+}) async {
+  final reader = await zipstream.StreamingZipReader.open(file);
+  final out = <String, List<int>>{};
+  var total = 0;
+  Directory? tempDir;
+  try {
+    for (final entry in reader.entries) {
+      if (!entry.isFile || entry.isSymbolicLink) continue;
+      if (!include(entry.name, entry.size)) continue;
+      if (oversizedImage != null &&
+          entry.size > maxContainerImageBytes &&
+          oversizedImage(entry.name, entry.size)) {
+        // Imagem embutida grande demais para a tela: não extrai;
+        // a lista vazia marca o lugar para o aviso no documento.
+        out[entry.name] = const [];
+        continue;
+      }
+      total += entry.size;
+      if (total > maxContainerParsedBytes) {
+        throw ViewerLimitException(_containerTooLargeMessage());
+      }
+      tempDir ??= await Directory.systemTemp.createTemp('envelo_doc_');
+      final tempFile = File('${tempDir.path}/parte_${entry.index}');
+      await reader.extractTo(
+        entry,
+        tempFile,
+        maxOutputBytes: maxContainerParsedBytes,
+      );
+      out[entry.name] = await tempFile.readAsBytes();
+      await tempFile.delete();
+    }
+  } finally {
+    if (tempDir != null) {
+      try {
+        await tempDir.delete(recursive: true);
+      } catch (_) {
+        // Temporário: o sistema limpa depois se algo segurar.
+      }
+    }
+  }
+  return out;
+}
+
+/// Entradas que cada formato realmente analisa. O resto do
+/// contêiner (mídia embutida gigante, fontes, miniaturas) fica no
+/// disco, sem ser extraído.
+bool _xlsxEntry(String name, int size) =>
+    name == 'xl/sharedStrings.xml' ||
+    name == 'xl/styles.xml' ||
+    name == 'xl/workbook.xml' ||
+    name == 'xl/_rels/workbook.xml.rels' ||
+    (name.startsWith('xl/worksheets/') && name.endsWith('.xml'));
+
+bool _docxEntry(String name, int size) =>
+    name == 'word/document.xml' ||
+    name == 'word/_rels/document.xml.rels' ||
+    name.startsWith('word/media/');
+
+bool _docxImage(String name, int size) => name.startsWith('word/media/');
+
+bool _epubEntry(String name, int size) =>
+    name == 'META-INF/container.xml' ||
+    name.endsWith('.opf') ||
+    name.endsWith('.xhtml') ||
+    name.endsWith('.xml') ||
+    name.endsWith('.html') ||
+    name.endsWith('.htm') ||
+    // Imagens do livro: qualquer pasta (as grandes demais viram
+    // aviso no lugar, sem serem extraídas).
+    const {
+      'jpg',
+      'jpeg',
+      'png',
+      'gif',
+      'webp',
+      'bmp',
+    }.contains(_zipExtension(name));
+
+bool _epubImage(String name, int size) => const {
+  'jpg',
+  'jpeg',
+  'png',
+  'gif',
+  'webp',
+  'bmp',
+}.contains(_zipExtension(name));
+
+bool _pptxEntry(String name, int size) =>
+    name == 'ppt/presentation.xml' ||
+    name == 'ppt/_rels/presentation.xml.rels' ||
+    (name.startsWith('ppt/slides/') && name.endsWith('.xml')) ||
+    (name.startsWith('ppt/slides/_rels/') && name.endsWith('.rels')) ||
+    name.startsWith('ppt/media/');
+
+bool _pptxImage(String name, int size) => name.startsWith('ppt/media/');
+
+/// Aviso no lugar de uma imagem embutida grande demais para a tela.
+DocxParagraph _oversizedImageBlock() => DocxParagraph([
+  DocxRun(
+    '${tr('[Imagem grande demais para exibir aqui: passa de')} '
+    '${formatBytes(maxContainerImageBytes)}.]',
+  ),
+]);
+
+/// Análise fora da thread principal, com o idioma ativo levado
+/// para o isolate (senão os textos gerados na análise — título de
+/// capítulo, aviso de imagem grande — sairiam em português).
+List<XlsxSheet> _parseXlsxInIsolate((Map<String, List<int>>, String) args) {
+  AppStrings.currentCode = args.$2;
+  return parseXlsx(args.$1);
+}
+
+List<DocxBlock> _parseDocxInIsolate((Map<String, List<int>>, String) args) {
+  AppStrings.currentCode = args.$2;
+  return parseDocx(args.$1);
+}
+
+List<EpubChapter> _parseEpubInIsolate((Map<String, List<int>>, String) args) {
+  AppStrings.currentCode = args.$2;
+  return parseEpub(args.$1);
+}
+
+List<PptxSlide> _parsePptxInIsolate((Map<String, List<int>>, String) args) {
+  AppStrings.currentCode = args.$2;
+  return parsePptx(args.$1);
 }
 
 // ---------------------------------------------------------------------
@@ -176,7 +363,10 @@ class ImageViewer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final image = Image.file(
+    // MediaFileImage: após editar e salvar no mesmo caminho, a
+    // página mostra a imagem nova sem sair do visualizador (o cache
+    // por caminho segurava a antiga mesmo com evict).
+    final image = MediaFileImage(
       file,
       fit: BoxFit.contain,
       errorBuilder: (_, _, _) => UnsupportedView(
@@ -197,7 +387,7 @@ class ImageViewer extends StatelessWidget {
 // SVG
 // ---------------------------------------------------------------------
 
-class SvgViewer extends StatelessWidget {
+class SvgViewer extends StatefulWidget {
   final File file;
   final VoidCallback onOpenExternal;
   final ValueChanged<bool>? onZoomChanged;
@@ -215,22 +405,60 @@ class SvgViewer extends StatelessWidget {
   });
 
   @override
+  State<SvgViewer> createState() => _SvgViewerState();
+}
+
+class _SvgViewerState extends State<SvgViewer> {
+  // SVG é texto analisado inteiro na memória: conferir o tamanho
+  // (só o stat, sem ler o arquivo) antes de entregar ao parser.
+  late final Future<int> _length = widget.file.length();
+
+  @override
   Widget build(BuildContext context) {
+    return FutureBuilder<int>(
+      future: _length,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return UnsupportedView(
+            reason: tr(
+              'Não foi possível exibir este SVG (recursos não suportados).',
+            ),
+            onOpenExternal: widget.onOpenExternal,
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.data! > maxSvgBytes) {
+          return UnsupportedView(
+            reason:
+                '${tr('Este SVG é grande demais para a visualização interna: passa do limite de')} '
+                '${formatBytes(maxSvgBytes)}. '
+                '${tr('Abra em outro app para ver o conteúdo completo.')}',
+            onOpenExternal: widget.onOpenExternal,
+          );
+        }
+        return _buildSvg(context);
+      },
+    );
+  }
+
+  Widget _buildSvg(BuildContext context) {
     final svg = SvgPicture.file(
-      file,
+      widget.file,
       fit: BoxFit.contain,
       placeholderBuilder: (_) =>
           const Center(child: CircularProgressIndicator()),
       errorBuilder: (_, _, _) => UnsupportedView(
         reason: tr('Não foi possível exibir este SVG (recursos não suportados).'),
-        onOpenExternal: onOpenExternal,
+        onOpenExternal: widget.onOpenExternal,
       ),
     );
     return _Zoomable(
-      onZoomChanged: onZoomChanged,
-      onTap: onTap,
-      active: active,
-      child: fill ? SizedBox.expand(child: svg) : svg,
+      onZoomChanged: widget.onZoomChanged,
+      onTap: widget.onTap,
+      active: widget.active,
+      child: widget.fill ? SizedBox.expand(child: svg) : svg,
     );
   }
 }
@@ -2353,9 +2581,13 @@ class _CsvFileViewerState extends State<CsvFileViewer>
 // ---------------------------------------------------------------------
 
 class XlsxSheet {
-  const XlsxSheet(this.name, this.rows);
+  const XlsxSheet(this.name, this.rows, {this.truncated = false});
   final String name;
   final List<List<String>> rows;
+
+  /// True quando a planilha passou do teto de linhas/colunas
+  /// exibidas (a tela avisa; nada some em silêncio).
+  final bool truncated;
 }
 
 String _xmlDecode(String s) => s
@@ -2374,13 +2606,13 @@ String _attr(String tag, String name) =>
 
 /// Lê um XLSX (zip de XML) sem pacote novo: planilhas, textos
 /// compartilhados, valores calculados das fórmulas e datas.
-List<XlsxSheet> parseXlsx(List<int> bytes) {
-  final zip = ZipDecoder().decodeBytes(bytes);
+/// Recebe só as entradas já extraídas em fluxo (ver
+/// [_readContainerEntries]): o arquivo inteiro nunca entra na
+/// memória, e mídia embutida gigante nem é extraída.
+List<XlsxSheet> parseXlsx(Map<String, List<int>> entries) {
   String? read(String path) {
-    for (final f in zip.files) {
-      if (f.name == path) return utf8.decode(f.content as List<int>);
-    }
-    return null;
+    final bytes = entries[path];
+    return bytes == null ? null : utf8.decode(bytes);
   }
 
   final shared = <String>[];
@@ -2445,12 +2677,13 @@ List<XlsxSheet> parseXlsx(List<int> bytes) {
     if (!target.startsWith('xl/')) target = 'xl/$target';
     final xml = read(target.replaceAll('xl//', 'xl/'));
     if (xml == null) continue;
-    sheets.add(XlsxSheet(name, _parseSheet(xml, shared, dateStyles)));
+    final (rows, truncated) = _parseSheet(xml, shared, dateStyles);
+    sheets.add(XlsxSheet(name, rows, truncated: truncated));
   }
   return sheets;
 }
 
-List<List<String>> _parseSheet(
+(List<List<String>>, bool) _parseSheet(
   String xml,
   List<String> shared,
   Set<int> dateStyles,
@@ -2518,12 +2751,17 @@ List<List<String>> _parseSheet(
       if (col > maxCol) maxCol = col;
     }
   }
-  if (maxRow < 0) return const [];
-  // Teto de linhas pra não travar em planilha gigante.
+  if (maxRow < 0) return (const [], false);
+  // Tetos de exibição pra não travar em planilha gigante: linhas e
+  // colunas além deles não são materializadas, e a tela avisa.
   final limit = math.min(maxRow, 5000);
-  return List.generate(
-    limit + 1,
-    (r) => List.generate(maxCol + 1, (c) => rows[r]?[c] ?? ''),
+  final colLimit = math.min(maxCol, _maxCsvColumns - 1);
+  return (
+    List.generate(
+      limit + 1,
+      (r) => List.generate(colLimit + 1, (c) => rows[r]?[c] ?? ''),
+    ),
+    maxRow > limit || maxCol > colLimit,
   );
 }
 
@@ -2559,9 +2797,14 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
     super.dispose();
   }
 
-  late final Future<List<XlsxSheet>> _future = widget.file
-      .readAsBytes()
-      .then(parseXlsx);
+  // Extração em fluxo só das entradas analisadas + análise fora da
+  // thread principal: arquivo gigante não trava a tela nem a RAM.
+  late final Future<List<XlsxSheet>> _future = _readContainerEntries(
+    widget.file,
+    _xlsxEntry,
+  ).then(
+    (entries) => compute(_parseXlsxInIsolate, (entries, AppStrings.currentCode)),
+  );
   int _sheet = 0;
   final bool _header = true;
 
@@ -2575,7 +2818,10 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
         }
         final sheets = snapshot.data;
         if (snapshot.hasError || sheets == null || sheets.isEmpty) {
-          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+          return UnsupportedView(
+            reason: _limitReason(snapshot.error),
+            onOpenExternal: widget.onOpenExternal,
+          );
         }
         final sheet = sheets[_sheet.clamp(0, sheets.length - 1)];
         final matches = tableMatches(sheet.rows, query);
@@ -2604,6 +2850,12 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
                         ),
                       ),
                   ],
+                ),
+              ),
+            if (sheet.truncated)
+              _Banner(
+                tr(
+                  'Planilha grande: mostrando só o começo (5.000 linhas e 200 colunas).',
                 ),
               ),
             Expanded(
@@ -2718,12 +2970,10 @@ class DocxImage extends DocxBlock {
 
 /// Lê um DOCX (zip de XML) sem pacote novo: parágrafos com
 /// negrito/itálico, títulos, itens de lista, tabelas e imagens.
-List<DocxBlock> parseDocx(List<int> bytes) {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  final files = {for (final f in zip.files) f.name: f};
+List<DocxBlock> parseDocx(Map<String, List<int>> files) {
   String? read(String path) {
-    final f = files[path];
-    return f == null ? null : utf8.decode(f.content as List<int>);
+    final bytes = files[path];
+    return bytes == null ? null : utf8.decode(bytes);
   }
 
   // Imagens: rId -> caminho dentro do zip.
@@ -2817,7 +3067,9 @@ List<DocxBlock> parseDocx(List<int> bytes) {
       if (blip != null) {
         final path = imagePaths[blip.group(1)];
         final f = path == null ? null : files[path];
-        if (f != null) blocks.add(DocxImage(f.content as List<int>));
+        if (f != null) {
+          blocks.add(f.isEmpty ? _oversizedImageBlock() : DocxImage(f));
+        }
       }
       if (p.plainText.trim().isNotEmpty) blocks.add(p);
     }
@@ -2840,8 +3092,13 @@ class DocxFileViewer extends StatefulWidget {
 
 class _DocxFileViewerState extends State<DocxFileViewer>
     with FileSearchState {
-  late final Future<List<DocxBlock>> _future =
-      widget.file.readAsBytes().then(parseDocx);
+  late final Future<List<DocxBlock>> _future = _readContainerEntries(
+    widget.file,
+    _docxEntry,
+    oversizedImage: _docxImage,
+  ).then(
+    (entries) => compute(_parseDocxInIsolate, (entries, AppStrings.currentCode)),
+  );
   final _scroll = ItemScrollController();
 
   @override
@@ -2897,7 +3154,10 @@ class _DocxFileViewerState extends State<DocxFileViewer>
         }
         final blocks = snapshot.data;
         if (snapshot.hasError || blocks == null || blocks.isEmpty) {
-          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+          return UnsupportedView(
+            reason: _limitReason(snapshot.error),
+            onOpenExternal: widget.onOpenExternal,
+          );
         }
         final texts = blocks.map((b) => b.plainText).toList();
         final matches = textMatches(texts, query);
@@ -3026,12 +3286,12 @@ String _stripTags(String html) => _xmlDecode(
 
 /// Lê um EPUB (zip de XHTML) sem pacote novo: capítulos na ordem
 /// de leitura, títulos, parágrafos, listas e imagens.
-List<EpubChapter> parseEpub(List<int> bytes) {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  final files = {for (final f in zip.files) f.name: f};
+List<EpubChapter> parseEpub(Map<String, List<int>> files) {
   String? read(String path) {
-    final f = files[path];
-    return f == null ? null : utf8.decode(f.content as List<int>, allowMalformed: true);
+    final bytes = files[path];
+    return bytes == null
+        ? null
+        : utf8.decode(bytes, allowMalformed: true);
   }
 
   final container = read('META-INF/container.xml') ?? '';
@@ -3086,7 +3346,9 @@ List<EpubChapter> parseEpub(List<int> bytes) {
       if (m.group(3) != null) {
         final imgPath = resolve(path, m.group(3)!);
         final f = files[imgPath];
-        if (f != null) blocks.add(DocxImage(f.content as List<int>));
+        if (f != null) {
+          blocks.add(f.isEmpty ? _oversizedImageBlock() : DocxImage(f));
+        }
         continue;
       }
       final tag = m.group(1)!.toLowerCase();
@@ -3133,8 +3395,13 @@ class EpubFileViewer extends StatefulWidget {
 
 class _EpubFileViewerState extends State<EpubFileViewer>
     with FileSearchState {
-  late final Future<List<EpubChapter>> _future =
-      widget.file.readAsBytes().then(parseEpub);
+  late final Future<List<EpubChapter>> _future = _readContainerEntries(
+    widget.file,
+    _epubEntry,
+    oversizedImage: _epubImage,
+  ).then(
+    (entries) => compute(_parseEpubInIsolate, (entries, AppStrings.currentCode)),
+  );
   final _scroll = ItemScrollController();
   final _positions = ItemPositionsListener.create();
   int _chapter = 0;
@@ -3201,7 +3468,10 @@ class _EpubFileViewerState extends State<EpubFileViewer>
         }
         final chapters = snapshot.data;
         if (snapshot.hasError || chapters == null || chapters.isEmpty) {
-          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+          return UnsupportedView(
+            reason: _limitReason(snapshot.error),
+            onOpenExternal: widget.onOpenExternal,
+          );
         }
         _chapter = _chapter.clamp(0, chapters.length - 1);
         final chapter = chapters[_chapter];
@@ -3383,12 +3653,12 @@ class PptxSlide {
 
 /// Lê um PPTX (zip de XML) sem pacote novo: slides na ordem da
 /// apresentação, textos (título maior) e imagens de cada slide.
-List<PptxSlide> parsePptx(List<int> bytes) {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  final files = {for (final f in zip.files) f.name: f};
+List<PptxSlide> parsePptx(Map<String, List<int>> files) {
   String? read(String path) {
-    final f = files[path];
-    return f == null ? null : utf8.decode(f.content as List<int>, allowMalformed: true);
+    final bytes = files[path];
+    return bytes == null
+        ? null
+        : utf8.decode(bytes, allowMalformed: true);
   }
 
   // Ordem dos slides pela apresentação; sem ela, ordem numérica.
@@ -3441,7 +3711,9 @@ List<PptxSlide> parsePptx(List<int> bytes) {
       if (m.group(2) != null) {
         final imgPath = imagePaths[m.group(2)];
         final f = imgPath == null ? null : files[imgPath];
-        if (f != null) blocks.add(DocxImage(f.content as List<int>));
+        if (f != null) {
+          blocks.add(f.isEmpty ? _oversizedImageBlock() : DocxImage(f));
+        }
         continue;
       }
       final shape = m.group(1)!;
@@ -3493,8 +3765,13 @@ class PptxFileViewer extends StatefulWidget {
 
 class _PptxFileViewerState extends State<PptxFileViewer>
     with FileSearchState {
-  late final Future<List<PptxSlide>> _future =
-      widget.file.readAsBytes().then(parsePptx);
+  late final Future<List<PptxSlide>> _future = _readContainerEntries(
+    widget.file,
+    _pptxEntry,
+    oversizedImage: _pptxImage,
+  ).then(
+    (entries) => compute(_parsePptxInIsolate, (entries, AppStrings.currentCode)),
+  );
   int _slide = 0;
   Offset? _swipeStart;
   DateTime? _swipeTime;
@@ -3521,7 +3798,10 @@ class _PptxFileViewerState extends State<PptxFileViewer>
         }
         final slides = snapshot.data;
         if (snapshot.hasError || slides == null || slides.isEmpty) {
-          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+          return UnsupportedView(
+            reason: _limitReason(snapshot.error),
+            onOpenExternal: widget.onOpenExternal,
+          );
         }
         final slide = slides[_slide.clamp(0, slides.length - 1)];
 
@@ -4071,6 +4351,7 @@ class _HtmlFileViewerState extends State<HtmlFileViewer>
   final _rawScroll = ItemScrollController();
   String? _cachedText;
   List<DocxBlock> _cachedBlocks = const [];
+  int _resolvedImageBytes = 0;
 
   @override
   void initState() {
@@ -4103,7 +4384,13 @@ class _HtmlFileViewerState extends State<HtmlFileViewer>
       );
       if (!file.existsSync()) return null;
       final length = file.lengthSync();
+      // Imagem local grande demais (ou muitas somando demais) não
+      // entra na memória: o HTML mostra o texto alternativo dela.
       if (length <= 0 || length > 10 * 1024 * 1024) return null;
+      if (_resolvedImageBytes + length > maxContainerImageBytes) {
+        return null;
+      }
+      _resolvedImageBytes += length;
       return file.readAsBytesSync();
     } catch (_) {
       return null;
@@ -4113,6 +4400,7 @@ class _HtmlFileViewerState extends State<HtmlFileViewer>
   List<DocxBlock> _blocksFor(String text) {
     if (_cachedText != text) {
       _cachedText = text;
+      _resolvedImageBytes = 0;
       _cachedBlocks = parseHtml(text, resolveImage: _resolveLocalImage);
     }
     return _cachedBlocks;
@@ -4335,30 +4623,49 @@ class _HtmlFileViewerState extends State<HtmlFileViewer>
 class ZipEntryInfo {
   const ZipEntryInfo({
     required this.path,
+    required this.lowerPath,
     required this.name,
     required this.size,
     required this.isDirectory,
-    this.file,
+    this.index = -1,
   });
 
   final String path;
+
+  /// [path] em minúsculas, pré-computado: ordenar e pesquisar num
+  /// ZIP com dezenas de milhares de entradas não pode baixar a
+  /// caixa de cada caminho a cada comparação/tecla.
+  final String lowerPath;
   final String name;
   final int size;
   final bool isDirectory;
-  final ArchiveFile? file;
+
+  /// Posição da entrada no diretório central do ZIP (para extrair
+  /// em fluxo na pré-visualização); -1 para pasta implícita.
+  final int index;
 }
 
-/// Lista as entradas de um ZIP sem extrair nada para o disco.
-/// Caminhos são normalizados (`\` vira `/`, `..` nunca escapa da
-/// raiz) para a navegação por pastas e para a pré-visualização.
-List<ZipEntryInfo> parseZipEntries(List<int> bytes) {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  if (zip.files.length > 10000) {
-    throw const FormatException('ZIP com entradas demais.');
-  }
+/// Lista as entradas de um ZIP lendo só o diretório central
+/// (metadados), sem carregar o arquivo nem extrair nada: um ZIP de
+/// vários GB lista e pesquisa na hora. Sem teto de quantidade de
+/// entradas — a lista é de metadados e a tela renderiza só o que
+/// está visível. Caminhos são normalizados (`\` vira `/`, `..`
+/// nunca escapa da raiz) para a navegação por pastas e para a
+/// pré-visualização.
+Future<List<ZipEntryInfo>> readZipEntries(File file) async {
+  final reader = await zipstream.StreamingZipReader.open(file);
+  // Normalizar/ordenar dezenas de milhares de nomes fora da thread
+  // principal: a tela não congela abrindo um ZIP com muita entrada.
+  return compute(zipEntriesFromCentral, reader.entries);
+}
+
+/// Normaliza as entradas do diretório central para a navegação.
+List<ZipEntryInfo> zipEntriesFromCentral(
+  List<zipstream.ZipEntryInfo> central,
+) {
   final entries = <ZipEntryInfo>[];
-  for (final file in zip.files) {
-    final raw = file.name.replaceAll('\\', '/');
+  for (final file in central) {
+    final raw = file.name.replaceAll(r'\', '/');
     final parts = <String>[];
     for (final part in raw.split('/')) {
       if (part == '..') {
@@ -4368,20 +4675,20 @@ List<ZipEntryInfo> parseZipEntries(List<int> bytes) {
       }
     }
     if (parts.isEmpty) continue;
-    final isDirectory = raw.endsWith('/') || !file.isFile;
+    final isDirectory = !file.isFile;
+    final path = isDirectory ? '${parts.join('/')}/' : parts.join('/');
     entries.add(
       ZipEntryInfo(
-        path: isDirectory ? '${parts.join('/')}/' : parts.join('/'),
+        path: path,
+        lowerPath: path.toLowerCase(),
         name: parts.last,
         size: isDirectory ? 0 : file.size,
         isDirectory: isDirectory,
-        file: isDirectory ? null : file,
+        index: file.index,
       ),
     );
   }
-  entries.sort(
-    (a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
-  );
+  entries.sort((a, b) => a.lowerPath.compareTo(b.lowerPath));
   return entries;
 }
 
@@ -4585,11 +4892,19 @@ class ZipFileViewer extends StatefulWidget {
 
 class _ZipFileViewerState extends State<ZipFileViewer>
     with FileSearchState {
-  late final Future<List<ZipEntryInfo>> _future =
-      widget.file.readAsBytes().then(parseZipEntries);
+  late final Future<List<ZipEntryInfo>> _future = readZipEntries(
+    widget.file,
+  );
   final _scroll = ItemScrollController();
   String _folder = '';
   bool _previewOpen = false;
+
+  // Cache da lista visível: sem ele, cada rebuild (digitar na
+  // pesquisa, rolar) refazia a varredura de todas as entradas.
+  List<ZipEntryInfo>? _visibleFor;
+  String _visibleFolder = '';
+  String _visibleQuery = '';
+  List<_ZipVisibleItem> _visibleCache = const [];
 
   @override
   void initState() {
@@ -4615,20 +4930,59 @@ class _ZipFileViewerState extends State<ZipFileViewer>
   }
 
   List<_ZipVisibleItem> _visible(List<ZipEntryInfo> entries) {
+    if (identical(_visibleFor, entries) &&
+        _visibleFolder == _folder &&
+        _visibleQuery == query) {
+      return _visibleCache;
+    }
+    final visible = _computeVisible(entries);
+    _visibleFor = entries;
+    _visibleFolder = _folder;
+    _visibleQuery = query;
+    _visibleCache = visible;
+    return visible;
+  }
+
+  /// Quantidade e tamanho dos arquivos sob a pasta [path]. As
+  /// entradas estão ordenadas por caminho, então os filhos formam
+  /// um trecho contíguo: busca binária pelo começo, sem varrer o
+  /// ZIP inteiro para cada pasta do resultado da pesquisa (era
+  /// quadrático num ZIP com muitas entradas).
+  (int, int) _folderStats(List<ZipEntryInfo> entries, String path) {
+    var lo = 0;
+    var hi = entries.length;
+    final prefix = path.toLowerCase();
+    while (lo < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (entries[mid].lowerPath.compareTo(prefix) < 0) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    var count = 0;
+    var size = 0;
+    for (var i = lo; i < entries.length; i++) {
+      final child = entries[i];
+      if (!child.lowerPath.startsWith(prefix)) break;
+      if (!child.isDirectory) {
+        count++;
+        size += child.size;
+      }
+    }
+    return (count, size);
+  }
+
+  List<_ZipVisibleItem> _computeVisible(List<ZipEntryInfo> entries) {
     if (query.isNotEmpty) {
       final q = query.toLowerCase();
       return entries
-          .where((e) => e.path.toLowerCase().contains(q))
+          .where((e) => e.lowerPath.contains(q))
           .map((e) {
             var count = 0;
             var size = e.size;
             if (e.isDirectory) {
-              for (final child in entries) {
-                if (!child.isDirectory && child.path.startsWith(e.path)) {
-                  count++;
-                  size += child.size;
-                }
-              }
+              (count, size) = _folderStats(entries, e.path);
             }
             return _ZipVisibleItem(
               name: e.name,
@@ -4706,12 +5060,7 @@ class _ZipFileViewerState extends State<ZipFileViewer>
       _notice(tr('Não há visualização interna para este formato.'));
       return;
     }
-    if (entry.size > 64 * 1024 * 1024) {
-      _notice(tr('Arquivo grande demais para pré-visualizar.'));
-      return;
-    }
-    final archiveFile = entry.file;
-    if (archiveFile == null) {
+    if (entry.index < 0) {
       _notice(tr('Não foi possível abrir este item do ZIP.'));
       return;
     }
@@ -4721,11 +5070,26 @@ class _ZipFileViewerState extends State<ZipFileViewer>
     Directory? tempDir;
     _previewOpen = true;
     try {
-      final bytes = archiveFile.content as List<int>;
-      if (bytes.length > 64 * 1024 * 1024) {
-        _notice(tr('Arquivo grande demais para pré-visualizar.'));
+      // A prévia materializa o item num temporário, de qualquer
+      // tamanho: extração em fluxo (memória constante), progresso
+      // por bytes na pílula e recusa clara antes se não couber no
+      // espaço livre. Item interno que é outro ZIP gigante abre no
+      // mesmo explorador, que lê só o diretório central dele.
+      final free = await MediaStorage().availableBytes();
+      if (free != null && free < entry.size) {
+        _notice(
+          '${tr('Espaço insuficiente para abrir este item do ZIP: ele tem')} '
+          '${formatBytes(entry.size)} ${tr('e há')} '
+          '${formatBytes(free)} ${tr('livres.')}',
+        );
         return;
       }
+      final reader = await zipstream.StreamingZipReader.open(widget.file);
+      if (entry.index >= reader.entries.length) {
+        _notice(tr('Não foi possível abrir este item do ZIP.'));
+        return;
+      }
+      final central = reader.entries[entry.index];
       tempDir = await Directory.systemTemp.createTemp('envelo_zip_');
       final safeName = entry.name.replaceAll(
         RegExp(r'[\\/:*?"<>|\x00-\x1f]'),
@@ -4734,7 +5098,21 @@ class _ZipFileViewerState extends State<ZipFileViewer>
       final tempFile = File(
         '${tempDir.path}/${safeName.isEmpty ? 'arquivo' : safeName}',
       );
-      await tempFile.writeAsBytes(bytes, flush: true);
+      await BackgroundLoading.run(
+        tr('Abrindo arquivo...'),
+        (task) => reader.extractTo(
+          central,
+          tempFile,
+          maxOutputBytes: free ?? central.size,
+          onBytes: (written) => task.update(
+            fraction: central.size == 0 ? 1 : written / central.size,
+            progressText:
+                '${formatBytes(written)} ${tr('de')} '
+                '${formatBytes(central.size)}',
+          ),
+        ),
+        showImmediately: entry.size > 8 * 1024 * 1024,
+      );
       if (!mounted) return;
 
       void unsupported() {
@@ -4769,6 +5147,16 @@ class _ZipFileViewerState extends State<ZipFileViewer>
           ),
         ),
       );
+    } on FormatException catch (e) {
+      // Senha, método não suportado, corrupção: o leitor nomeia o
+      // problema; mostrar em vez de um erro genérico.
+      _notice(e.message);
+    } on FileSystemException {
+      _notice(
+        tr(
+          'Não foi possível abrir este item do ZIP. Verifique o espaço livre do aparelho.',
+        ),
+      );
     } catch (_) {
       _notice(tr('Não foi possível abrir este item do ZIP.'));
     } finally {
@@ -4793,7 +5181,12 @@ class _ZipFileViewerState extends State<ZipFileViewer>
         }
         final entries = snapshot.data;
         if (snapshot.hasError || entries == null) {
-          return UnsupportedView(onOpenExternal: widget.onOpenExternal);
+          return UnsupportedView(
+            reason: snapshot.error is FormatException
+                ? (snapshot.error! as FormatException).message
+                : null,
+            onOpenExternal: widget.onOpenExternal,
+          );
         }
         final visible = _visible(entries);
         final fileCount = entries.where((e) => !e.isDirectory).length;

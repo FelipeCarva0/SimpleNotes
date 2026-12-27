@@ -5,12 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
-import 'package:video_thumbnail/video_thumbnail.dart';
+import '../media/media_cache.dart';
+import '../media/video_thumbnail_service.dart';
 import '../database/tables.dart' show MessageType;
 import '../folha/folha_thumbnail.dart';
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
+import '../utils/file_kind.dart' show maxSvgBytes;
 import '../utils/text_normalize.dart';
 import 'audio_message_player.dart';
 import 'highlighted_text.dart';
@@ -72,6 +74,11 @@ class NotebookEntry extends ConsumerWidget {
   /// Salvamento da edição em andamento: trava o campo da linha.
   final bool editSaving;
 
+  /// Edição de lista/tabela tratada pela tela da nota (rascunho da
+  /// alteração parcial). `null` = editor interno do
+  /// `StructuredTextView`, sem rascunho.
+  final Future<void> Function(Message message)? onStructuredEdit;
+
   const NotebookEntry({
     super.key,
     required this.message,
@@ -84,6 +91,7 @@ class NotebookEntry extends ConsumerWidget {
     this.onTap,
     this.editController,
     this.editSaving = false,
+    this.onStructuredEdit,
   });
 
   @override
@@ -163,6 +171,12 @@ class NotebookEntry extends ConsumerWidget {
           onChanged: (newText) => ref
               .read(conversationRepositoryProvider)
               .updateMessageContent(message.id, newText),
+          onEditChecklist: onStructuredEdit == null
+              ? null
+              : () => onStructuredEdit!(message),
+          onEditTable: onStructuredEdit == null
+              ? null
+              : () => onStructuredEdit!(message),
         );
       case MessageType.imagem:
         return _MediaLine(
@@ -528,6 +542,34 @@ class _LargeMediaPreviewState extends ConsumerState<_LargeMediaPreview> {
   double _dpr = 1;
   bool _started = false;
 
+  // Prévia acompanhada (foto ou miniatura do vídeo): editar/recortar
+  // substitui o arquivo no mesmo caminho; sem ouvir a invalidação,
+  // o future resolvido e o provider por caminho mantinham a prévia
+  // antiga no caderno.
+  String? _previewPath;
+  int _previewVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    mediaFileVersionSignal.addListener(_onMediaVersionChanged);
+  }
+
+  @override
+  void dispose() {
+    mediaFileVersionSignal.removeListener(_onMediaVersionChanged);
+    super.dispose();
+  }
+
+  void _onMediaVersionChanged() {
+    final path = _previewPath;
+    if (path == null || mediaFileVersion(path) == _previewVersion) {
+      return;
+    }
+    _previewVersion = mediaFileVersion(path);
+    if (mounted && _started) setState(() => _future = _load());
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -541,7 +583,9 @@ class _LargeMediaPreviewState extends ConsumerState<_LargeMediaPreview> {
   @override
   void didUpdateWidget(covariant _LargeMediaPreview old) {
     super.didUpdateWidget(old);
-    if (old.message.arquivoPath != widget.message.arquivoPath) {
+    if (old.message.arquivoPath != widget.message.arquivoPath ||
+        old.message.arquivoTamanhoBytes !=
+            widget.message.arquivoTamanhoBytes) {
       _future = _load();
     }
   }
@@ -560,34 +604,33 @@ class _LargeMediaPreviewState extends ConsumerState<_LargeMediaPreview> {
     var preview = file;
     if (widget.message.tipo == MessageType.video) {
       final thumb = await storage.thumbnailFileFor(path);
-      if (!await thumb.exists()) {
-        try {
-          await VideoThumbnail.thumbnailFile(
-            video: file.path,
-            thumbnailPath: thumb.path,
-            imageFormat: ImageFormat.JPEG,
-            // Maior que os 440 do balão: aqui a prévia tem 280 de
-            // largura. Se o balão já gerou a miniatura (440), ela é
-            // reaproveitada como está.
-            maxWidth: 560,
-            quality: 70,
-          );
-        } catch (_) {
-          // Sem thumbnail: a entrada cai para a linha com ícone.
-        }
-      }
-      if (!await thumb.exists()) return null;
-      preview = thumb;
+      _previewPath = thumb.path;
+      _previewVersion = mediaFileVersion(thumb.path);
+      // Maior que os 440 do balão: aqui a prévia tem 280 de largura.
+      // Se o balão já gerou a miniatura (440), ela é reaproveitada.
+      final generated = await VideoThumbnailService.ensure(
+        video: file,
+        thumb: thumb,
+        maxWidth: 560,
+      );
+      if (generated == null) return null;
+      preview = generated;
     }
 
+    _previewPath = preview.path;
+    _previewVersion = mediaFileVersion(preview.path);
     if (p.extension(preview.path).toLowerCase() == '.svg') {
+      // SVG gigante é texto analisado inteiro na memória: sem
+      // prévia (linha com ícone), nunca travar a nota ao rolar.
+      if (await preview.length() > maxSvgBytes) return null;
       return _PreviewData.svg(preview);
     }
 
     // Decodifica já no tamanho de exibição e mede a proporção, para
-    // dimensionar a prévia sem cortar a imagem.
+    // dimensionar a prévia sem cortar a imagem. Provider versionado:
+    // conteúdo novo no mesmo caminho não reaproveita o cache antigo.
     final provider = ResizeImage(
-      FileImage(preview),
+      VersionedFileImage(preview, version: _previewVersion),
       width: (_LargeMediaPreview.maxWidth * _dpr).round(),
     );
     final decoded = await _decodeSize(provider);

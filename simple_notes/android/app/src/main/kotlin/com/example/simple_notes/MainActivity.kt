@@ -1,22 +1,75 @@
 package com.example.simple_notes
 
 import android.content.Intent
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.os.StatFs
+import android.app.Activity
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterFragmentActivity() {
     private var openChannel: MethodChannel? = null
     private var shareChannel: MethodChannel? = null
-    private val executor = Executors.newSingleThreadExecutor()
+    private var videoTrimChannel: MethodChannel? = null
+    private var saveChannel: MethodChannel? = null
+    private var pendingSavePick: MethodChannel.Result? = null
+    private val saveWriteCancelled = AtomicBoolean(false)
+
+    // Gravação do backup no destino escolhido (SAF) em executor
+    // próprio de prioridade BACKGROUND, pelo mesmo motivo da cópia
+    // de compartilhamento: streaming de vários GB sem saturar a
+    // interface nem gerar aviso de "não está respondendo".
+    private val saveExecutor = backgroundExecutor("backup-save")
+    // Cópia de compartilhamento/"Abrir com" em thread de prioridade
+    // BACKGROUND: copiar 2 GB na prioridade normal satura CPU e flash
+    // competindo com a thread principal e a de renderização; no
+    // aparelho do Felipe isso virava avisos repetidos de "aplicação
+    // não está respondendo" (input dispatch timeout) mesmo com o app
+    // usável entre um aviso e outro. Em background o Android coloca a
+    // thread no grupo de menor prioridade de CPU/IO e a interface
+    // continua respondendo ao toque durante a cópia inteira.
+    // Serial de propósito: duas cópias gigantes em paralelo só
+    // saturariam o armazenamento ainda mais.
+    private val executor = backgroundExecutor("share-copy")
+
+    // Recorte de vídeo roda em executor próprio: um recorte longo não
+    // pode travar a cópia de compartilhamento recebido (e vice-versa).
+    private val trimExecutor = backgroundExecutor("video-trim")
+
+    // StatFs fora da thread principal e fora da fila da cópia: com o
+    // armazenamento saturado pela cópia de vários GB, até a consulta
+    // de espaço livre pode demorar — na main thread isso conta para
+    // ANR; na fila da cópia, travaria atrás dos 2 GB.
+    private val storageExecutor = backgroundExecutor("storage")
+    private val trimJobs = ConcurrentHashMap<Int, AtomicBoolean>()
+
+    private fun backgroundExecutor(name: String): ExecutorService =
+        Executors.newSingleThreadExecutor(ThreadFactory { runnable ->
+            Thread({
+                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                runnable.run()
+            }, name)
+        })
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -33,8 +86,19 @@ class MainActivity : FlutterFragmentActivity() {
                         val type = current.type
                         current.action = null // consome: não reentrega
                         current.data = null
+                        openChannel?.invokeMethod("onViewStarted", null)
                         executor.execute {
-                            val map = copyOne(uri, type, "open_with")
+                            val map = copyOne(uri, type, "open_with") { done, total ->
+                                runOnUiThread {
+                                    openChannel?.invokeMethod(
+                                        "onViewProgress",
+                                        mapOf(
+                                            "bytesDone" to done,
+                                            "bytesTotal" to total,
+                                        ),
+                                    )
+                                }
+                            }
                             runOnUiThread { result.success(map) }
                         }
                     } else {
@@ -70,6 +134,15 @@ class MainActivity : FlutterFragmentActivity() {
                                     mapOf("done" to done, "total" to total),
                                 )
                             },
+                            onBytes = { done, total ->
+                                shareChannel?.invokeMethod(
+                                    "onShareBytes",
+                                    mapOf(
+                                        "bytesDone" to done,
+                                        "bytesTotal" to total,
+                                    ),
+                                )
+                            },
                         ) { map -> result.success(map) }
                     } else {
                         result.success(null)
@@ -83,22 +156,374 @@ class MainActivity : FlutterFragmentActivity() {
         val storage = MethodChannel(messenger, "simple_notes/storage")
         storage.setMethodCallHandler { call, result ->
             if (call.method == "getAvailableBytes") {
-                try {
-                    val stat = StatFs(applicationContext.filesDir.absolutePath)
-                    val available = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
-                        stat.availableBytes
-                    } else {
-                        @Suppress("DEPRECATION")
-                        stat.availableBlocksLong * stat.blockSizeLong
+                storageExecutor.execute {
+                    try {
+                        val stat = StatFs(applicationContext.filesDir.absolutePath)
+                        val available = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+                            stat.availableBytes
+                        } else {
+                            @Suppress("DEPRECATION")
+                            stat.availableBlocksLong * stat.blockSizeLong
+                        }
+                        runOnUiThread { result.success(available) }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            result.error("storage_error", e.message, null)
+                        }
                     }
-                    result.success(available)
-                } catch (e: Exception) {
-                    result.error("storage_error", e.message, null)
                 }
             } else {
                 result.notImplemented()
             }
         }
+
+        // Recorte de vídeo (início/fim) sem re-encodar.
+        val trim = MethodChannel(messenger, "simple_notes/video_trim")
+        trim.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "probe" -> {
+                    val input = call.argument<String>("input")
+                    val startMs = (call.argument<Number>("startMs"))?.toLong()
+                    val endMs = (call.argument<Number>("endMs"))?.toLong()
+                    if (input == null || startMs == null || endMs == null ||
+                        endMs <= startMs
+                    ) {
+                        result.error("invalid", "trecho inválido", null)
+                    } else {
+                        trimExecutor.execute {
+                            try {
+                                val actualStartUs = probeActualStartUs(
+                                    File(input),
+                                    startMs * 1000,
+                                )
+                                runOnUiThread {
+                                    result.success(
+                                        mapOf(
+                                            "actualStartMs" to
+                                                actualStartUs / 1000,
+                                            "expectedDurationMs" to
+                                                (endMs * 1000 -
+                                                    actualStartUs) / 1000,
+                                        )
+                                    )
+                                }
+                            } catch (e: TrimException) {
+                                runOnUiThread {
+                                    result.error(e.code, e.message, null)
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "io",
+                                        e.message ?: "falha na sondagem",
+                                        null,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                "trim" -> {
+                    val jobId = (call.argument<Number>("jobId"))?.toInt()
+                    val input = call.argument<String>("input")
+                    val output = call.argument<String>("output")
+                    val startMs = (call.argument<Number>("startMs"))?.toLong()
+                    val endMs = (call.argument<Number>("endMs"))?.toLong()
+                    if (jobId == null || input == null || output == null ||
+                        startMs == null || endMs == null || endMs <= startMs
+                    ) {
+                        result.error("invalid", "trecho inválido", null)
+                    } else {
+                        val cancelled = AtomicBoolean(false)
+                        trimJobs[jobId] = cancelled
+                        trimExecutor.execute {
+                            try {
+                                val trimmed = trimVideo(
+                                    input = File(input),
+                                    output = File(output),
+                                    startMs = startMs,
+                                    endMs = endMs,
+                                    cancelled = cancelled,
+                                    onProgress = { progress ->
+                                        runOnUiThread {
+                                            videoTrimChannel?.invokeMethod(
+                                                "onProgress",
+                                                mapOf(
+                                                    "jobId" to jobId,
+                                                    "progress" to progress,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                                runOnUiThread {
+                                    result.success(
+                                        mapOf(
+                                            "actualStartMs" to
+                                                trimmed.first,
+                                            "expectedDurationMs" to
+                                                trimmed.second,
+                                        )
+                                    )
+                                }
+                            } catch (e: TrimException) {
+                                runOnUiThread {
+                                    result.error(e.code, e.message, null)
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "io",
+                                        e.message ?: "falha no recorte",
+                                        null,
+                                    )
+                                }
+                            } finally {
+                                trimJobs.remove(jobId)
+                            }
+                        }
+                    }
+                }
+                "cancel" -> {
+                    val jobId = (call.argument<Number>("jobId"))?.toInt()
+                    if (jobId != null) trimJobs[jobId]?.set(true)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        videoTrimChannel = trim
+
+        // Salvar backup no dispositivo: seletor padrão do Android
+        // (ACTION_CREATE_DOCUMENT, pasta + nome) e gravação em
+        // streaming do ZIP temporário para o Uri escolhido. O
+        // saveFile do file_picker exigiria os bytes em memória.
+        val save = MethodChannel(messenger, "simple_notes/save_document")
+        save.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pick" -> {
+                    if (pendingSavePick != null) {
+                        result.error("busy", "seletor já aberto", null)
+                    } else {
+                        pendingSavePick = result
+                        val intent = Intent(
+                            Intent.ACTION_CREATE_DOCUMENT
+                        ).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = call.argument<String>("mimeType")
+                                ?: "application/zip"
+                            putExtra(
+                                Intent.EXTRA_TITLE,
+                                call.argument<String>("fileName")
+                                    ?: "nota.zip",
+                            )
+                        }
+                        try {
+                            startActivityForResult(intent, SAVE_PICK_REQUEST)
+                        } catch (e: Exception) {
+                            pendingSavePick = null
+                            result.error(
+                                "no_picker",
+                                e.message ?: "sem gerenciador de arquivos",
+                                null,
+                            )
+                        }
+                    }
+                }
+                "write" -> {
+                    val path = call.argument<String>("path")
+                    val uriText = call.argument<String>("uri")
+                    if (path == null || uriText == null) {
+                        result.error("invalid", "destino inválido", null)
+                    } else {
+                        saveWriteCancelled.set(false)
+                        saveExecutor.execute {
+                            try {
+                                writeToDocument(
+                                    File(path),
+                                    Uri.parse(uriText),
+                                ) { done, total ->
+                                    runOnUiThread {
+                                        saveChannel?.invokeMethod(
+                                            "onWriteProgress",
+                                            mapOf(
+                                                "bytesDone" to done,
+                                                "bytesTotal" to total,
+                                            ),
+                                        )
+                                    }
+                                }
+                                runOnUiThread { result.success(null) }
+                            } catch (e: SaveCancelledException) {
+                                runOnUiThread {
+                                    result.error(
+                                        "cancelled",
+                                        "gravação cancelada",
+                                        null,
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "io",
+                                        e.message
+                                            ?: "falha ao salvar o backup",
+                                        null,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                "cancelWrite" -> {
+                    saveWriteCancelled.set(true)
+                    result.success(null)
+                }
+                "deleteIfEmpty" -> {
+                    // O seletor cria o documento vazio na escolha;
+                    // se a geração falhar antes da gravação, esse
+                    // arquivo vazio não pode ficar no destino
+                    // fingindo backup. Só apaga se estiver vazio:
+                    // arquivo preexistente escolhido para
+                    // sobrescrever fica intacto.
+                    val uriText = call.argument<String>("uri")
+                    if (uriText == null) {
+                        result.success(null)
+                    } else {
+                        saveExecutor.execute {
+                            try {
+                                deleteDocumentIfEmpty(Uri.parse(uriText))
+                            } catch (_: Exception) {
+                                // Best-effort: o erro original vale.
+                            }
+                            runOnUiThread { result.success(null) }
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+        saveChannel = save
+    }
+
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SAVE_PICK_REQUEST) return
+        val pending = pendingSavePick ?: return
+        pendingSavePick = null
+        val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (uri == null) {
+            // Cancelou o seletor: nada foi gerado ainda.
+            pending.success(null)
+            return
+        }
+        // Permissão persistente quando o provedor oferece: a
+        // gravação acontece depois de gerar o ZIP, que pode demorar.
+        try {
+            val flags = (data?.flags ?: 0) and
+                (Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            if (flags != 0) {
+                contentResolver.takePersistableUriPermission(uri, flags)
+            }
+        } catch (_: Exception) {
+            // Sem permissão persistente a concessão da sessão basta.
+        }
+        pending.success(uri.toString())
+    }
+
+    private class SaveCancelledException : Exception()
+
+    /// Copia [source] para o documento [uri] em streaming, com
+    /// progresso por bytes. Erro ou cancelamento apaga o documento
+    /// parcial no destino (best-effort): nada de ZIP truncado
+    /// fingindo backup válido.
+    private fun writeToDocument(
+        source: File,
+        uri: Uri,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        val total = source.length()
+        var done = 0L
+        var lastReportedPercent = -1L
+        try {
+            val output = contentResolver.openOutputStream(uri, "wt")
+                ?: throw IOException("destino não aceita gravação")
+            output.use { out ->
+                source.inputStream().use { input ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        if (saveWriteCancelled.get()) {
+                            throw SaveCancelledException()
+                        }
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        done += read
+                        // Progresso por percentual (no máximo ~100
+                        // avisos): a cada 4 MB, um backup de 2 GB
+                        // postava 512 rebuilds na thread principal.
+                        val percent =
+                            if (total == 0L) 100L else done * 100 / total
+                        if (percent != lastReportedPercent ||
+                            done == total
+                        ) {
+                            lastReportedPercent = percent
+                            onProgress(done, total)
+                        }
+                    }
+                    out.flush()
+                }
+            }
+            if (done != total) {
+                throw IOException(
+                    "gravação incompleta: $done de $total bytes"
+                )
+            }
+            onProgress(total, total)
+        } catch (e: Exception) {
+            try {
+                DocumentsContract.deleteDocument(contentResolver, uri)
+            } catch (_: Exception) {
+                // Provedor pode recusar apagar; o erro original vale.
+            }
+            throw e
+        }
+    }
+
+    private fun deleteDocumentIfEmpty(uri: Uri) {
+        var size: Long? = null
+        contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index >= 0 && !cursor.isNull(index)) {
+                    size = cursor.getLong(index)
+                }
+            }
+        }
+        if (size == 0L) {
+            DocumentsContract.deleteDocument(contentResolver, uri)
+        }
+    }
+
+    private companion object {
+        const val SAVE_PICK_REQUEST = 4711
+
+        // Varredura depois do fim do trecho, para amostras em ordem
+        // de decodificação (B-frames) com PTS dentro do trecho não
+        // serem cortadas pela primeira amostra além do fim.
+        // Espelha trimReorderMargin em media_edit_logic.dart.
+        const val TRIM_REORDER_MARGIN_US = 2_000_000L
     }
 
     // App já aberto (launchMode singleTask).
@@ -108,8 +533,16 @@ class MainActivity : FlutterFragmentActivity() {
             val ch = openChannel ?: return
             val uri = intent.data!!
             val type = intent.type
+            ch.invokeMethod("onViewStarted", null)
             executor.execute {
-                val map = copyOne(uri, type, "open_with")
+                val map = copyOne(uri, type, "open_with") { done, total ->
+                    runOnUiThread {
+                        ch.invokeMethod(
+                            "onViewProgress",
+                            mapOf("bytesDone" to done, "bytesTotal" to total),
+                        )
+                    }
+                }
                 runOnUiThread { ch.invokeMethod("onView", map) }
             }
         } else if (isShare(intent)) {
@@ -126,6 +559,12 @@ class MainActivity : FlutterFragmentActivity() {
                     ch.invokeMethod(
                         "onShareProgress",
                         mapOf("done" to done, "total" to total),
+                    )
+                },
+                onBytes = { done, total ->
+                    ch.invokeMethod(
+                        "onShareBytes",
+                        mapOf("bytesDone" to done, "bytesTotal" to total),
                     )
                 },
             ) { map -> ch.invokeMethod("onShare", map) }
@@ -177,14 +616,46 @@ class MainActivity : FlutterFragmentActivity() {
     private fun copyShareAsync(
         p: ParsedShare,
         onProgress: ((done: Int, total: Int) -> Unit)? = null,
+        onBytes: ((done: Long, total: Long) -> Unit)? = null,
         onDone: (Map<String, Any?>) -> Unit,
     ) {
         executor.execute {
+            // Tamanhos declarados de todos os arquivos (nesta thread,
+            // nunca na principal): com todos conhecidos, o progresso é
+            // por bytes acumulados — um arquivo único de 2 GB avança a
+            // barra em vez de ficar num spinner sem sinal por minutos.
+            // Sem algum tamanho, vale o progresso por arquivo.
+            val sizes = p.uris.map { declaredSize(it) }
+            val totalBytes = if (sizes.all { it != null && it > 0 }) {
+                sizes.sumOf { it!! }
+            } else {
+                null
+            }
+            var completedBytes = 0L
+            var lastBytesEventMs = 0L
             val files = ArrayList<Map<String, Any?>>()
             var failed = 0
             var done = 0
-            for (u in p.uris) {
-                val m = copyOne(u, null, "share_in")
+            for ((index, u) in p.uris.withIndex()) {
+                val base = completedBytes
+                val m = copyOne(u, null, "share_in", sizes[index]) { copied, _ ->
+                    // Throttle: no máximo um evento a cada 250 ms para a
+                    // thread principal/Dart — progresso não pode virar
+                    // enxurrada de rebuilds durante a cópia.
+                    if (onBytes != null && totalBytes != null) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastBytesEventMs >= 250) {
+                            lastBytesEventMs = now
+                            val cumulative = base + copied
+                            runOnUiThread { onBytes(cumulative, totalBytes) }
+                        }
+                    }
+                }
+                completedBytes += sizes[index] ?: 0L
+                if (onBytes != null && totalBytes != null) {
+                    val cumulative = completedBytes
+                    runOnUiThread { onBytes(cumulative, totalBytes) }
+                }
                 if (m.containsKey("error")) failed++ else files.add(m)
                 done++
                 if (onProgress != null) {
@@ -205,7 +676,13 @@ class MainActivity : FlutterFragmentActivity() {
     // Cópia de um URI para cache/<folder>/<uuid>/<nome>
     // ------------------------------------------------------------------
 
-    private fun copyOne(uri: Uri, type: String?, folder: String): Map<String, Any?> {
+    private fun copyOne(
+        uri: Uri,
+        type: String?,
+        folder: String,
+        knownSize: Long? = null,
+        onBytes: ((copied: Long, total: Long?) -> Unit)? = null,
+    ): Map<String, Any?> {
         var dest: File? = null
         return try {
             val mime = type ?: contentResolver.getType(uri)
@@ -218,7 +695,7 @@ class MainActivity : FlutterFragmentActivity() {
 
             // Tamanho declarado (quando o provedor informa): confere
             // espaço antes de copiar vários GB e os bytes no fim.
-            val expectedSize = declaredSize(uri)
+            val expectedSize = knownSize ?: declaredSize(uri)
             if (expectedSize != null && expectedSize > 0) {
                 val free = StatFs(cacheDir.absolutePath).availableBytes
                 if (free < expectedSize) {
@@ -237,9 +714,32 @@ class MainActivity : FlutterFragmentActivity() {
 
             val input = contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("não foi possível ler o arquivo")
-            val copied = input.use { i ->
-                target.outputStream().use { o -> i.copyTo(o, 256 * 1024) }
+            // Loop manual (em vez de copyTo) para reportar bytes
+            // copiados; buffer de 256 KB, sem fsync: a integridade é
+            // conferida pelo tamanho final abaixo e o parcial é
+            // apagado em qualquer falha.
+            var copied = 0L
+            var lastBytesEventMs = 0L
+            input.use { i ->
+                target.outputStream().use { o ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val read = i.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        o.write(buffer, 0, read)
+                        copied += read
+                        if (onBytes != null) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastBytesEventMs >= 250) {
+                                lastBytesEventMs = now
+                                onBytes(copied, expectedSize)
+                            }
+                        }
+                    }
+                }
             }
+            onBytes?.invoke(copied, expectedSize)
             if (expectedSize != null && expectedSize > 0 && copied != expectedSize) {
                 throw IllegalStateException(
                     "cópia incompleta: $copied de $expectedSize bytes"
@@ -290,4 +790,349 @@ class MainActivity : FlutterFragmentActivity() {
         }
         return uri.lastPathSegment?.substringAfterLast('/')
     }
+
+    // ------------------------------------------------------------------
+    // Recorte de vídeo: MediaExtractor + MediaMuxer, sem re-encodar.
+    // As amostras (vídeo + áudio) são copiadas como estão para um MP4
+    // novo; por isso o corte começa no quadro-chave anterior ao
+    // início pedido (SEEK_TO_PREVIOUS_SYNC) e codecs/contêineres que
+    // o MediaMuxer não aceita falham como "unsupported", sem tocar no
+    // arquivo original (quem chama só substitui depois do sucesso).
+    // ------------------------------------------------------------------
+
+    private class TrimException(val code: String, message: String) :
+        Exception(message)
+
+    /**
+     * Início efetivo do recorte em µs: PTS do quadro-chave anterior
+     * (ou igual) a [startUs], sondado só na faixa de vídeo. Sem faixa
+     * de vídeo (só áudio), o início pedido já é exato. Se não há
+     * quadro-chave antes (início antes do primeiro), vale o próximo.
+     * É o mesmo cálculo do recorte, para a tela mostrar a duração
+     * que o arquivo salvo terá.
+     */
+    private fun probeActualStartUs(input: File, startUs: Long): Long {
+        if (!input.exists()) {
+            throw TrimException("io", "arquivo de origem não existe")
+        }
+        val extractor = MediaExtractor()
+        try {
+            try {
+                extractor.setDataSource(input.absolutePath)
+            } catch (e: IOException) {
+                throw TrimException("unsupported", "formato não reconhecido")
+            } catch (e: IllegalArgumentException) {
+                throw TrimException("unsupported", "formato não reconhecido")
+            }
+            var videoTrack = -1
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i)
+                    .getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/")) {
+                    videoTrack = i
+                    break
+                }
+            }
+            if (videoTrack < 0) return startUs
+            extractor.selectTrack(videoTrack)
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            var sampleTime = extractor.sampleTime
+            val isSync = extractor.sampleFlags and
+                MediaExtractor.SAMPLE_FLAG_SYNC != 0
+            if (sampleTime < 0 || !isSync) {
+                // Nenhum quadro-chave antes do início pedido: o corte
+                // só pode começar no próximo.
+                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_NEXT_SYNC)
+                sampleTime = extractor.sampleTime
+            }
+            return if (sampleTime >= 0) sampleTime else startUs
+        } finally {
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Recorta [input] para [output] entre [startMs] e [endMs].
+     * Devolve (início real em ms, duração esperada em ms): o início
+     * real é o quadro-chave anterior ao pedido e a duração é
+     * `fim - início real` — o tempo que a tela mostra e o arquivo
+     * salvo tem. [onProgress] recebe 0..1 conforme as amostras copiam.
+     *
+     * Correções em relação à cópia ingênua de amostras:
+     * - todas as faixas rebaseiam pelo início real (vídeo começa em
+     *   ~0, áudio junto, offset relativo preservado). Antes, o offset
+     *   era a primeira amostra que o extractor entregava e o áudio
+     *   começava atrasado pelo trecho até o início pedido — a
+     *   travadinha no início da reprodução;
+     * - amostras antes do início real são descartadas (áudio anterior
+     *   ao quadro-chave e B-frames apresentados antes dele, cujas
+     *   referências ficaram fora), nunca grampeadas em PTS 0;
+     * - o fim é por faixa (descarta PTS >= fim e segue varrendo):
+     *   amostras em ordem de decodificação têm PTS fora de ordem, e
+     *   parar na primeira além do fim cortava o rabo das outras
+     *   faixas. A varredura só para [TRIM_REORDER_MARGIN_US] depois
+     *   do fim;
+     * - a duração gravada no formato de cada faixa é a do trecho,
+     *   não a do vídeo inteiro copiada do formato de origem.
+     */
+    private fun trimVideo(
+        input: File,
+        output: File,
+        startMs: Long,
+        endMs: Long,
+        cancelled: AtomicBoolean,
+        onProgress: (Double) -> Unit,
+    ): Pair<Long, Long> {
+        if (!input.exists()) {
+            throw TrimException("io", "arquivo de origem não existe")
+        }
+        val startUs = startMs * 1000
+        val endUs = endMs * 1000
+        val actualStartUs = probeActualStartUs(input, startUs)
+        val expectedDurationUs = endUs - actualStartUs
+        if (expectedDurationUs <= 0) {
+            throw TrimException("invalid", "trecho inválido")
+        }
+
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            try {
+                extractor.setDataSource(input.absolutePath)
+            } catch (e: IOException) {
+                throw TrimException("unsupported", "formato não reconhecido")
+            } catch (e: IllegalArgumentException) {
+                throw TrimException("unsupported", "formato não reconhecido")
+            }
+
+            // Faixas de vídeo e áudio; legenda/metadados ficam de fora
+            // (o MediaMuxer não os copia).
+            val trackMap = HashMap<Int, Int>() // extractor -> muxer
+            val videoTracks = HashSet<Int>()
+            var maxInputSize = 1024 * 1024
+            var rotation = 0
+            output.parentFile?.mkdirs()
+            if (output.exists()) output.delete()
+            val newMuxer = try {
+                MediaMuxer(
+                    output.absolutePath,
+                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+                )
+            } catch (e: IOException) {
+                throw TrimException("io", e.message ?: "não foi possível criar a saída")
+            }
+            muxer = newMuxer
+
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) {
+                    continue
+                }
+                extractor.selectTrack(i)
+                // Duração do trecho, não a do vídeo inteiro: copiar o
+                // KEY_DURATION de origem fazia players lerem a duração
+                // antiga do arquivo recortado.
+                format.setLong(MediaFormat.KEY_DURATION, expectedDurationUs)
+                val muxerIndex = try {
+                    newMuxer.addTrack(format)
+                } catch (e: IllegalArgumentException) {
+                    throw TrimException(
+                        "unsupported",
+                        "codec sem suporte para recorte: $mime",
+                    )
+                } catch (e: IllegalStateException) {
+                    throw TrimException(
+                        "unsupported",
+                        "codec sem suporte para recorte: $mime",
+                    )
+                }
+                trackMap[i] = muxerIndex
+                if (mime.startsWith("video/")) {
+                    if (videoTracks.isEmpty()) {
+                        rotation = rotationOf(input, format)
+                    }
+                    videoTracks.add(i)
+                }
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    val size = format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                    if (size > maxInputSize) maxInputSize = size
+                }
+            }
+            if (trackMap.isEmpty()) {
+                throw TrimException("unsupported", "nenhuma faixa de vídeo/áudio")
+            }
+            if (rotation != 0) {
+                try {
+                    newMuxer.setOrientationHint(rotation)
+                } catch (_: IllegalArgumentException) {
+                    // Rotação fora de 0/90/180/270: segue sem a dica.
+                }
+            }
+
+            // Posiciona no início real (quadro-chave). O áudio é
+            // posicionado junto e as amostras anteriores a ele são
+            // descartadas no laço, então as duas faixas começam em ~0.
+            extractor.seekTo(
+                actualStartUs,
+                MediaExtractor.SEEK_TO_PREVIOUS_SYNC,
+            )
+
+            newMuxer.start()
+            muxerStarted = true
+
+            var buffer = ByteBuffer.allocate(maxInputSize)
+            val info = MediaCodec.BufferInfo()
+            var written = 0
+            var videoStarted = videoTracks.isEmpty()
+            var lastPercent = -1
+            while (true) {
+                if (cancelled.get()) {
+                    throw TrimException("cancelled", "recorte cancelado")
+                }
+                val trackIndex = extractor.sampleTrackIndex
+                if (trackIndex < 0) break
+                val sampleTimeUs = extractor.sampleTime
+                if (sampleTimeUs < 0) break
+                // Fim da varredura: bem depois do fim do trecho,
+                // nenhuma amostra seguinte (mesmo fora de ordem)
+                // volta para dentro dele.
+                if (sampleTimeUs >= endUs + TRIM_REORDER_MARGIN_US) break
+
+                val muxerIndex = trackMap[trackIndex]
+                val inRange = sampleTimeUs >= actualStartUs &&
+                    sampleTimeUs < endUs
+                if (muxerIndex != null && inRange) {
+                    val isVideo = trackIndex in videoTracks
+                    val isSync = extractor.sampleFlags and
+                        MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                    // Vídeo só entra a partir de um quadro-chave:
+                    // amostras anteriores a ele referenciam quadros
+                    // que ficaram fora do recorte.
+                    if (!isVideo || videoStarted || isSync) {
+                        if (isVideo) videoStarted = true
+                        val sampleSize = extractor.sampleSize
+                        if (sampleSize > Int.MAX_VALUE) {
+                            throw TrimException(
+                                "unsupported",
+                                "amostra grande demais para recortar",
+                            )
+                        }
+                        if (sampleSize > buffer.capacity()) {
+                            buffer = ByteBuffer.allocate(sampleSize.toInt())
+                        }
+                        buffer.clear()
+                        val size = extractor.readSampleData(buffer, 0)
+                        if (size < 0) break
+                        if (size == 0) {
+                            if (!extractor.advance()) break
+                            continue
+                        }
+                        buffer.position(0)
+                        buffer.limit(size)
+                        info.offset = 0
+                        info.size = size
+                        // Rebase comum às faixas: vídeo em ~0 e o
+                        // offset relativo áudio×vídeo preservado.
+                        info.presentationTimeUs =
+                            sampleTimeUs - actualStartUs
+                        info.flags = extractor.sampleFlags and
+                            MediaExtractor.SAMPLE_FLAG_SYNC
+                        try {
+                            newMuxer.writeSampleData(muxerIndex, buffer, info)
+                        } catch (e: IllegalArgumentException) {
+                            // Ex.: amostra que o muxer recusa.
+                            throw TrimException(
+                                "unsupported",
+                                "este vídeo não pode ser recortado sem re-encodar",
+                            )
+                        }
+                        written++
+                    }
+                }
+                val progress = ((sampleTimeUs - actualStartUs).toDouble() /
+                    expectedDurationUs).coerceIn(0.0, 1.0)
+                val percent = (progress * 100).toInt()
+                if (percent != lastPercent) {
+                    lastPercent = percent
+                    onProgress(progress)
+                }
+                if (!extractor.advance()) break
+            }
+            if (written == 0 || !videoStarted) {
+                throw TrimException("invalid", "nenhuma amostra no trecho")
+            }
+            // Fecha o arquivo aqui: se stop() falhar, é erro do
+            // recorte (parcial apagado), não sucesso com arquivo
+            // truncado.
+            try {
+                newMuxer.stop()
+                muxerStarted = false
+            } catch (e: IllegalStateException) {
+                throw TrimException("io", "não foi possível fechar o vídeo recortado")
+            }
+            onProgress(1.0)
+            return Pair(actualStartUs / 1000, expectedDurationUs / 1000)
+        } catch (e: Exception) {
+            // Parcial não fica para trás; o original nunca é tocado.
+            try {
+                output.delete()
+            } catch (_: Exception) {
+            }
+            throw e
+        } finally {
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+            }
+            val m = muxer
+            if (m != null) {
+                try {
+                    if (muxerStarted) m.stop()
+                } catch (_: Exception) {
+                    // stop() falha se nenhuma amostra válida entrou;
+                    // o erro real já foi lançado acima.
+                }
+                try {
+                    m.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    /** Rotação do vídeo (dica para o muxer): formato da faixa, com
+     *  o metadado do arquivo como reserva. */
+    private fun rotationOf(input: File, videoFormat: MediaFormat): Int {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                videoFormat.containsKey(MediaFormat.KEY_ROTATION)
+            ) {
+                return videoFormat.getInteger(MediaFormat.KEY_ROTATION)
+            }
+        } catch (_: Exception) {
+        }
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(input.absolutePath)
+            retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION,
+            )?.toIntOrNull() ?: 0
+        } catch (_: Exception) {
+            0
+        } finally {
+            // release() só existe da API 29 em diante.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    retriever.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
 }

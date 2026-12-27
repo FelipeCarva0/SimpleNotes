@@ -60,7 +60,7 @@ void main() {
     expect(loaded.amoled, isFalse);
     expect(loaded.fontScale, 1);
     expect(loaded.conversationView, ConversationViewMode.standard);
-    // "Ocultar nome de foto, vídeo, folha e áudio" nasce LIGADO:
+    // Ocultar nome da mídia nasce LIGADO:
     // instalação nova não mostra nome de arquivo na nota.
     expect(loaded.hideMediaNames, isTrue);
     // "Mídia em miniatura" nasce ligado: o Padrão continua como

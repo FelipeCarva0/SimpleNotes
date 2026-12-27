@@ -74,7 +74,7 @@ class AppSettings {
   final double fontScale;
   final ConversationViewMode conversationView;
 
-  /// Ocultar nome de foto, vídeo, folha e áudio: ligado, a nota
+  /// Nome da mídia (foto, vídeo, folha e áudio): ligado, a nota
   /// não mostra o nome do arquivo (foto/vídeo/folha ficam só com a
   /// prévia ou o rótulo genérico no Caderno compacto; o áudio mostra
   /// a faixa de barrinhas no lugar do nome). O padrão é LIGADO:

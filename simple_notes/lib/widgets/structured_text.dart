@@ -154,12 +154,23 @@ class StructuredTextView extends StatelessWidget {
   /// ao salvar a edição da tabela. `null` = só leitura.
   final ValueChanged<String>? onChanged;
 
+  /// Edição da lista/tabela tratada por fora (a tela da nota, que
+  /// guarda o rascunho da alteração parcial e salva pelo caminho de
+  /// sempre). Quando presente, tocar no item/tabela chama isto em
+  /// vez de abrir o editor aqui dentro — o salvamento NÃO passa por
+  /// [onChanged] nesse caso. `null` (calendário, prévia) mantém o
+  /// editor interno, sem rascunho.
+  final Future<void> Function()? onEditChecklist;
+  final Future<void> Function()? onEditTable;
+
   const StructuredTextView({
     super.key,
     required this.text,
     required this.style,
     this.highlight,
     this.onChanged,
+    this.onEditChecklist,
+    this.onEditTable,
   });
 
   @override
@@ -208,6 +219,10 @@ class StructuredTextView extends StatelessWidget {
                   onTap: onChanged == null
                       ? null
                       : () async {
+                          if (onEditChecklist != null) {
+                            await onEditChecklist!();
+                            return;
+                          }
                           final items = await showChecklistEditorDialog(
                             context,
                             initial: checklistItems(text),
@@ -258,6 +273,10 @@ class StructuredTextView extends StatelessWidget {
             onEdit: onChanged == null
                 ? null
                 : () async {
+                    if (onEditTable != null) {
+                      await onEditTable!();
+                      return;
+                    }
                     final edited = await showTableEditorDialog(
                       context,
                       initial: rows,
@@ -366,10 +385,20 @@ String tableToMarkdown(List<List<String>> rows) {
 }
 
 /// Editor de tabela: grade de campos, adicionar/remover linhas e
-/// colunas. Devolve as linhas editadas ou `null` se cancelar.
+/// colunas. Devolve as linhas editadas ou `null` se sair sem salvar.
+///
+/// [onChanged] recebe as linhas a cada alteração parcial (digitar,
+/// mexer na estrutura, desfazer/refazer): é o que alimenta o
+/// rascunho de edição da anotação, para sair e voltar sem perder o
+/// que já foi mexido. [onDiscardDraft] é o Cancelar explícito:
+/// descarta o rascunho e volta ao original — sair pelo voltar, ao
+/// contrário, mantém o rascunho. Na criação de uma tabela nova os
+/// dois são `null` e nada muda.
 Future<List<List<String>>?> showTableEditorDialog(
   BuildContext context, {
   List<List<String>>? initial,
+  ValueChanged<List<List<String>>>? onChanged,
+  VoidCallback? onDiscardDraft,
 }) {
   return Navigator.push<List<List<String>>>(
     context,
@@ -381,6 +410,8 @@ Future<List<List<String>>?> showTableEditorDialog(
               [tr('Coluna 1'), tr('Coluna 2')],
               ['', ''],
             ],
+        onChanged: onChanged,
+        onDiscardDraft: onDiscardDraft,
       ),
     ),
   );
@@ -390,8 +421,14 @@ Future<List<List<String>>?> showTableEditorDialog(
 /// com zoom) e editar (grade quadrada estilo planilha).
 class _TableScreen extends StatefulWidget {
   final List<List<String>> initial;
+  final ValueChanged<List<List<String>>>? onChanged;
+  final VoidCallback? onDiscardDraft;
 
-  const _TableScreen({required this.initial});
+  const _TableScreen({
+    required this.initial,
+    this.onChanged,
+    this.onDiscardDraft,
+  });
 
   @override
   State<_TableScreen> createState() => _TableScreenState();
@@ -437,9 +474,12 @@ class _TableScreenState extends State<_TableScreen> {
   /// Edição parcial já aparece na visualização: qualquer mudança
   /// numa célula reconstrói a tela, então alternar pra Visualizar
   /// mostra a tabela como está ficando, sem precisar salvar.
+  void _notifyChanged() => widget.onChanged?.call(_rows);
+
   void _onCellChanged() {
     if (_applyingSnapshot) return;
     if (mounted) setState(() {});
+    _notifyChanged();
     // Agrupa a digitação: um retrato por pausa, não por tecla.
     _snapshotTimer?.cancel();
     _snapshotTimer = Timer(const Duration(milliseconds: 700), () {
@@ -476,6 +516,7 @@ class _TableScreenState extends State<_TableScreen> {
     ];
     _lastSnapshot = rows;
     _applyingSnapshot = false;
+    _notifyChanged();
     // A seleção pode apontar pra linha/coluna que o retrato não
     // tem mais (desfazer uma inserção, por exemplo).
     if (_selRow != null && _selRow! >= _cells.length) _selRow = null;
@@ -539,6 +580,7 @@ class _TableScreenState extends State<_TableScreen> {
       () => _cells.add([for (var i = 0; i < _cols; i++) _newCell()]),
     );
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   void _addCol() {
@@ -549,6 +591,7 @@ class _TableScreenState extends State<_TableScreen> {
       }
     });
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   void _removeRow() {
@@ -564,6 +607,7 @@ class _TableScreenState extends State<_TableScreen> {
       if (_selRow != null && _selRow! >= _cells.length) _selRow = null;
     });
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   void _removeCol() {
@@ -576,6 +620,7 @@ class _TableScreenState extends State<_TableScreen> {
       if (_selCol != null && _selCol! >= _cols) _selCol = null;
     });
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   void _insertRowAt(int index) {
@@ -586,6 +631,7 @@ class _TableScreenState extends State<_TableScreen> {
       ]),
     );
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   void _insertColAt(int index) {
@@ -596,6 +642,7 @@ class _TableScreenState extends State<_TableScreen> {
       }
     });
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   void _deleteRowAt(int index) {
@@ -608,6 +655,7 @@ class _TableScreenState extends State<_TableScreen> {
       _selRow = null;
     });
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   void _deleteColAt(int index) {
@@ -620,6 +668,7 @@ class _TableScreenState extends State<_TableScreen> {
       _selCol = null;
     });
     _lastSnapshot = _rows;
+    _notifyChanged();
   }
 
   Widget _selectionBar() {
@@ -867,6 +916,18 @@ class _TableScreenState extends State<_TableScreen> {
     final size = MediaQuery.sizeOf(context);
     final isLandscape = size.width > size.height && size.width >= 560;
     final actions = <Widget>[
+          // Cancelar explícito (só editando uma anotação existente):
+          // descarta o rascunho da alteração parcial e volta ao
+          // original. Sair pelo voltar mantém o rascunho.
+          if (widget.onDiscardDraft != null)
+            TextButton.icon(
+              onPressed: () {
+                widget.onDiscardDraft!();
+                Navigator.pop(context);
+              },
+              icon: const Icon(Icons.close, size: 18),
+              label: Text(tr('Cancelar')),
+            ),
           IconButton(
             tooltip: tr('Desfazer'),
             icon: const Icon(Icons.undo),
@@ -971,20 +1032,39 @@ class _TableScreenState extends State<_TableScreen> {
 }
 
 /// Editor de lista de tarefas: itens um por linha, com adicionar e
-/// remover. Devolve o texto da checklist ou `null` se cancelar.
+/// remover. Devolve os itens editados ou `null` se sair sem salvar.
+///
+/// [onChanged] recebe os itens a cada alteração parcial (digitar,
+/// marcar, adicionar, remover): é o que alimenta o rascunho de
+/// edição da anotação. O botão Cancelar chama [onDiscardDraft]
+/// (descarta o rascunho, volta ao original); fechar pelo voltar ou
+/// tocando fora mantém o rascunho. Na criação de uma lista nova os
+/// dois são `null` e nada muda.
 Future<List<(String, bool)>?> showChecklistEditorDialog(
   BuildContext context, {
   List<(String, bool)>? initial,
+  ValueChanged<List<(String, bool)>>? onChanged,
+  VoidCallback? onDiscardDraft,
 }) {
   return showDialog<List<(String, bool)>>(
     context: context,
-    builder: (_) => _ChecklistEditorDialog(initial: initial),
+    builder: (_) => _ChecklistEditorDialog(
+      initial: initial,
+      onChanged: onChanged,
+      onDiscardDraft: onDiscardDraft,
+    ),
   );
 }
 
 class _ChecklistEditorDialog extends StatefulWidget {
   final List<(String, bool)>? initial;
-  const _ChecklistEditorDialog({this.initial});
+  final ValueChanged<List<(String, bool)>>? onChanged;
+  final VoidCallback? onDiscardDraft;
+  const _ChecklistEditorDialog({
+    this.initial,
+    this.onChanged,
+    this.onDiscardDraft,
+  });
 
   @override
   State<_ChecklistEditorDialog> createState() =>
@@ -1011,7 +1091,19 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
       _done = [for (final (_, done) in initial) done];
     }
     _focusNodes.addAll([for (var i = 0; i < _items.length; i++) FocusNode()]);
+    for (final controller in _items) {
+      controller.addListener(_notifyChanged);
+    }
   }
+
+  /// Itens como estão agora, inclusive os vazios em edição: o
+  /// rascunho guarda a alteração parcial do jeito que ela está, sem
+  /// a limpeza que o Salvar faz.
+  List<(String, bool)> get _currentItems => [
+    for (var i = 0; i < _items.length; i++) (_items[i].text, _done[i]),
+  ];
+
+  void _notifyChanged() => widget.onChanged?.call(_currentItems);
 
   @override
   void dispose() {
@@ -1057,8 +1149,10 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
                     Checkbox(
                       value: _done[i],
                       visualDensity: VisualDensity.compact,
-                      onChanged: (v) =>
-                          setState(() => _done[i] = v ?? false),
+                      onChanged: (v) {
+                        setState(() => _done[i] = v ?? false);
+                        _notifyChanged();
+                      },
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -1092,6 +1186,7 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
                                   removedFocus.dispose();
                                 },
                               );
+                              _notifyChanged();
                             },
                     ),
                   ],
@@ -1102,10 +1197,13 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
                 child: TextButton.icon(
                   onPressed: () {
                     setState(() {
-                      _items.add(TextEditingController());
+                      _items.add(
+                        TextEditingController()..addListener(_notifyChanged),
+                      );
                       _done.add(false);
                       _focusNodes.add(FocusNode());
                     });
+                    _notifyChanged();
                     // A edição vai direto pro item novo — e a lista
                     // rola até ele, senão com muitos itens o foco
                     // caía num campo fora da tela.
@@ -1131,7 +1229,12 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            // Cancelar descarta o rascunho da alteração parcial e
+            // volta ao original; sair pelo voltar/fora o mantém.
+            widget.onDiscardDraft?.call();
+            Navigator.pop(context);
+          },
           child: Text(tr('Cancelar')),
         ),
         FilledButton(

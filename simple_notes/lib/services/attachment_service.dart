@@ -7,7 +7,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 import '../database/tables.dart' show MessageType;
+import '../l10n/translations.dart';
+import '../storage/media_storage.dart';
 import '../utils/file_kind.dart';
+import '../utils/format.dart';
+import '../widgets/background_loading.dart';
 
 /// Anexo escolhido/capturado, ainda não salvo no storage do app.
 class PickedAttachment {
@@ -106,6 +110,15 @@ class AttachmentService {
   ///
   /// Devolve `[]` se o usuário cancelar.
   Future<List<PickedAttachment>> pickMultipleMedia() async {
+    // A pílula nasce antes do seletor, imediata: ao selecionar, o
+    // seletor fecha e o sistema ainda copia os arquivos (vídeo
+    // gigante incluso) para o cache antes de devolver os caminhos
+    // — sem ela, a tela volta sem nenhum aviso de carregamento.
+    // Cancelar/erro libera o token no finally.
+    final loadingTask = BackgroundLoading.begin(
+      tr('Carregando dados...'),
+      showImmediately: true,
+    );
     try {
       final xs = await _imagePicker.pickMultipleMedia();
       final picked = xs
@@ -115,6 +128,8 @@ class AttachmentService {
       return onlyTypes(picked, {MessageType.imagem, MessageType.video});
     } catch (e) {
       throw _mapPickerError(e, 'galeria');
+    } finally {
+      loadingTask.end();
     }
   }
   /// Áudios do dispositivo: só itens de tipo áudio passam (ver
@@ -170,6 +185,14 @@ class AttachmentService {
   /// Abre o file picker nativo com múltipla seleção. Tipo inferido por
   /// MIME. Devolve `[]` se cancelar.
   Future<List<PickedAttachment>> pickMultipleFiles(FileType type) async {
+    // Mesmo buraco da galeria: o seletor fecha na seleção e a
+    // cópia dos arquivos para o cache acontece com a tela do app
+    // já visível e sem aviso. Pílula imediata desde antes do
+    // seletor; cancelar/erro libera o token no finally.
+    final loadingTask = BackgroundLoading.begin(
+      tr('Carregando dados...'),
+      showImmediately: true,
+    );
     try {
       final result = await FilePicker.platform.pickFiles(
         type: type,
@@ -186,6 +209,8 @@ class AttachmentService {
       }).toList();
     } catch (e) {
       throw _mapPickerError(e, 'seletor de arquivos');
+    } finally {
+      loadingTask.end();
     }
   }
 
@@ -293,35 +318,81 @@ class AttachmentService {
     String conversationId, {
     String? envelopeId,
     required PickedAttachment picked,
-  }) async {
-    final dir = Directory(
-      p.join((await getApplicationSupportDirectory()).path, 'pending_capture'),
-    );
-    await dir.create(recursive: true);
-    final copy = File(
-      p.join(dir.path, '${_uuid.v4()}${p.extension(picked.file.path)}'),
-    );
-    await picked.file.copy(copy.path);
-    final stashed = PickedAttachment(
-      file: copy,
-      nomeOriginal: picked.nomeOriginal,
-      tipo: picked.tipo,
-      isTemporary: true,
-      mimeTypeOverride: picked.mimeTypeOverride,
-    );
-    await _writePending(
-      PendingCapture(
-        conversationId: conversationId,
-        envelopeId: envelopeId,
-        stashed: stashed,
-      ),
-    );
-    return stashed;
+  }) {
+    // Vídeo capturado pode ter vários GB: a cópia para dentro do
+    // app roda sob a pílula (anti-flicker normal — foto pequena
+    // não pisca). O salvamento na nota, logo depois, tem o aviso
+    // dele via appendMessages.
+    return BackgroundLoading.run(tr('Carregando dados...'), (task) async {
+      final dir = Directory(
+        p.join(
+          (await getApplicationSupportDirectory()).path,
+          'pending_capture',
+        ),
+      );
+      await dir.create(recursive: true);
+      final copy = File(
+        p.join(dir.path, '${_uuid.v4()}${p.extension(picked.file.path)}'),
+      );
+      // Streaming com bytes + conferência: vídeo de vários GB não
+      // fica num spinner sem sinal nem vira cópia truncada que a
+      // recuperação entregaria como se estivesse íntegra. Sem
+      // espaço, recusa antes e sem parcial.
+      final size = await picked.file.length();
+      final free = await MediaStorage().availableBytes();
+      if (free != null && free < size) {
+        throw Exception(
+          'Espaço insuficiente no aparelho para guardar a captura: '
+          'são necessários ${(size / (1024 * 1024)).toStringAsFixed(0)} MB '
+          'e há ${(free / (1024 * 1024)).toStringAsFixed(0)} MB livres.',
+        );
+      }
+      try {
+        await MediaStorage.copyStreaming(picked.file, copy, size,
+            (done, total) {
+          task.update(
+            fraction: total > 0 ? done / total : null,
+            progressText: total > 0
+                ? '${formatBytes(done)} ${tr('de')} ${formatBytes(total)}'
+                : null,
+          );
+        });
+        if (await copy.length() != size) {
+          throw FileSystemException(
+            'Cópia incompleta da captura',
+            picked.file.path,
+          );
+        }
+      } catch (_) {
+        try {
+          if (await copy.exists()) await copy.delete();
+        } catch (_) {}
+        rethrow;
+      }
+      final stashed = PickedAttachment(
+        file: copy,
+        nomeOriginal: picked.nomeOriginal,
+        tipo: picked.tipo,
+        isTemporary: true,
+        mimeTypeOverride: picked.mimeTypeOverride,
+      );
+      await _writePending(
+        PendingCapture(
+          conversationId: conversationId,
+          envelopeId: envelopeId,
+          stashed: stashed,
+        ),
+      );
+      return stashed;
+    });
   }
 
   Future<PendingCapture?> readPendingCapture() async {
     final f = await _pendingFile();
     if (!await f.exists()) return null;
+    // Arquivo de controle do app (ids e caminho): se estiver
+    // gigante, está corrompido — não carregar inteiro na memória.
+    if (await f.length() > 64 * 1024) return null;
     final parts = (await f.readAsString()).split('\n');
     final conversationId = parts.first.trim();
     if (conversationId.isEmpty) return null;

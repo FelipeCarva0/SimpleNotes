@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../l10n/translations.dart';
 import '../models/message.dart';
 import '../models/tag.dart';
 import 'highlighted_text.dart';
@@ -70,6 +71,17 @@ class ChatMessageRow extends StatelessWidget {
   /// Salvamento da edição em andamento: trava o campo do balão/linha.
   final bool editSaving;
 
+  /// Edição de lista/tabela tratada pela tela da nota (rascunho da
+  /// alteração parcial), repassada ao balão/linha.
+  final Future<void> Function(Message message)? onStructuredEdit;
+
+  /// Há uma edição desta anotação não salva (rascunho pendente):
+  /// mostra o indicador discreto embaixo do balão/linha, com
+  /// continuar de onde parou ou descartar e voltar ao original.
+  final bool pendingEditDraft;
+  final VoidCallback? onResumeEditDraft;
+  final VoidCallback? onDiscardEditDraft;
+
   bool get editing => editController != null;
 
   final void Function(LongPressStartDetails)? onLongPressStart;
@@ -101,6 +113,10 @@ class ChatMessageRow extends StatelessWidget {
     this.onContentTap,
     this.editController,
     this.editSaving = false,
+    this.onStructuredEdit,
+    this.pendingEditDraft = false,
+    this.onResumeEditDraft,
+    this.onDiscardEditDraft,
     this.onLongPressStart,
     this.onLongPressMoveUpdate,
     this.onLongPressEnd,
@@ -128,7 +144,10 @@ class ChatMessageRow extends StatelessWidget {
         ),
         child: Opacity(
           opacity: dimmed ? 0.35 : 1.0,
-          child: notebook
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              notebook
               ? _notebookEntry()
               : Dismissible(
                   key: ValueKey(message.id),
@@ -154,6 +173,14 @@ class ChatMessageRow extends StatelessWidget {
                   },
                   child: _standardBubble(),
                 ),
+              if (pendingEditDraft && !editing)
+                _PendingEditDraftBar(
+                  notebook: notebook,
+                  onResume: onResumeEditDraft,
+                  onDiscard: onDiscardEditDraft,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -176,6 +203,7 @@ class ChatMessageRow extends StatelessWidget {
       mediaThumbnail: mediaThumbnail,
       editController: editController,
       editSaving: editSaving,
+      onStructuredEdit: onStructuredEdit,
     );
   }
 
@@ -191,6 +219,67 @@ class ChatMessageRow extends StatelessWidget {
       onTap: selecting ? null : onContentTap,
       editController: editController,
       editSaving: editSaving,
+      onStructuredEdit: onStructuredEdit,
+    );
+  }
+}
+
+/// Indicador discreto de edição não salva, embaixo da anotação:
+/// ícone + "Edição não salva" e as duas saídas — continuar de onde
+/// parou ou descartar a alteração e voltar ao original. Alinhado ao
+/// balão (direita no Padrão, esquerda no Caderno).
+class _PendingEditDraftBar extends StatelessWidget {
+  final bool notebook;
+  final VoidCallback? onResume;
+  final VoidCallback? onDiscard;
+
+  const _PendingEditDraftBar({
+    required this.notebook,
+    this.onResume,
+    this.onDiscard,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+      fontStyle: FontStyle.italic,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 4),
+      child: Row(
+        mainAxisAlignment: notebook
+            ? MainAxisAlignment.start
+            : MainAxisAlignment.end,
+        children: [
+          Icon(
+            Icons.edit_note_outlined,
+            size: 15,
+            color: scheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 4),
+          Flexible(child: Text(tr('Edição não salva'), style: style)),
+          TextButton.icon(
+            onPressed: onResume,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            icon: const Icon(Icons.edit_outlined, size: 15),
+            label: Text(tr('Continuar')),
+          ),
+          TextButton.icon(
+            onPressed: onDiscard,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            icon: const Icon(Icons.close, size: 15),
+            label: Text(tr('Descartar')),
+          ),
+        ],
+      ),
     );
   }
 }

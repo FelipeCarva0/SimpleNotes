@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../l10n/translations.dart';
+import '../utils/format.dart';
 import '../widgets/background_loading.dart';
 
 /// Payload recebido de outro app (texto + arquivos já copiados para
@@ -13,7 +14,17 @@ class SharedPayload {
   final String? text;
   final List<File> files;
 
-  const SharedPayload({this.text, this.files = const []});
+  /// Arquivos que o Android não conseguiu copiar para o cache
+  /// (ex.: sem espaço para um arquivo gigante). O usuário precisa
+  /// saber — antes isso era só um debugPrint e o compartilhamento
+  /// simplesmente não acontecia.
+  final int failedCount;
+
+  const SharedPayload({
+    this.text,
+    this.files = const [],
+    this.failedCount = 0,
+  });
 
   bool get isEmpty => (text == null || text!.trim().isEmpty) && files.isEmpty;
 }
@@ -52,6 +63,21 @@ class ShareReceiver {
     _armReceivingWatchdog();
   }
 
+  /// Progresso por bytes acumulados (arquivo único gigante ou lote
+  /// com tamanhos conhecidos): barra avança durante a cópia e o
+  /// watchdog é rearmado — sem isso, uma cópia de 2 GB mais longa que
+  /// o watchdog perdia a pílula no meio e parecia travada.
+  static void _bytesReceiving(int bytesDone, int bytesTotal) {
+    if (bytesTotal <= 0) return;
+    if (_receivingTask == null) _startReceiving(null);
+    _receivingTask?.update(
+      fraction: bytesDone / bytesTotal,
+      progressText:
+          '${formatBytes(bytesDone)} ${tr('de')} ${formatBytes(bytesTotal)}',
+    );
+    _armReceivingWatchdog();
+  }
+
   static void _progressReceiving(int done, int? total) {
     // Se o 'onShareStarted' se perdeu, o primeiro progresso cria a
     // tarefa — a barra aparece de qualquer jeito.
@@ -82,6 +108,10 @@ class ShareReceiver {
       _progressReceiving(done, total);
 
   @visibleForTesting
+  static void debugSimulateShareBytes(int bytesDone, int bytesTotal) =>
+      _bytesReceiving(bytesDone, bytesTotal);
+
+  @visibleForTesting
   static void debugSimulateShareArrived() => _endReceiving();
 
   static void _wire() {
@@ -91,6 +121,16 @@ class ShareReceiver {
       if (call.method == 'onShareStarted') {
         final args = call.arguments;
         _startReceiving(args is Map ? args['total'] as int? : null);
+        return;
+      }
+      if (call.method == 'onShareBytes') {
+        final args = call.arguments;
+        if (args is Map) {
+          _bytesReceiving(
+            (args['bytesDone'] as num?)?.toInt() ?? 0,
+            (args['bytesTotal'] as num?)?.toInt() ?? 0,
+          );
+        }
         return;
       }
       if (call.method == 'onShareProgress') {
@@ -107,7 +147,10 @@ class ShareReceiver {
       // Morre sempre, mesmo com payload vazio/inválido.
       _endReceiving();
       final payload = _parse(call.arguments);
-      if (payload != null && !payload.isEmpty) _controller.add(payload);
+      if (payload != null &&
+          (!payload.isEmpty || payload.failedCount > 0)) {
+        _controller.add(payload);
+      }
     });
   }
 
@@ -130,6 +173,7 @@ class ShareReceiver {
     return SharedPayload(
       text: _dropFilenameCaption(cleanText, files),
       files: files,
+      failedCount: failed,
     );
   }
 

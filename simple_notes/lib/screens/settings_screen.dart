@@ -300,9 +300,21 @@ class SettingsScreen extends ConsumerWidget {
               ],
             ),
           ),
+          // Rótulo/ícone pelo estado: nomes ocultos (ligado) a opção
+          // diz "Mostrar nome da mídia"; visíveis, "Ocultar nome da
+          // mídia". O interruptor continua valendo o mesmo: ligado =
+          // nomes ocultos (`hideMediaNames`).
           SwitchListTile(
-            secondary: const Icon(Icons.visibility_off_outlined),
-            title: Text(tr('Ocultar nome de foto, vídeo, folha e áudio')),
+            secondary: Icon(
+              settings.hideMediaNames
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+            ),
+            title: Text(
+              settings.hideMediaNames
+                  ? tr('Mostrar nome da mídia')
+                  : tr('Ocultar nome da mídia'),
+            ),
             subtitle: Text(
               tr('Vale para foto, vídeo, folha e áudio, salvo escolha ') +
               tr('da nota'),

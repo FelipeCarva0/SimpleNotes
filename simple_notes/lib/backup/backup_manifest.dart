@@ -7,7 +7,20 @@ const backupFormat = 'arquivo-backup';
 // aceitando formatos 1–3. `fixadaEm` NÃO entra no backup.
 const backupFormatVersion = 4;
 
-bool isSafeEntryName(String name) {
+/// Nome efetivo da entrada: alguns compactadores prefixam `./`
+/// em tudo (`./manifest.json`, `./media/foto.jpg`). Remover o
+/// prefixo não abre brecha — `./../fora.txt` continua `../fora.txt`
+/// e é rejeitado pelas checagens de sempre.
+String normalizeBackupEntryName(String name) {
+  var out = name;
+  while (out.startsWith('./')) {
+    out = out.substring(2);
+  }
+  return out;
+}
+
+bool isSafeEntryName(String rawName) {
+  final name = normalizeBackupEntryName(rawName);
   if (name.isEmpty || name.startsWith('/') || name.startsWith(r'\')) {
     return false;
   }
@@ -21,7 +34,50 @@ bool isSafeEntryName(String name) {
   }
   if (name == 'manifest.json') return true;
   if (segments.length != 2 || segments.first != 'media') return false;
-  return !segments.last.contains(RegExp(r'[<>:"|?*\x00-\x1F]'));
+  // Só caracteres de controle são proibidos no nome da mídia:
+  // `<>:"|?*` são legais no sistema de arquivos do Android e um
+  // nome físico real pode contê-los (extensão vinda do arquivo
+  // original); a proteção que importa é não escapar de `media/`,
+  // garantida pelos segmentos acima.
+  return !segments.last.contains(RegExp(r'[\x00-\x1F\x7F]'));
+}
+
+/// Entrada que não faz parte do backup mas também não o invalida:
+/// pasta vazia segura (`media/` é o caso clássico — recompactar o
+/// backup no gerenciador de arquivos/Explorer acrescenta a entrada
+/// da pasta) e lixo que compactadores acrescentam (`.DS_Store`,
+/// `__MACOSX/...`). Link simbólico nunca é ignorável. Ignorar é
+/// só não extrair nem reprovar a estrutura; qualquer arquivo de
+/// verdade fora de `manifest.json`/`media/<arquivo>` continua
+/// fazendo o ZIP cair na pergunta de criar nota.
+bool isIgnorableBackupEntry(
+  String rawName, {
+  required bool isFile,
+  required bool isSymbolicLink,
+}) {
+  if (isSymbolicLink) return false;
+  final name = normalizeBackupEntryName(rawName);
+  if (!isFile) {
+    // Entrada de pasta: segura se o caminho, sem a barra final,
+    // não tenta escapar nem é absoluto/de unidade.
+    if (!name.endsWith('/')) return false;
+    final path = name.substring(0, name.length - 1);
+    if (path.isEmpty || path.startsWith('/') || path.startsWith(r'\')) {
+      return false;
+    }
+    if (RegExp(r'^[A-Za-z]:').hasMatch(path)) return false;
+    if (path.contains(r'\')) return false;
+    if (path.contains(RegExp(r'[\x00-\x1F\x7F]'))) return false;
+    return path
+        .split('/')
+        .every(
+          (segment) =>
+              segment.isNotEmpty && segment != '.' && segment != '..',
+        );
+  }
+  final segments = name.split('/');
+  if (segments.first == '__MACOSX') return true;
+  return segments.last == '.DS_Store';
 }
 
 Map<String, dynamic> validateBackupManifest(

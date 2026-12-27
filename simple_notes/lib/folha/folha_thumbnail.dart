@@ -44,6 +44,10 @@ Future<FolhaArchive?> _readFolhaArchive(
   try {
     final file = await storage.resolve(path);
     if (!await file.exists()) return null;
+    // Tamanho antes de ler: miniatura não pode carregar um arquivo
+    // gigante inteiro só de exibir a anotação (o teto da folha é
+    // conferido de novo dentro de decodeFolhaArchive).
+    if (await file.length() > maxFolhaFileBytes) return null;
     return decodeFolhaArchive(await file.readAsBytes());
   } catch (_) {
     return null;

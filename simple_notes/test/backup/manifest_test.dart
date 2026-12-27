@@ -21,6 +21,33 @@ void main() {
     expect(isSafeEntryName('/tmp/arquivo.zip'), isFalse);
     expect(isSafeEntryName(r'C:\tmp\arquivo.zip'), isFalse);
     expect(isSafeEntryName('media/../foto.jpg'), isFalse);
+    // Prefixo `./` de alguns compactadores é normalizado, sem
+    // abrir brecha para traversal.
+    expect(isSafeEntryName('./manifest.json'), isTrue);
+    expect(isSafeEntryName('./media/foto.jpg'), isTrue);
+    expect(isSafeEntryName('./../fora.txt'), isFalse);
+    expect(normalizeBackupEntryName('././media/foto.jpg'), 'media/foto.jpg');
+    // Nome físico real pode ter caractere legal no Android.
+    expect(isSafeEntryName('media/uuid.b?c'), isTrue);
+  });
+
+  test('pasta vazia e lixo de compactador são ignoráveis', () {
+    bool ignorable(String name, {bool isFile = false, bool link = false}) =>
+        isIgnorableBackupEntry(name, isFile: isFile, isSymbolicLink: link);
+    // O caso do backup recompactado no gerenciador de arquivos.
+    expect(ignorable('media/'), isTrue);
+    expect(ignorable('./media/'), isTrue);
+    expect(ignorable('__MACOSX/', isFile: false), isTrue);
+    expect(ignorable('__MACOSX/._manifest.json', isFile: true), isTrue);
+    expect(ignorable('.DS_Store', isFile: true), isTrue);
+    expect(ignorable('media/.DS_Store', isFile: true), isTrue);
+    // Arquivo de verdade e caminho perigoso nunca são ignorados.
+    expect(ignorable('manifest.json', isFile: true), isFalse);
+    expect(ignorable('media/foto.jpg', isFile: true), isFalse);
+    expect(ignorable('../'), isFalse);
+    expect(ignorable('/media/'), isFalse);
+    expect(ignorable(r'media\', isFile: false), isFalse);
+    expect(ignorable('media/', link: true), isFalse);
   });
 
   test('valida formato e schema', () {

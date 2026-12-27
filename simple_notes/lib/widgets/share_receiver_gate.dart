@@ -58,12 +58,19 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
   Future<void> _initial() async {
     await _receiver.sweep();
     final payload = await _receiver.getInitialPayload();
-    if (payload == null || payload.isEmpty || !mounted) return;
+    if (payload == null || !mounted) return;
+    if (payload.isEmpty && payload.failedCount == 0) return;
     _onPayload(payload);
   }
 
   Future<void> _onPayload(SharedPayload payload) async {
-    if (!mounted || payload.isEmpty) return;
+    if (!mounted) return;
+    if (payload.isEmpty) {
+      // Nada chegou, mas houve falha de cópia (ex.: sem espaço
+      // para o arquivo gigante): avisar em vez de silêncio.
+      if (payload.failedCount > 0) _showFailed(payload.failedCount);
+      return;
+    }
     if (_busy) {
       // Já tratando outro: guarda para processar em seguida (não descarta).
       _queue.add(payload);
@@ -133,6 +140,8 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
           nestedLoading: true,
           onProgress: (done) =>
               task.update(current: done, total: items.length),
+          onFractionProgress: (fraction, text) =>
+              task.update(fraction: fraction, progressText: text),
         ),
         total: items.length,
       );
@@ -142,6 +151,7 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
       return null;
     }
     if (!mounted) return null;
+    if (payload.failedCount > 0) _showFailed(payload.failedCount);
 
     // 4) Confirma que o destino ainda existe.
     final destConv = await repo.getById(destinationId);
@@ -190,6 +200,18 @@ class _ShareReceiverGateState extends ConsumerState<ShareReceiverGate> {
     }
 
     return items;
+  }
+
+  void _showFailed(int count) {
+    _showSnack(
+      count == 1
+          ? tr(
+              'Não foi possível receber 1 arquivo. '
+              'Verifique o espaço livre do aparelho.',
+            )
+          : '${tr('Não foi possível receber')} $count '
+                '${tr('arquivos. Verifique o espaço livre do aparelho.')}',
+    );
   }
 
   void _showSnack(String text) {

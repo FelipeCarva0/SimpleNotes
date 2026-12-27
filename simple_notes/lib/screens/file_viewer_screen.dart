@@ -3,11 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:share_plus/share_plus.dart' show ShareResultStatus;
+import '../media/media_cache.dart';
+import '../media/media_edit_logic.dart';
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
 import '../providers/security_providers.dart';
+import '../services/share_service.dart';
 import '../utils/file_kind.dart';
+import '../utils/format.dart';
+import '../widgets/background_loading.dart';
 import '../widgets/file_viewers.dart';
+import '../widgets/landscape_form_dialog.dart';
 import 'package:path/path.dart' as p;
 import '../repositories/new_message.dart';
 import '../services/attachment_service.dart';
@@ -15,14 +22,41 @@ import '../services/open_with_receiver.dart';
 import 'chat_screen.dart';
 import 'destination_picker_screen.dart';
 import 'file_editor_screen.dart';
+import 'image_editor_screen.dart';
+import 'video_trim_screen.dart';
 import '../l10n/translations.dart';
 
+/// Pedido de "Mostrar na nota": o visualizador fecha devolvendo o id
+/// da anotação e [openFileViewer] publica aqui; a tela da nota que
+/// estiver aberta escuta, rola até a anotação e a destaca (mesmo
+/// mecanismo da busca). O pedido é limpo no quadro seguinte, para
+/// não sobrar para uma nota aberta depois.
+typedef ShowInNoteRequest = ({
+  String conversationId,
+  String? envelopeId,
+  String messageId,
+});
+
+final showInNoteSignal = ValueNotifier<ShowInNoteRequest?>(null);
+
 /// Ponto único de entrada para abrir o anexo de uma anotação.
-Future<void> openFileViewer(BuildContext context, Message message) {
+Future<void> openFileViewer(BuildContext context, Message message) async {
   FocusManager.instance.primaryFocus?.unfocus();
-  return Navigator.of(
-    context,
-  ).push(MaterialPageRoute(builder: (_) => FileViewerScreen(message: message)));
+  final showId = await Navigator.of(context).push<String>(
+    MaterialPageRoute(builder: (_) => FileViewerScreen(message: message)),
+  );
+  if (showId == null) return;
+  final request = (
+    conversationId: message.conversationId,
+    envelopeId: message.envelopeId,
+    messageId: showId,
+  );
+  showInNoteSignal.value = request;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (showInNoteSignal.value == request) {
+      showInNoteSignal.value = null;
+    }
+  });
 }
 
 /// Tipos que participam do swipe entre mídias: só foto e vídeo.
@@ -56,7 +90,11 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
   bool _ready = false;
   bool _zoomed = false;
   bool _focused = false; // toque na foto/vídeo: tela cheia, sem barras
-  int _version = 0; // sobe após editar, para recarregar a página
+  // Versão por anotação: sobe só na página editada, para recarregá-la
+  // sem recriar as vizinhas do swipe (controller de vídeo, zoom e
+  // foco das outras mídias ficam como estão).
+  final Map<String, int> _pageVersions = {};
+  bool _busyAction = false; // compartilhar/excluir em andamento
 
   @override
   void initState() {
@@ -170,12 +208,265 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
         ),
       ),
     );
-    if (saved == true && mounted) setState(() => _version++);
+    if (saved == true && mounted) {
+      setState(
+        () => _pageVersions[m.id] = (_pageVersions[m.id] ?? 0) + 1,
+      );
+    }
+  }
+
+  /// Editar imagem/vídeo: o salvar já invalidou explicitamente as
+  /// prévias no repositório (versão por caminho, ver media_cache);
+  /// aqui recarrega só a página editada do swipe — no vídeo, isso
+  /// recria o player sobre o arquivo novo em vez de o controller
+  /// antigo segurar o recorte anterior — e atualiza a anotação da
+  /// lista (tamanho novo).
+  Future<void> _editMedia(Message m, MediaMenuAction action) async {
+    if (_busyAction) return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => action == MediaMenuAction.editImage
+            ? ImageEditorScreen(message: m)
+            : VideoTrimScreen(message: m),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    try {
+      final fresh = await ref
+          .read(conversationRepositoryProvider)
+          .getMessagesByIds([m.id]);
+      if (!mounted) return;
+      if (fresh.isNotEmpty) {
+        final i = _items.indexWhere((item) => item.id == m.id);
+        if (i >= 0) _items[i] = fresh.first;
+      }
+    } catch (_) {
+      // A página recarrega pela versão mesmo sem a anotação fresca.
+    }
+    if (mounted) {
+      setState(() {
+        _pageVersions[m.id] = (_pageVersions[m.id] ?? 0) + 1;
+        _zoomed = false;
+      });
+    }
+  }
+
+  /// Mostrar na nota: fecha o visualizador devolvendo o id; quem
+  /// abriu publica o pedido e a nota rola/destaca (ver
+  /// [showInNoteSignal]).
+  void _showInNote(Message m) {
+    Navigator.of(context).pop(m.id);
+  }
+
+  /// Compartilhar só esta mídia, com o mesmo aviso de nota protegida
+  /// e a mesma pílula só na preparação da tela da nota.
+  Future<void> _share(Message m) async {
+    if (_busyAction) return;
+    _busyAction = true;
+    try {
+      final repo = ref.read(conversationRepositoryProvider);
+      final conv = await repo.getById(m.conversationId);
+      if (!mounted) return;
+      if (conv?.protegidoPorSenha == true) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => StandardDialog(
+            icon: Icons.share_outlined,
+            title: Text(tr('Compartilhar de nota protegida?')),
+            content: Text(
+              '${tr('Os textos e nomes dos arquivos serão enviados para outro ')}'
+              'aplicativo, fora da criptografia desta nota.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('Cancelar')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(tr('Compartilhar')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
+
+      final shareService = ref.read(shareServiceProvider);
+      final shield = ref.read(appLockShieldProvider);
+      final prepared = await BackgroundLoading.run(
+        tr('Preparando compartilhamento...'),
+        (task) => shareService.prepareShare(
+          [m],
+          onProgress: (done, total) =>
+              task.update(current: done, total: total),
+          onByteProgress: (bytesDone, bytesTotal) => task.update(
+            fraction: bytesTotal > 0 ? bytesDone / bytesTotal : null,
+            progressText: bytesTotal > 0
+                ? '${formatBytes(bytesDone)} ${tr('de')} '
+                      '${formatBytes(bytesTotal)}'
+                : null,
+          ),
+        ),
+        total: ShareService.shareFileCount([m]),
+      );
+      // A pílula morre aqui: a folha do sistema abre sem ela.
+      final result = await shield.run(
+        () => shareService.sharePrepared(prepared),
+      );
+      if (!mounted) return;
+      if (result.status == ShareResultStatus.unavailable) {
+        _showSnack(tr('Nenhum aplicativo disponível para receber o conteúdo.'));
+      }
+    } catch (e) {
+      debugPrint('Erro ao compartilhar mídia: $e');
+      final detail = e.toString();
+      if (mounted) {
+        _showSnack(
+          detail.contains('Espaço insuficiente') ||
+                  detail.contains('Não foi possível preparar o arquivo')
+              ? tr(detail.replaceFirst('Exception: ', ''))
+              : tr('Não foi possível compartilhar.'),
+        );
+      }
+    } finally {
+      _busyAction = false;
+    }
+  }
+
+  /// Excluir a anotação e o arquivo, ajustando o swipe: a próxima
+  /// mídia ocupa o lugar, excluir a última sai da tela e o foco em
+  /// tela cheia (se estiver ligado) se conserva nas demais.
+  Future<void> _delete(Message m) async {
+    if (_busyAction) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StandardDialog(
+        icon: Icons.delete_outline,
+        title: Text(tr('Excluir anotação?')),
+        content: Text(tr('Essa ação não pode ser desfeita.')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Cancelar')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Excluir')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    _busyAction = true;
+    try {
+      await ref.read(conversationRepositoryProvider).deleteMessage(m.id);
+    } catch (e) {
+      debugPrint('Erro ao excluir anotação: $e');
+      if (mounted) _showSnack(tr('Não foi possível excluir.'));
+      return;
+    } finally {
+      _busyAction = false;
+    }
+    if (!mounted) return;
+
+    final remaining = _items.where((item) => item.id != m.id).toList();
+    final nextIndex = indexAfterDelete(_index, remaining.length);
+    if (nextIndex == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _items = remaining;
+      _index = nextIndex;
+      _zoomed = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final controller = _pageController;
+      if (controller != null && controller.hasClients) {
+        controller.jumpToPage(_index);
+      }
+    });
+  }
+
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _onMenuAction(MediaMenuAction action, Message current) {
+    switch (action) {
+      case MediaMenuAction.editImage:
+      case MediaMenuAction.editVideo:
+        _editMedia(current, action);
+      case MediaMenuAction.showInNote:
+        _showInNote(current);
+      case MediaMenuAction.share:
+        _share(current);
+      case MediaMenuAction.delete:
+        _delete(current);
+      case MediaMenuAction.search:
+        pdfSearchSignal.value++;
+      case MediaMenuAction.readingMode:
+        pdfReadingModeSignal.value = !pdfReadingModeSignal.value;
+      case MediaMenuAction.openExternal:
+        _openExternal(current);
+    }
+  }
+
+  PopupMenuItem<MediaMenuAction> _menuItem(
+    MediaMenuAction action,
+    Message current,
+  ) {
+    final (icon, label) = switch (action) {
+      MediaMenuAction.editImage => (
+        Icons.image_outlined,
+        tr('Editar imagem'),
+      ),
+      MediaMenuAction.editVideo => (
+        Icons.movie_outlined,
+        tr('Editar vídeo'),
+      ),
+      MediaMenuAction.showInNote => (
+        Icons.note_alt_outlined,
+        tr('Mostrar na nota'),
+      ),
+      MediaMenuAction.share => (Icons.share_outlined, tr('Compartilhar')),
+      MediaMenuAction.delete => (Icons.delete_outline, tr('Excluir')),
+      MediaMenuAction.search => (
+        Icons.search,
+        fileKindOf(current) == FileKind.pdf
+            ? tr('Pesquisar no PDF')
+            : tr('Pesquisar'),
+      ),
+      MediaMenuAction.readingMode => (
+        pdfReadingModeSignal.value
+            ? Icons.view_day_outlined
+            : Icons.menu_book_outlined,
+        pdfReadingModeSignal.value ? tr('Modo rolagem') : tr('Modo leitura'),
+      ),
+      MediaMenuAction.openExternal => (
+        Icons.open_in_new,
+        tr('Abrir em outro app'),
+      ),
+    };
+    return PopupMenuItem(
+      value: action,
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(label),
+        contentPadding: EdgeInsets.zero,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final current = _ready ? _items[_index] : widget.message;
+    final current = _ready && _items.isNotEmpty
+        ? _items[_index.clamp(0, _items.length - 1)]
+        : widget.message;
     final title =
         current.arquivoNomeExibicao ?? current.arquivoNomeOriginal ?? tr('Arquivo');
 
@@ -202,69 +493,16 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
               tooltip: tr('Editar'),
               onPressed: () => _edit(current),
             ),
-          PopupMenuButton<String>(
+          PopupMenuButton<MediaMenuAction>(
             onOpened: () =>
                 FocusManager.instance.primaryFocus?.unfocus(),
-            onSelected: (value) {
-              if (value == 'pdf-search') {
-                pdfSearchSignal.value++;
-              } else if (value == 'pdf-reading') {
-                pdfReadingModeSignal.value = !pdfReadingModeSignal.value;
-              } else {
-                _openExternal(current);
-              }
-            },
+            onSelected: (action) => _onMenuAction(action, current),
             itemBuilder: (_) => [
-              if (const {
-                FileKind.pdf,
-                FileKind.text,
-                FileKind.code,
-                FileKind.markdown,
-                FileKind.csv,
-                FileKind.xlsx,
-                FileKind.docx,
-                FileKind.epub,
-                FileKind.pptx,
-                FileKind.zip,
-                FileKind.html,
-              }.contains(fileKindOf(current)))
-                PopupMenuItem(
-                  value: 'pdf-search',
-                  child: ListTile(
-                    leading: Icon(Icons.search),
-                    title: Text(
-                      fileKindOf(current) == FileKind.pdf
-                          ? tr('Pesquisar no PDF')
-                          : tr('Pesquisar'),
-                    ),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              if (fileKindOf(current) == FileKind.pdf)
-                PopupMenuItem(
-                  value: 'pdf-reading',
-                  child: ListTile(
-                    leading: Icon(
-                      pdfReadingModeSignal.value
-                          ? Icons.view_day_outlined
-                          : Icons.menu_book_outlined,
-                    ),
-                    title: Text(
-                      pdfReadingModeSignal.value
-                          ? tr('Modo rolagem')
-                          : tr('Modo leitura'),
-                    ),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              PopupMenuItem(
-                value: 'external',
-                child: ListTile(
-                  leading: Icon(Icons.open_in_new),
-                  title: Text(tr('Abrir em outro app')),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
+              for (final action in mediaMenuActions(
+                kind: fileKindOf(current),
+                inNote: current.conversationId.isNotEmpty,
+              ))
+                _menuItem(action, current),
             ],
           ),
         ],
@@ -285,7 +523,9 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
               itemBuilder: (context, i) {
                 final m = _items[i];
                 return _ViewerPage(
-                  key: ValueKey('${m.id}-$_version'),
+                  key: ValueKey(
+                    '${m.id}-${_pageVersions[m.id] ?? 0}',
+                  ),
                   message: m,
                   focused: _focused,
                   active: i == _index,
@@ -363,7 +603,7 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         active: widget.active,
       ),
       FileKind.video => MediaViewer(
-        key: ValueKey(f.path),
+        key: ValueKey('${f.path}#${mediaFileVersion(f.path)}'),
         file: f,
         isAudio: false,
         onOpenExternal: ext,
@@ -372,7 +612,7 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
         active: widget.active,
       ),
       FileKind.audio => MediaViewer(
-        key: ValueKey(f.path),
+        key: ValueKey('${f.path}#${mediaFileVersion(f.path)}'),
         file: f,
         isAudio: true,
         onOpenExternal: ext,

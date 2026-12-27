@@ -114,12 +114,16 @@ class FolhaDraftStore {
       final dir = await _draftDir(key);
       final manifestFile = File(p.join(dir.path, 'manifest.json'));
       if (await manifestFile.exists()) {
+        // Mesmos tetos do arquivo .folha: rascunho corrompido/
+        // gigante não é carregado inteiro para a memória.
+        if (await manifestFile.length() > 16 * 1024 * 1024) return null;
         final manifest = await manifestFile.readAsString();
         final images = <String, Uint8List>{};
         final imagesDir = Directory(p.join(dir.path, 'images'));
         if (await imagesDir.exists()) {
           await for (final entry in imagesDir.list()) {
-            if (entry is File) {
+            if (entry is File &&
+                await entry.length() <= 32 * 1024 * 1024) {
               images[p.basename(entry.path)] = await entry.readAsBytes();
             }
           }
@@ -128,7 +132,8 @@ class FolhaDraftStore {
       }
       // Fallback: rascunho legado pré-Sprint 24 (só manifesto).
       final legacy = await _legacyFile(key);
-      if (await legacy.exists()) {
+      if (await legacy.exists() &&
+          await legacy.length() <= 16 * 1024 * 1024) {
         return (
           manifest: await legacy.readAsString(),
           images: const <String, Uint8List>{},

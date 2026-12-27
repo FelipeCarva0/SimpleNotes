@@ -4,6 +4,13 @@ import '../models/message.dart';
 
 const createdTextDocumentMimeType = 'text/x-simple-note-document';
 
+/// Limite técnico para exibir um SVG: ele é texto analisado inteiro
+/// na memória (miniatura e visualizador). SVG maior que isto vira
+/// ícone/aviso nomeando o limite, em vez de travar a nota ao rolar.
+/// O arquivo continua guardado, compartilhável e abrível em outro
+/// app; só a exibição interna é recusada.
+const maxSvgBytes = 8 * 1024 * 1024;
+
 enum FileKind {
   image,
   svg,

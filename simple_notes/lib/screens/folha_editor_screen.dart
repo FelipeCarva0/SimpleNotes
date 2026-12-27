@@ -21,6 +21,8 @@ import '../repositories/new_message.dart';
 import '../widgets/color_wheel.dart';
 import '../l10n/translations.dart';
 import '../widgets/landscape_form_dialog.dart';
+import '../widgets/background_loading.dart';
+import '../utils/format.dart';
 
 /// Ponto único de entrada para abrir uma folha existente no editor.
 /// Devolve true se a folha foi salva (para quem abriu atualizar a
@@ -503,6 +505,17 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         if (!await file.exists()) {
           throw FormatException(tr('Arquivo da folha indisponível.'));
         }
+        // Tamanho antes de ler: folha gigante (ou arquivo gigante
+        // renomeado) é recusada nomeando o limite, sem carregar o
+        // arquivo inteiro para a memória.
+        final folhaSize = await file.length();
+        if (folhaSize > maxFolhaFileBytes) {
+          throw FormatException(
+            '${tr('Esta folha é grande demais para abrir aqui: passa do limite de')} '
+            '${formatBytes(maxFolhaFileBytes)} '
+            '(${formatBytes(folhaSize)}).',
+          );
+        }
         final bytes = await file.readAsBytes();
         final archive = decodeFolhaArchive(bytes);
         _doc = archive.document;
@@ -522,7 +535,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       }
     } catch (e) {
       debugPrint('FolhaEditorScreen._load: $e');
-      _loadError = tr('Não foi possível abrir a folha.');
+      // Recusa com motivo nomeado (ex.: limite de tamanho) chega à
+      // tela; o resto continua no erro genérico.
+      _loadError =
+          e is FormatException &&
+                  e.message.contains(formatBytes(maxFolhaFileBytes))
+              ? e.message
+              : tr('Não foi possível abrir a folha.');
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -1360,6 +1379,23 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// (reduzir, decodificar, criar o [FolhaImage] e empilhar o
   /// desfazer).
   Future<void> _insertImageFromGallery() async {
+    // Pílula imediata desde antes do seletor: ao selecionar, ele
+    // fecha e o sistema ainda copia a imagem para o cache, e
+    // depois ela é lida/reduzida/decodificada — tudo com a folha
+    // visível e, sem isto, sem nenhum aviso de carregamento.
+    // Cancelar/erro libera o token no finally.
+    final loadingTask = BackgroundLoading.begin(
+      tr('Carregando dados...'),
+      showImmediately: true,
+    );
+    try {
+      await _insertImageFromGalleryImpl();
+    } finally {
+      loadingTask.end();
+    }
+  }
+
+  Future<void> _insertImageFromGalleryImpl() async {
     XFile? picked;
     try {
       picked = await ImagePicker().pickImage(source: ImageSource.gallery);
@@ -1375,6 +1411,23 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     }
     if (picked == null) return; // usuário cancelou
     try {
+      // Tamanho antes de ler: imagem gigante é recusada nomeando o
+      // limite, sem carregar o arquivo inteiro para a memória.
+      final pickedSize = await File(picked.path).length();
+      if (pickedSize > maxFolhaFileBytes) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                '${tr('Imagem grande demais para inserir na folha: passa do limite de')} '
+                '${formatBytes(maxFolhaFileBytes)}.',
+              ),
+            ),
+          );
+        return;
+      }
       final raw = await File(picked.path).readAsBytes();
       final resized = await downscaleImageBytes(raw);
       final decoded = await decodeFolhaImage(resized);
