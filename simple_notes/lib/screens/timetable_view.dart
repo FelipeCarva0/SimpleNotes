@@ -170,15 +170,27 @@ class _TimetableViewState extends State<TimetableView> {
   }
 
   Future<void> _createItem(int weekday, int rowStart) async {
+    // Item novo dura até o fim da linha; na última linha, que vai
+    // até as 24:00, dura o intervalo da linha anterior (ou o
+    // passo salvo, numa grade de uma linha só), para não nascer
+    // ocupando a noite inteira.
+    final config = _config.normalized;
+    final rows = config.rowStarts;
+    var initialEnd = config.rowEnd(rowStart);
+    if (rowStart == rows.last && rows.length > 1) {
+      initialEnd = math.min(
+        1440,
+        rowStart + (rows.last - rows[rows.length - 2]),
+      );
+    } else if (rowStart == rows.last) {
+      initialEnd = math.min(1440, rowStart + config.stepMinutes);
+    }
     final result = await showDialog<_ItemFormResult>(
       context: context,
       builder: (_) => _ItemFormDialog(
         initialWeekday: weekday,
         initialStartMinutes: rowStart,
-        initialEndMinutes: math.min(
-          _config.normalized.rowEnd(rowStart),
-          1440,
-        ),
+        initialEndMinutes: initialEnd,
         initialColorIndex: _items.length % kTagPalette.length,
       ),
     );
@@ -1095,8 +1107,8 @@ class _ItemFormDialogState extends State<_ItemFormDialog> {
 /// adicionar, remover e pôr o horário que quiser. Substitui o
 /// ajuste antigo de início/fim/intervalo uniformes; a grade que
 /// ele gerava vira a lista inicial, então quem já ajustou não
-/// perde nada. O fim é o fim da última linha (e a fronteira da
-/// faixa "Fora da faixa").
+/// perde nada. Sem horário de fim: a última linha dura até as
+/// 24:00.
 class _ConfigFormDialog extends StatefulWidget {
   final TimetableConfig initial;
 
@@ -1108,7 +1120,6 @@ class _ConfigFormDialog extends StatefulWidget {
 
 class _ConfigFormDialogState extends State<_ConfigFormDialog> {
   late List<int> _rows;
-  late int _endMinutes;
   String? _error;
 
   @override
@@ -1116,7 +1127,6 @@ class _ConfigFormDialogState extends State<_ConfigFormDialog> {
     super.initState();
     final config = widget.initial.normalized;
     _rows = config.rowStarts;
-    _endMinutes = config.endMinutes;
   }
 
   Future<void> _editRow(int index) async {
@@ -1163,27 +1173,12 @@ class _ConfigFormDialogState extends State<_ConfigFormDialog> {
     });
   }
 
-  Future<void> _chooseEnd() async {
-    final minutes = await _pickMinutes(context, _endMinutes);
-    if (minutes == null || !mounted) return;
-    setState(() {
-      _endMinutes = minutes;
-      _error = null;
-    });
-  }
-
   void _save() {
-    if (_endMinutes <= _rows.last) {
-      setState(
-        () => _error = tr('O fim precisa ser depois da última linha.'),
-      );
-      return;
-    }
     Navigator.pop(
       context,
       TimetableConfig(
         startMinutes: _rows.first,
-        endMinutes: _endMinutes,
+        endMinutes: 1440,
         stepMinutes: widget.initial.normalized.stepMinutes,
         customRows: _rows,
       ),
@@ -1247,13 +1242,6 @@ class _ConfigFormDialogState extends State<_ConfigFormDialog> {
                 label: Text(tr('Adicionar linha')),
               ),
             ),
-            const SizedBox(height: 12),
-            _TimeField(
-              icon: Icons.timer_outlined,
-              label: tr('Fim'),
-              minutes: _endMinutes,
-              onTap: _chooseEnd,
-            ),
             if (_error != null) ...[
               const SizedBox(height: 12),
               Text(_error!, style: TextStyle(color: scheme.error)),
@@ -1275,32 +1263,6 @@ class _ConfigFormDialogState extends State<_ConfigFormDialog> {
       ],
     );
   }
-}
-
-/// Linha de horário tocável (ícone + rótulo + valor), abrindo o
-/// seletor de horário do sistema.
-class _TimeField extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final int minutes;
-  final VoidCallback onTap;
-
-  const _TimeField({
-    required this.icon,
-    required this.label,
-    required this.minutes,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: Icon(icon),
-    title: Text(label),
-    subtitle: Text(formatTimetableMinutes(minutes)),
-    trailing: const Icon(Icons.edit_outlined, size: 18),
-    onTap: onTap,
-  );
 }
 
 /// showTimePicker não tem 24:00: fim às 24:00 abre o seletor em

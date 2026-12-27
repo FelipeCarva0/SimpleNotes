@@ -119,8 +119,12 @@ class TimetableItem {
 /// [stepMinutes]), que é o formato salvo antes das linhas
 /// individuais existirem — configuração antiga abre igual e só
 /// vira lista quando o usuário salva o ajuste de horários.
-/// Padrão: 06:00–22:00, de 2 em 2 horas. [endMinutes] é o fim da
-/// última linha e a fronteira da faixa "Fora da faixa".
+/// Padrão: linhas das 06:00 às 20:00, de 2 em 2 horas. Não há
+/// horário de fim ajustável: a última linha dura até as 24:00
+/// ([endMinutes] normalizado é sempre 1440; o valor salvo por
+/// versões anteriores só serve para gerar as linhas da grade
+/// antiga, que abre igual). "Fora da faixa" é só antes da
+/// primeira linha.
 class TimetableConfig {
   final int startMinutes;
   final int endMinutes;
@@ -154,47 +158,32 @@ class TimetableConfig {
   /// utilizável (JSON antigo ou editado à mão não trava a grade).
   TimetableConfig get normalized {
     final step = stepMinutes < 5 || stepMinutes > 1440 ? 120 : stepMinutes;
-    final rows = _sanitizedRows;
-    if (rows != null) {
+    var rows = _sanitizedRows;
+    if (rows == null) {
+      // Grade antiga (faixa/passo): gera as linhas com o fim
+      // salvo, para abrir igual; daí em diante vale a regra
+      // nova, última linha até as 24:00.
+      final start = startMinutes.clamp(0, 1439);
       var end = endMinutes.clamp(1, 1440);
-      if (end <= rows.last) end = math.min(1440, rows.last + 60);
-      return TimetableConfig(
-        startMinutes: rows.first,
-        endMinutes: end,
-        stepMinutes: step,
-        customRows: rows,
-      );
+      if (end <= start) end = math.min(1440, start + 60);
+      rows = [
+        for (var row = start; row < end; row += step) row,
+      ];
     }
-    final start = startMinutes.clamp(0, 1439);
-    var end = endMinutes.clamp(1, 1440);
-    if (end <= start) end = math.min(1440, start + 60);
     return TimetableConfig(
-      startMinutes: start,
-      endMinutes: end,
+      startMinutes: rows.first,
+      endMinutes: 1440,
       stepMinutes: step,
+      customRows: rows,
     );
   }
 
-  /// Início de cada linha, em ordem. Na faixa/passo, do início
-  /// até antes do fim, de passo em passo (a última linha pode ser
-  /// parcial: faixa até 21:40 com passo de 2h gera a linha das
-  /// 20:00, que termina às 21:40).
-  List<int> get rowStarts {
-    final config = normalized;
-    final rows = config.customRows;
-    if (rows != null) return List.of(rows);
-    return [
-      for (
-        var start = config.startMinutes;
-        start < config.endMinutes;
-        start += config.stepMinutes
-      )
-        start,
-    ];
-  }
+  /// Início de cada linha, em ordem (grade antiga de faixa/passo
+  /// é materializada em lista pela normalização).
+  List<int> get rowStarts => List.of(normalized.customRows!);
 
   /// Fim da linha que começa em [rowStart]: o início da linha
-  /// seguinte, ou o fim da faixa na última linha.
+  /// seguinte, ou 24:00 na última linha.
   int rowEnd(int rowStart) {
     final rows = rowStarts;
     final index = rows.indexOf(rowStart);
@@ -204,7 +193,7 @@ class TimetableConfig {
 
   /// Índice da linha que contém [minutes] (a última linha que
   /// começa até ele), ou null se o horário está fora da grade
-  /// (antes da primeira linha ou a partir do fim). Quem chama
+  /// (antes da primeira linha). Quem chama
   /// mostra esses casos na faixa "Fora da faixa", para nada sumir
   /// da tela: remover a linha de um item/marcação não apaga o
   /// dado, ele cai na linha anterior que o contém ou nessa faixa.

@@ -105,10 +105,11 @@ class MessageBubble extends ConsumerWidget {
         (mediaThumbnail &&
             (message.tipo == MessageType.imagem ||
                 message.tipo == MessageType.video));
+    // O pin de marcação fica sobreposto no canto, sem reservar
+    // calha: balão marcado e sem marcação têm o mesmo
+    // preenchimento e a mesma geometria.
     final bubblePadding = isMedia
         ? const EdgeInsets.all(4)
-        : calendarMarked
-        ? const EdgeInsets.fromLTRB(24, 8, 12, 8)
         : const EdgeInsets.symmetric(horizontal: 12, vertical: 8);
 
     final screenSize = MediaQuery.sizeOf(context);
@@ -196,17 +197,20 @@ class MessageBubble extends ConsumerWidget {
                           ],
                         ),
                       ),
+                      // Pin sobreposto no canto superior esquerdo,
+                      // inteiro dentro do balão a 1px das bordas,
+                      // por cima do conteúdo e sem deslocá-lo.
                       if (calendarMarked)
                         Positioned(
-                          top: -(bubblePadding.top + 10),
-                          left: -(bubblePadding.left + 2),
+                          top: -bubblePadding.top + 1,
+                          left: -bubblePadding.left + 1,
                           child: Semantics(
                             label: tr('Marcada no calendário'),
                             child: Transform.rotate(
                               angle: -0.45,
                               child: Icon(
                                 Icons.push_pin_outlined,
-                                size: 14,
+                                size: 16,
                                 color: scheme.primary,
                               ),
                             ),

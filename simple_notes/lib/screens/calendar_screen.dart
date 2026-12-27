@@ -268,7 +268,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
           final outcome = await runUnlockFlow(
             context: context,
             conversationId: conversation.id,
-            conversationTitle: conversation.titulo,
+            conversationTitle: conversation.tituloExibido,
             repo: conversationRepo,
             bio: ref.read(biometricUnlockProvider),
           );
@@ -934,8 +934,8 @@ class _ConversationLabelState extends ConsumerState<_ConversationLabel> {
       }
       return Text(
         conversation.protegidoPorSenha
-            ? tr('${conversation.titulo} · Conteúdo protegido')
-            : conversation.titulo,
+            ? tr('${conversation.tituloExibido} · Conteúdo protegido')
+            : conversation.tituloExibido,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       );
@@ -986,7 +986,7 @@ class _CalendarMarkDetailsDialog extends StatelessWidget {
           Text(time == null ? date : '$date · $time'),
           if (conversation != null) ...[
             const SizedBox(height: 8),
-            Text('${tr('Nota')}: ${conversation!.titulo}'),
+            Text('${tr('Nota')}: ${conversation!.tituloExibido}'),
           ],
           if (message != null) ...[
             const SizedBox(height: 8),

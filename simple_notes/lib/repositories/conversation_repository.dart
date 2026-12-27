@@ -341,14 +341,23 @@ class ConversationRepository {
     final oldConversationId = conversation['id'] as String;
     final newConversationId = conversationIds[oldConversationId] ?? _uuid.v4();
 
-    final originalTitle = conversation['titulo'] as String;
-    var title = '$originalTitle (restaurada)';
+    // Nota de título automático não tem nome do usuário: a
+    // restaurada nasce com o "Sem título" do idioma atual. O
+    // título restaurado é concreto (flag desligada, como
+    // sempre), para não ser descartada como nota vazia nova.
+    // Backup antigo, sem a flag, restaura o título gravado
+    // como antes.
+    final originalTitle = conversation['tituloAutomatico'] == true
+        ? tr('Sem título')
+        : conversation['titulo'] as String;
+    final restored = tr('restaurada');
+    var title = '$originalTitle ($restored)';
     var suffix = 2;
     while (await (db.select(
           db.conversations,
         )..where((c) => c.titulo.equals(title))).getSingleOrNull() !=
         null) {
-      title = '$originalTitle (restaurada $suffix)';
+      title = '$originalTitle ($restored $suffix)';
       suffix++;
     }
 

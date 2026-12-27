@@ -282,7 +282,7 @@ class NotificationScheduler extends ChangeNotifier {
         message.arquivoNomeOriginal ??
         'Anexo';
     return _NotificationContent(
-      title: conversation.titulo,
+      title: conversation.tituloExibido,
       body: preview.length > 180 ? '${preview.substring(0, 177)}...' : preview,
     );
   }

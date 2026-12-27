@@ -875,6 +875,11 @@ class BackupService {
             // (organização do aparelho).
             'modoVisualizacao': conv.modoVisualizacao,
             'ocultarNomesMidia': conv.ocultarNomesMidia,
+            // Título automático é marcador, não nome do usuário:
+            // viaja para a restauração saber que pode exibir no
+            // idioma atual. Backup antigo não tem o campo e
+            // restaura como antes (título gravado, concreto).
+            'tituloAutomatico': conv.tituloAutomatico,
           },
           'tags': [
             for (final row in tags)

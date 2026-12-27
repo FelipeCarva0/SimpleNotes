@@ -113,7 +113,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _runAction(String value, Conversation c) async {
     switch (value) {
       case 'rename':
-        await _renameConversation(c.id, c.titulo);
+        await _renameConversation(c.id, c.tituloExibido);
       case 'pin':
         await ref
             .read(conversationRepositoryProvider)
@@ -129,7 +129,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       case 'biometric':
         await _onBiometricPressed(c);
       case 'delete':
-        await _deleteConversation(c.id, c.titulo);
+        await _deleteConversation(c.id, c.tituloExibido);
     }
   }
 
@@ -147,7 +147,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
-                  c.titulo,
+                  c.tituloExibido,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(ctx).textTheme.titleMedium,
@@ -195,7 +195,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final q = normalizeText(_query.trim());
     if (q.isEmpty) return all;
     return all
-        .where((s) => normalizeText(s.conversation.titulo).contains(q))
+        .where((s) => normalizeText(s.conversation.tituloExibido).contains(q))
         .toList();
   }
 
@@ -269,7 +269,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final outcome = await runUnlockFlow(
         context: context,
         conversationId: conversation.id,
-        conversationTitle: conversation.titulo,
+        conversationTitle: conversation.tituloExibido,
         repo: repo,
         bio: bio,
       );
@@ -299,7 +299,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _protectConversation(Conversation conversation) async {
     final password = await showPasswordSetupDialog(
       context,
-      conversationTitle: conversation.titulo,
+      conversationTitle: conversation.tituloExibido,
     );
     if (password == null || !mounted) return;
 
@@ -319,7 +319,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _changeConversationPassword(Conversation conversation) async {
     final change = await showPasswordChangeDialog(
       context,
-      conversationTitle: conversation.titulo,
+      conversationTitle: conversation.tituloExibido,
     );
     if (change == null || !mounted) return;
 
@@ -356,7 +356,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // ao decifrar tudo de volta).
     final result = await showPasswordUnlockDialog(
       context,
-      conversationTitle: conversation.titulo,
+      conversationTitle: conversation.tituloExibido,
       hasBiometricEnrollment: false,
       biometricAvailable: false,
       allowSetupBiometric: false,
@@ -408,7 +408,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         await runBiometricSetupFlow(
           context: context,
           conversationId: conversation.id,
-          conversationTitle: conversation.titulo,
+          conversationTitle: conversation.tituloExibido,
           repo: repo,
           bio: bio,
         );
@@ -423,7 +423,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final outcome = await runUnlockFlow(
           context: context,
           conversationId: conversation.id,
-          conversationTitle: conversation.titulo,
+          conversationTitle: conversation.tituloExibido,
           repo: repo,
           bio: bio,
           purpose: UnlockPurpose.manageBiometrics,
@@ -536,7 +536,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final outcome = await runUnlockFlow(
         context: context,
         conversationId: conversation.id,
-        conversationTitle: conversation.titulo,
+        conversationTitle: conversation.tituloExibido,
         repo: repo,
         bio: ref.read(biometricUnlockProvider),
       );
@@ -1262,8 +1262,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   }
                   switch (conversationSort) {
                     case ConversationSort.title:
-                      return a.conversation.titulo.toLowerCase().compareTo(
-                        b.conversation.titulo.toLowerCase(),
+                      return a.conversation.tituloExibido.toLowerCase().compareTo(
+                        b.conversation.tituloExibido.toLowerCase(),
                       );
                     case ConversationSort.created:
                       return b.conversation.criadoEm.compareTo(
@@ -1341,7 +1341,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       ),
                                     Expanded(
                                       child: Text(
-                                        c.titulo,
+                                        c.tituloExibido,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: Theme.of(
@@ -1602,7 +1602,7 @@ class _ConversationTile extends StatelessWidget {
         ),
       ),
       title: Text(
-        conversation.titulo,
+        conversation.tituloExibido,
         maxLines: singleLineTitle ? 1 : null,
         overflow: singleLineTitle ? TextOverflow.ellipsis : null,
       ),
@@ -1632,9 +1632,9 @@ class _ConversationTile extends StatelessWidget {
         onSelected: (value) {
           switch (value) {
             case 'rename':
-              onRename(conversation.id, conversation.titulo);
+              onRename(conversation.id, conversation.tituloExibido);
             case 'delete':
-              onDelete(conversation.id, conversation.titulo);
+              onDelete(conversation.id, conversation.tituloExibido);
             case 'protect':
               onProtect(conversation);
             case 'change':

@@ -133,6 +133,10 @@ void _validateContents(Map<String, dynamic> map) {
       DateTime.tryParse('${conversation['atualizadoEm']}') == null) {
     throw invalid('nota malformada');
   }
+  final automaticTitle = conversation['tituloAutomatico'];
+  if (automaticTitle != null && automaticTitle is! bool) {
+    throw invalid('tituloAutomatico não é booleano');
+  }
   final protectedFlag = conversation['protegidoPorSenha'];
   if (protectedFlag != null && protectedFlag is! bool) {
     throw invalid('protegidoPorSenha não é booleano');

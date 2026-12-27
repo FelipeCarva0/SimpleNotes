@@ -1367,12 +1367,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   final title = await showTextInputDialog(
     context,
     title: tr('Renomear nota'),
-    initialText: conversation.titulo,
+    initialText: conversation.tituloExibido,
     hint: tr('Nome da nota'),
   );
   // Bug 5: confirmar sem mudar o título não pode limpar a flag de
   // título automático — a nota vazia continuaria sem ser descartada.
-  if (title == null || title.isEmpty || title == conversation.titulo) return;
+  if (title == null || title.isEmpty || title == conversation.tituloExibido) return;
   if (!mounted) return;
   await _repo.renameAndRemoveAutomaticTitle(widget.conversationId, title);
   if (!mounted) return;
@@ -2524,7 +2524,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text('$base$skipMsg em "${destConv.titulo}".'),
+          content: Text('$base$skipMsg em "${destConv.tituloExibido}".'),
           action: SnackBarAction(
             label: tr('Abrir'),
             onPressed: () {
@@ -3521,7 +3521,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     required bool hideMediaName,
   }) {
     final title = conversationAsync.maybeWhen(
-      data: (conversation) => conversation?.titulo ?? '',
+      data: (conversation) => conversation?.tituloExibido ?? '',
       orElse: () => '',
     );
     final crumbs = <(String, String?)>[

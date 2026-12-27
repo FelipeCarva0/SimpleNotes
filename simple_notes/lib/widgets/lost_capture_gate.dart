@@ -101,7 +101,7 @@ class _LostCaptureGateState extends ConsumerState<LostCaptureGate> {
           var targetEnvelopeId = pending.envelopeId;
           if (await repo.getById(targetId) == null) {
             final created = await repo.create(
-              titulo: tr('Sem título'),
+              titulo: 'Sem título',
               tituloAutomatico: true,
             );
             targetId = created.id;

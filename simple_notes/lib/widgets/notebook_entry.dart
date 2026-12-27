@@ -109,38 +109,46 @@ class NotebookEntry extends ConsumerWidget {
         ),
         child: IgnorePointer(
           ignoring: selectionMode,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          // Pin sobreposto no canto, sem reservar espaço na linha:
+          // conteúdo marcado e sem marcação têm a mesma geometria.
+          child: Stack(
+            clipBehavior: Clip.none,
             children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _content(context, ref, textStyle)),
+                  if (selected)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: scheme.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(
+                          Icons.check,
+                          size: 14,
+                          color: scheme.onPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
               if (calendarMarked)
-                Padding(
-                  padding: const EdgeInsets.only(right: 4, top: 2),
+                Positioned(
+                  top: -1,
+                  left: -3,
                   child: Semantics(
                     label: tr('Marcada no calendário'),
                     child: Transform.rotate(
                       angle: -0.45,
                       child: Icon(
                         Icons.push_pin_outlined,
-                        size: 14,
+                        size: 16,
                         color: scheme.primary,
                       ),
-                    ),
-                  ),
-                ),
-              Expanded(child: _content(context, ref, textStyle)),
-              if (selected)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      shape: BoxShape.circle,
-                    ),
-                    padding: const EdgeInsets.all(2),
-                    child: Icon(
-                      Icons.check,
-                      size: 14,
-                      color: scheme.onPrimary,
                     ),
                   ),
                 ),

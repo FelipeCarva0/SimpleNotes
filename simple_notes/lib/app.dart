@@ -83,7 +83,10 @@ class EnveloNotesApp extends ConsumerWidget {
                 data: MediaQuery.of(
                   context,
                 ).copyWith(textScaler: TextScaler.linear(settings.fontScale)),
-                child: child ?? const SizedBox.shrink(),
+                child: SettingsRebuilder(
+                  settings: settings,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             ),
           ),
@@ -98,4 +101,61 @@ class EnveloNotesApp extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Reaplica a configuração na aplicação inteira, na hora.
+///
+/// Os textos da interface saem de tr(), que lê o idioma de um
+/// campo estático ([AppStrings.currentCode]) e não cria
+/// dependência de InheritedWidget; a tela inicial do
+/// MaterialApp é `const` e as abas do IndexedStack e as rotas
+/// empilhadas mantêm os elementos vivos. Sem isto, trocar o
+/// idioma (ou tema/estilo/fonte) só reconstruía quem assina o
+/// settingsProvider ou depende de Theme/MediaQuery — a barra
+/// inferior e as telas já construídas ficavam no idioma
+/// anterior, ou meio traduzidas ao entrar nelas.
+///
+/// Ao receber uma configuração nova, marca todos os elementos
+/// abaixo para reconstruir no quadro seguinte. Os elementos são
+/// os mesmos: estado, rolagem, edição em andamento e pilha de
+/// navegação são preservados — só o build roda de novo, já com
+/// a configuração nova valendo para todos.
+class SettingsRebuilder extends StatefulWidget {
+  final AppSettings settings;
+  final Widget child;
+
+  const SettingsRebuilder({
+    super.key,
+    required this.settings,
+    required this.child,
+  });
+
+  @override
+  State<SettingsRebuilder> createState() => _SettingsRebuilderState();
+}
+
+class _SettingsRebuilderState extends State<SettingsRebuilder> {
+  bool _scheduled = false;
+
+  @override
+  void didUpdateWidget(SettingsRebuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.settings, widget.settings) || _scheduled) {
+      return;
+    }
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!mounted) return;
+      void invalidate(Element element) {
+        element.markNeedsBuild();
+        element.visitChildElements(invalidate);
+      }
+
+      context.visitChildElements(invalidate);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

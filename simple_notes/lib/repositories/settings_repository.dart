@@ -90,6 +90,10 @@ class AppSettings {
   /// ligado: o Padrão continua como sempre foi.
   final bool mediaThumbnail;
   final ConversationSort conversationSort;
+
+  /// Exibição das notas na Home: o padrão é GRADE (instalação
+  /// nova e quem nunca escolheu). Quem já escolheu lista, grade
+  /// ou detalhes mantém o valor salvo.
   final ConversationListMode conversationListMode;
   final AppStyle appStyle;
 
@@ -115,7 +119,7 @@ class AppSettings {
     this.hideMediaNames = true,
     this.mediaThumbnail = true,
     this.conversationSort = ConversationSort.activity,
-    this.conversationListMode = ConversationListMode.list,
+    this.conversationListMode = ConversationListMode.grid,
     this.appStyle = AppStyle.padrao,
     this.customPaletteColor,
     this.language = AppLanguage.system,
@@ -228,8 +232,11 @@ class SettingsRepository {
       mediaThumbnail: prefs.getBool(_mediaThumbnailKey) ?? true,
       conversationSort:
           ConversationSort.values[prefs.getInt(_conversationSortKey) ?? 0],
-      conversationListMode: ConversationListMode
-          .values[prefs.getInt(_conversationListModeKey) ?? 0],
+      // Sem valor salvo (nunca escolheu): grade é o padrão.
+      // Valor salvo é a escolha do usuário e é mantido.
+      conversationListMode: ConversationListMode.values[
+          prefs.getInt(_conversationListModeKey) ??
+              ConversationListMode.grid.index],
       appStyle: AppStyle.values[(prefs.getInt(_appStyleKey) ?? 0).clamp(
         0,
         AppStyle.values.length - 1,

@@ -52,7 +52,7 @@ class _DestinationPickerScreenState
   List<Conversation> _filter(List<Conversation> all) {
     final q = normalizeText(_query.trim());
     if (q.isEmpty) return all;
-    return all.where((c) => normalizeText(c.titulo).contains(q)).toList();
+    return all.where((c) => normalizeText(c.tituloExibido).contains(q)).toList();
   }
 
   Future<void> _createAndPick() async {
@@ -100,7 +100,7 @@ class _DestinationPickerScreenState
         final outcome = await runUnlockFlow(
           context: context,
           conversationId: conversation.id,
-          conversationTitle: conversation.titulo,
+          conversationTitle: conversation.tituloExibido,
           repo: repo,
           bio: bio,
         );
@@ -234,7 +234,7 @@ class _DestinationPickerScreenState
                             ? Icons.lock_outline
                             : Icons.chat_bubble_outline,
                       ),
-                      title: Text(c.titulo),
+                      title: Text(c.tituloExibido),
                       subtitle: disabled
                           ? Text(tr('Nota de origem'))
                           : protected

@@ -1,3 +1,4 @@
+import '../l10n/translations.dart';
 import 'message.dart';
 
 class Conversation {
@@ -24,6 +25,13 @@ class Conversation {
     this.ocultarNomesMidia,
     this.tituloAutomatico = false,
   });
+
+  /// Título para mostrar na interface. Nota de título automático
+  /// não tem nome do usuário: o gravado é só o marcador canônico
+  /// ('Sem título') e a exibição acompanha o idioma selecionado,
+  /// mudando junto se o idioma trocar depois. Título escrito
+  /// pelo usuário é devolvido como está, nunca traduzido.
+  String get tituloExibido => tituloAutomatico ? tr('Sem título') : titulo;
 }
 
 class ConversationSummary {
