@@ -46,6 +46,7 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
     // Horizontal: a navegação vira trilho lateral e devolve a
     // altura que a barra inferior ocupava para o conteúdo.
     final isLandscape = size.width > size.height && size.width >= 560;
@@ -59,7 +60,10 @@ class _MainShellState extends State<MainShell> {
       // achata (sem rótulos) em vez de estourar.
       final visibleHeight =
           size.height - MediaQuery.viewInsetsOf(context).bottom;
-      final compactRail = visibleHeight < 260;
+      // O limiar acompanha a fonte: com rótulos maiores os
+      // destinos ocupam mais altura antes de achatar.
+      final compactRail =
+          visibleHeight < 260 + 40 * (fontScale - 1).clamp(0.0, 1.5);
       return Scaffold(
         body: Row(
           children: [
@@ -75,7 +79,12 @@ class _MainShellState extends State<MainShell> {
                   child: NavigationRail(
                     selectedIndex: _index,
                     onDestinationSelected: _select,
-                    minWidth: compactRail ? 64 : 80,
+                    // Largura cresce um pouco com a fonte para o
+                    // rótulo ("Calendário") não quebrar no meio da
+                    // palavra; em 100% continua 80.
+                    minWidth: compactRail
+                        ? 64
+                        : 80 + 16 * (fontScale - 1).clamp(0.0, 1.0),
                     labelType: compactRail
                         ? NavigationRailLabelType.none
                         : NavigationRailLabelType.all,
@@ -109,6 +118,9 @@ class _MainShellState extends State<MainShell> {
     return Scaffold(
       body: tabs,
       bottomNavigationBar: NavigationBar(
+        // Altura padrão (80) até a fonte máxima do app (1,5);
+        // acima disso cresce para o rótulo não estourar a barra.
+        height: fontScale <= 1.5 ? null : 80 + 20 * (fontScale - 1.5),
         selectedIndex: _index,
         onDestinationSelected: _select,
         destinations: [

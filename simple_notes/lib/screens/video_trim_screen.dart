@@ -699,10 +699,14 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
     required Duration value,
     required ValueChanged<Duration> onStep,
   }) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    // Larguras acompanham a fonte (64/56 fixos quebravam
+    // "Início" e "00:00") e o Wrap empilha se não couber.
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        SizedBox(width: 64, child: Text(label)),
+        SizedBox(width: 64 * scale, child: Text(label)),
         IconButton(
           icon: const Icon(Icons.remove_circle_outline),
           tooltip: tr('Um segundo antes'),
@@ -711,8 +715,12 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
               : () => onStep(value - const Duration(seconds: 1)),
         ),
         SizedBox(
-          width: 56,
-          child: Text(formatDuration(value), textAlign: TextAlign.center),
+          width: 56 * scale,
+          child: Text(
+            formatDuration(value),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+          ),
         ),
         IconButton(
           icon: const Icon(Icons.add_circle_outline),
@@ -732,7 +740,14 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
     final scheme = Theme.of(context).colorScheme;
     return SafeArea(
       top: false,
-      child: Padding(
+      child: ConstrainedBox(
+        // Fonte máxima/altura curta: os controles rolam em vez
+        // de estourar e espremer o vídeo a zero.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+        ),
+        child: SingleChildScrollView(
+          child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -774,7 +789,10 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
               OutlinedButton.icon(
                 onPressed: _cancelTrim,
                 icon: const Icon(Icons.close),
-                label: Text(tr('Cancelar recorte')),
+                label: Text(
+                  tr('Cancelar recorte'),
+                  textAlign: TextAlign.center,
+                ),
               ),
             ] else
               ValueListenableBuilder<VideoPlayerValue>(
@@ -784,7 +802,10 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
                   icon: Icon(
                     value.isPlaying ? Icons.pause : Icons.play_arrow,
                   ),
-                  label: Text(tr('Pré-visualizar trecho')),
+                  label: Text(
+                    tr('Pré-visualizar trecho'),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ),
             const SizedBox(height: 8),
@@ -800,6 +821,8 @@ class _VideoTrimScreenState extends ConsumerState<VideoTrimScreen>
               textAlign: TextAlign.center,
             ),
           ],
+        ),
+          ),
         ),
       ),
     );

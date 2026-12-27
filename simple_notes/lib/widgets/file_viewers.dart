@@ -44,7 +44,7 @@ class UnsupportedView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -56,7 +56,10 @@ class UnsupportedView extends StatelessWidget {
             FilledButton.tonalIcon(
               onPressed: onOpenExternal,
               icon: const Icon(Icons.open_in_new),
-              label: Text(tr('Abrir em outro app')),
+              label: Text(
+                tr('Abrir em outro app'),
+                textAlign: TextAlign.center,
+              ),
             ),
           ],
         ),
@@ -1025,8 +1028,13 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
               ? const SizedBox.shrink()
               : Material(
                   color: scheme.surfaceContainerHighest,
-                  child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  // Wrap: em fonte grande o "123 / 456" + 4
+                  // botões não cabem numa linha e empilham.
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+            alignment: WrapAlignment.spaceEvenly,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               GestureDetector(
                 onLongPressStart: (_) => _startHold(-1),
@@ -1075,6 +1083,7 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
                     : () => _goTo(_bookmark!),
               ),
                     ],
+                    ),
                   ),
                 ),
         ),
@@ -1130,7 +1139,7 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.all(6),
+                  padding: const EdgeInsets.all(12),
                   constraints: const BoxConstraints(),
                   tooltip: tr('Anterior'),
                   icon: const Icon(Icons.keyboard_arrow_up),
@@ -1140,7 +1149,7 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.all(6),
+                  padding: const EdgeInsets.all(12),
                   constraints: const BoxConstraints(),
                   tooltip: tr('Próximo'),
                   icon: const Icon(Icons.keyboard_arrow_down),
@@ -1150,7 +1159,7 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.all(6),
+                  padding: const EdgeInsets.all(12),
                   constraints: const BoxConstraints(),
                   tooltip: tr('Fechar busca'),
                   icon: const Icon(Icons.close),
@@ -1163,7 +1172,15 @@ class _PdfFileViewerState extends State<PdfFileViewer> {
           ),
         Positioned(
           right: 12,
-          bottom: _controlsVisible ? 64 : 12,
+          // Acima da barra de controles, cuja altura cresce
+          // com a fonte (64 fixo cobria os botões).
+          bottom: _controlsVisible
+              ? 12 +
+                    math.max(
+                      48.0,
+                      24 * MediaQuery.textScalerOf(context).scale(1) + 16,
+                    )
+              : 12,
           child: FloatingActionButton.small(
               heroTag: null,
               tooltip: tr('Navegação e marcador'),
@@ -1499,7 +1516,7 @@ class _FileSearchBarState extends State<FileSearchBar> {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.all(12),
                 constraints: const BoxConstraints(),
                 tooltip: tr('Anterior'),
                 icon: const Icon(Icons.keyboard_arrow_up),
@@ -1509,7 +1526,7 @@ class _FileSearchBarState extends State<FileSearchBar> {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.all(12),
                 constraints: const BoxConstraints(),
                 tooltip: tr('Próximo'),
                 icon: const Icon(Icons.keyboard_arrow_down),
@@ -1519,7 +1536,7 @@ class _FileSearchBarState extends State<FileSearchBar> {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.all(12),
                 constraints: const BoxConstraints(),
                 tooltip: tr('Fechar busca'),
                 icon: const Icon(Icons.close),
@@ -1648,8 +1665,14 @@ class _PlainLines extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final gutter =
-        lineNumbers ? data.lines.length.toString().length * 9.0 + 12 : 0.0;
+    // Largura do número acompanha a fonte (9/dígito fixo
+    // quebrava o número em fonte grande).
+    final gutter = lineNumbers
+        ? data.lines.length.toString().length *
+                  9.0 *
+                  MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5) +
+              12
+        : 0.0;
 
     return SelectionArea(
       child: ScrollablePositionedList.builder(
@@ -1897,18 +1920,30 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer>
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-              child: SegmentedButton<bool>(
+              child: SizedBox(
+                width: MediaQuery.textScalerOf(context).scale(1) > 1.3
+                    ? double.infinity
+                    : null,
+                child: SegmentedButton<bool>(
                 showSelectedIcon: false,
                 segments: [
                   ButtonSegment(
                     value: false,
                     icon: Icon(Icons.visibility_outlined),
-                    label: Text(tr('Renderizado')),
+                    label: Text(
+                      tr('Renderizado'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   ButtonSegment(
                     value: true,
                     icon: Icon(Icons.text_snippet_outlined),
-                    label: Text(tr('Texto')),
+                    label: Text(
+                      tr('Texto'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
                 selected: {_raw},
@@ -1919,6 +1954,7 @@ class _MarkdownFileViewerState extends State<MarkdownFileViewer>
                   // anterior/próximo sem onde rolar.
                   if (!s.first && searching) closeSearch();
                 },
+                ),
               ),
             ),
             if (data.truncated)
@@ -2112,11 +2148,25 @@ const _tableNumberColWidth = 48.0;
 /// Larguras das colunas pela amostra (cabeçalho + 200 primeiras
 /// linhas). Compartilhado entre a tabela e o salto da pesquisa,
 /// pra os dois concordarem onde cada coluna começa.
+/// Altura da linha da tabela (CSV/XLSX) na fonte do usuário:
+/// 36 na normal, cresce com a escala (36 fixo cortava o texto
+/// da célula, fonte 13, em fonte grande).
+double tableRowHeight(double fontScale) =>
+    36 * fontScale.clamp(1.0, 2.5);
+
+/// Largura da coluna de números da tabela na fonte do usuário.
+double tableNumberColWidth(double fontScale) =>
+    _tableNumberColWidth * fontScale.clamp(1.0, 2.5);
+
 List<double> tableColumnWidths(
   List<List<String>> all, {
   required bool header,
   required int colCount,
+  double fontScale = 1.0,
 }) {
+  // Larguras acompanham a fonte: sem isso a célula virava
+  // reticências já em fonte 1,5 (a tabela rola na horizontal).
+  final scale = fontScale.clamp(1.0, 2.5);
   final head = header && all.isNotEmpty ? all.first : null;
   final body = header && all.isNotEmpty ? all.sublist(1) : all;
   final sample = <List<String>>[?head, ...body.take(200)];
@@ -2125,14 +2175,20 @@ List<double> tableColumnWidths(
     for (final r in sample) {
       if (c < r.length) longest = math.max(longest, r[c].length);
     }
-    final w = longest * 8.0 + _tableCellPad * 2;
-    return w.clamp(_tableMinColWidth, _tableMaxColWidth).toDouble();
+    final w = longest * 8.0 * scale + _tableCellPad * 2;
+    return w
+        .clamp(_tableMinColWidth * scale, _tableMaxColWidth * scale)
+        .toDouble();
   });
 }
 
 /// Onde a coluna [col] começa na rolagem horizontal da tabela.
-double tableColumnOffset(List<double> widths, int col) =>
-    _tableNumberColWidth +
+double tableColumnOffset(
+  List<double> widths,
+  int col, {
+  double fontScale = 1.0,
+}) =>
+    tableNumberColWidth(fontScale) +
     widths.take(col).fold<double>(0, (a, b) => a + b);
 
 class CsvFileViewer extends StatefulWidget {
@@ -2174,9 +2230,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
   bool _header = true;
   String? _delimiter; // null = automático
 
-  static const _rowHeight = 36.0;
   static const _cellPad = _tableCellPad;
-  static const _numberColWidth = _tableNumberColWidth;
 
   String _label(String d) => switch (d) {
         ',' => tr('Vírgula ( , )'),
@@ -2214,12 +2268,20 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                         ButtonSegment(
                           value: false,
                           icon: Icon(Icons.table_chart_outlined),
-                          label: Text(tr('Tabela')),
+                          label: Text(
+                            tr('Tabela'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         ButtonSegment(
                           value: true,
                           icon: Icon(Icons.text_snippet_outlined),
-                          label: Text(tr('Texto')),
+                          label: Text(
+                            tr('Texto'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                       selected: {_raw},
@@ -2257,7 +2319,9 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                             children: [
                               Icon(Icons.table_rows_outlined),
                               SizedBox(width: 12),
-                              Text(tr('Primeira linha é cabeçalho')),
+                              Flexible(
+                                child: Text(tr('Primeira linha é cabeçalho')),
+                              ),
                             ],
                           ),
                         ),
@@ -2270,7 +2334,13 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                             children: [
                               const Icon(Icons.auto_awesome_outlined),
                               const SizedBox(width: 12),
-                              Text(tr('Automático (${_label(autoDelimiter)})')),
+                              Flexible(
+                                child: Text(
+                                  tr(
+                                    'Automático (${_label(autoDelimiter)})',
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -2283,7 +2353,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                               children: [
                                 const Icon(Icons.text_fields_outlined),
                                 const SizedBox(width: 12),
-                                Text(_label(d)),
+                                Flexible(child: Text(_label(d))),
                               ],
                             ),
                           ),
@@ -2337,10 +2407,12 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                     );
                     return;
                   }
+                  final fontScale =
+                      MediaQuery.textScalerOf(context).scale(1);
                   if (_rowScroll.hasClients) {
                     final row = matches[i].$1 - (_header ? 1 : 0);
                     _rowScroll.animateTo(
-                      (row * 37.0).clamp(
+                      (row * (tableRowHeight(fontScale) + 1)).clamp(
                         0.0,
                         _rowScroll.position.maxScrollExtent,
                       ),
@@ -2359,10 +2431,15 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                       rows,
                       header: _header,
                       colCount: math.min(colCount, _maxCsvColumns),
+                      fontScale: fontScale,
                     );
                     _colScroll.animateTo(
-                      (tableColumnOffset(widths, matches[i].$2) -
-                              _tableNumberColWidth)
+                      (tableColumnOffset(
+                            widths,
+                            matches[i].$2,
+                            fontScale: fontScale,
+                          ) -
+                          tableNumberColWidth(fontScale))
                           .clamp(0.0, _colScroll.position.maxScrollExtent),
                       duration: const Duration(milliseconds: 250),
                       curve: Curves.easeOut,
@@ -2400,10 +2477,17 @@ class _CsvFileViewerState extends State<CsvFileViewer>
     final head = header ? all.first : null;
     final body = header ? all.sublist(1) : all;
 
-    final widths =
-        tableColumnWidths(all, header: header, colCount: colCount);
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
+    final rowHeight = tableRowHeight(fontScale);
+    final numberColWidth = tableNumberColWidth(fontScale);
+    final widths = tableColumnWidths(
+      all,
+      header: header,
+      colCount: colCount,
+      fontScale: fontScale,
+    );
     final tableWidth =
-        _numberColWidth + widths.fold<double>(0, (a, b) => a + b);
+        numberColWidth + widths.fold<double>(0, (a, b) => a + b);
 
     final scheme = Theme.of(context).colorScheme;
     final borderColor = scheme.outlineVariant;
@@ -2416,7 +2500,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
             : null,
         child: Container(
           width: width,
-          height: _rowHeight,
+          height: rowHeight,
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: _cellPad),
           decoration: BoxDecoration(
@@ -2446,8 +2530,8 @@ class _CsvFileViewerState extends State<CsvFileViewer>
     }
 
     Widget numberCell(String text, {bool head = false}) => Container(
-          width: _numberColWidth,
-          height: _rowHeight,
+          width: numberColWidth,
+          height: rowHeight,
           alignment: Alignment.centerRight,
           padding: const EdgeInsets.only(right: 8),
           decoration: BoxDecoration(
@@ -2456,6 +2540,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
           ),
           child: Text(
             text,
+            maxLines: 1,
             style: TextStyle(fontSize: 11, color: scheme.outline),
           ),
         );
@@ -2516,7 +2601,7 @@ class _CsvFileViewerState extends State<CsvFileViewer>
                   Expanded(
                     child: ListView.builder(
                       controller: rowController,
-                      itemExtent: _rowHeight + 1,
+                      itemExtent: rowHeight + 1,
                       itemCount: body.length,
                       itemBuilder: (_, i) => dataRow(i),
                     ),
@@ -2529,11 +2614,15 @@ class _CsvFileViewerState extends State<CsvFileViewer>
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(
+              vertical: 4,
+              horizontal: 12,
+            ),
             child: Text(
               '${body.length} ${body.length == 1 ? 'linha' : 'linhas'} · '
               '$colCount ${colCount == 1 ? tr('coluna') : tr('colunas')}',
               style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
             ),
           ),
         ),
@@ -2882,10 +2971,12 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
                 onStep: (delta) {
                   final i = stepMatch(delta, matches.length);
                   if (i < 0) return;
+                  final fontScale =
+                      MediaQuery.textScalerOf(context).scale(1);
                   if (_rowScroll.hasClients) {
                     final row = matches[i].$1 - (_header ? 1 : 0);
                     _rowScroll.animateTo(
-                      (row * 37.0).clamp(
+                      (row * (tableRowHeight(fontScale) + 1)).clamp(
                         0.0,
                         _rowScroll.position.maxScrollExtent,
                       ),
@@ -2902,10 +2993,15 @@ class _XlsxFileViewerState extends State<XlsxFileViewer>
                       sheet.rows,
                       header: _header,
                       colCount: math.min(colCount, _maxCsvColumns),
+                      fontScale: fontScale,
                     );
                     _colScroll.animateTo(
-                      (tableColumnOffset(widths, matches[i].$2) -
-                              _tableNumberColWidth)
+                      (tableColumnOffset(
+                            widths,
+                            matches[i].$2,
+                            fontScale: fontScale,
+                          ) -
+                          tableNumberColWidth(fontScale))
                           .clamp(0.0, _colScroll.position.maxScrollExtent),
                       duration: const Duration(milliseconds: 250),
                       curve: Curves.easeOut,
@@ -3581,8 +3677,13 @@ class _EpubFileViewerState extends State<EpubFileViewer>
                 if (chapters.length > 1)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    // Wrap: Anterior/Próximo empilham em fonte
+                    // grande em vez de estourar a largura.
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         TextButton.icon(
                           onPressed: _chapter <= 0
@@ -3606,6 +3707,7 @@ class _EpubFileViewerState extends State<EpubFileViewer>
                           label: Text(tr('Próximo')),
                         ),
                       ],
+                      ),
                     ),
                   ),
               ],
@@ -3911,8 +4013,13 @@ class _PptxFileViewerState extends State<PptxFileViewer>
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  // Wrap: Anterior/Próximo empilham em fonte
+                  // grande em vez de estourar a largura.
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       TextButton.icon(
                         onPressed: _slide <= 0
@@ -3930,6 +4037,7 @@ class _PptxFileViewerState extends State<PptxFileViewer>
                         label: Text(tr('Próximo')),
                       ),
                     ],
+                    ),
                   ),
                 ),
               ],
@@ -5235,15 +5343,21 @@ class _ZipFileViewerState extends State<ZipFileViewer>
                       const Icon(Icons.folder_zip_outlined),
                       const SizedBox(width: 8),
                       Expanded(
+                        flex: 2,
                         child: Text(
                           '/$_folder',
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                      Text(
-                        '$fileCount ${tr('itens')} · ${formatBytes(totalSize)}',
-                        style: TextStyle(color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          '$fileCount ${tr('itens')} · ${formatBytes(totalSize)}',
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                          textAlign: TextAlign.end,
+                        ),
                       ),
                     ],
                   ),

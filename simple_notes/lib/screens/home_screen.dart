@@ -1146,9 +1146,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   PreferredSizeWidget _buildAppBar() {
     final size = MediaQuery.sizeOf(context);
     final isLandscape = size.width > size.height && size.width >= 560;
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
+    // Altura de sempre até a fonte máxima do app (1,5: 48 na
+    // horizontal, padrão na vertical); acima disso cresce para
+    // título e campo de busca não cortarem na vertical.
+    final double? toolbarHeight = isLandscape
+        ? (fontScale <= 1.5 ? 48 : 32 * fontScale)
+        : (fontScale <= 1.5 ? null : 36 * fontScale);
     if (!_searching) {
       return AppBar(
-        toolbarHeight: isLandscape ? 48 : null,
+        toolbarHeight: toolbarHeight,
         title: const Text('Envelo Notes'),
         actions: [
           IconButton(
@@ -1171,7 +1178,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     return AppBar(
-      toolbarHeight: isLandscape ? 48 : null,
+      toolbarHeight: toolbarHeight,
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         tooltip: tr('Fechar busca'),
@@ -1305,13 +1312,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       // A célula cresce em altura com o tamanho da
                       // fonte (textScaler): com proporção fixa, título
                       // + prévia estouravam a célula ("overflowed")
-                      // com a fonte maior em telas estreitas. Teto
-                      // para a grade não deformar.
+                      // com a fonte maior em telas estreitas. O teto
+                      // acompanha além da fonte máxima do app (1,5)
+                      // até 2,5, para a célula não parar de crescer
+                      // justamente quando o texto continua crescendo.
                       childAspectRatio:
                           1.35 /
                           MediaQuery.textScalerOf(
                             context,
-                          ).scale(1).clamp(1.0, 1.25),
+                          ).scale(1).clamp(1.0, 2.5),
                       crossAxisSpacing: 8,
                       mainAxisSpacing: 8,
                     ),
@@ -1393,11 +1402,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       ? IgnorePointer(
                                           child: ClipRect(
                                             child: SizedBox(
-                                              height: 64,
-                                              child: FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                alignment:
-                                                    Alignment.topLeft,
+                                              // Sem FittedBox: encolher a
+                                              // prévia desfazia o tamanho
+                                              // de fonte escolhido. A
+                                              // janela da prévia cresce
+                                              // com a fonte e o excesso
+                                              // é recortado, como as
+                                              // reticências do texto.
+                                              height:
+                                                  64 *
+                                                  MediaQuery.textScalerOf(
+                                                    context,
+                                                  ).scale(1).clamp(1.0, 2.5),
+                                              width: double.infinity,
+                                              child: OverflowBox(
+                                                alignment: Alignment.topLeft,
+                                                minHeight: 0,
+                                                maxHeight: double.infinity,
                                                 child: StructuredTextView(
                                                   text: summary.lastPreview!,
                                                   style: const TextStyle(
@@ -1475,9 +1496,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     gridDelegate:
                         SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 2,
-                          // A altura acompanha a fonte do sistema:
-                          // fixa, título + subtítulo estouravam com
-                          // fonte maior.
+                          // A altura acompanha a fonte: fixa, título
+                          // + subtítulo estouravam com fonte maior.
+                          // O teto vai além da fonte máxima do app
+                          // (1,5) até 2,5, sem parar de acompanhar.
                           mainAxisExtent:
                               (conversationListMode ==
                                           ConversationListMode.details
@@ -1485,7 +1507,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       : 72) *
                                   MediaQuery.textScalerOf(context)
                                       .scale(1)
-                                      .clamp(1.0, 1.3),
+                                      .clamp(1.0, 2.5),
                           crossAxisSpacing: 8,
                         ),
                     itemCount: conversations.length,

@@ -18,6 +18,7 @@ import '../utils/format.dart';
 import 'file_viewers.dart';
 import 'highlighted_text.dart';
 import '../l10n/translations.dart';
+import 'landscape_form_dialog.dart';
 import 'structured_text.dart';
 
 /// Sprint 22 (RF26) — conteúdo de uma Anotação, reutilizável.
@@ -105,7 +106,12 @@ class MessageContentView extends ConsumerWidget {
       // Altura limitada: o texto rola dentro da caixa, sem estourar o
       // diálogo que contém este widget.
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 260),
+        // Em tela baixa (horizontal) a caixa encolhe e o texto rola
+        // dentro dela, sem empurrar o diálogo para fora da tela.
+        constraints: BoxConstraints(
+          maxHeight: (MediaQuery.sizeOf(context).height * 0.45)
+              .clamp(120.0, 260.0),
+        ),
         child: SingleChildScrollView(
           child: hasStructuredContent(text)
               ? StructuredTextView(
@@ -130,7 +136,7 @@ class MessageContentView extends ConsumerWidget {
 
     if (message.tipo == MessageType.imagem) {
       return SizedBox(
-        height: 280,
+        height: (MediaQuery.sizeOf(context).height * 0.55).clamp(160.0, 280.0),
         width: double.infinity,
         child: _ResolvedFile(
           message: message,
@@ -148,7 +154,7 @@ class MessageContentView extends ConsumerWidget {
 
     if (message.tipo == MessageType.audio) {
       return SizedBox(
-        height: 230,
+        height: (MediaQuery.sizeOf(context).height * 0.55).clamp(160.0, 230.0),
         width: double.infinity,
         child: _ResolvedFile(
           message: message,
@@ -294,7 +300,7 @@ class _VideoContentViewState extends ConsumerState<_VideoContentView> {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 220,
+      height: (MediaQuery.sizeOf(context).height * 0.55).clamp(140.0, 220.0),
       width: double.infinity,
       child: FutureBuilder<_VideoThumbData?>(
         future: _future,
@@ -401,38 +407,63 @@ class _DocumentContentView extends StatelessWidget {
     final name =
         message.arquivoNomeExibicao ?? message.arquivoNomeOriginal ?? tr('Arquivo');
     final size = message.arquivoTamanhoBytes;
+    final nameColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          name,
+          maxLines: scaledMaxLines(context, 2),
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        if (size != null)
+          Text(
+            formatBytes(size),
+            style: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+      ],
+    );
+    final openButton = FilledButton.tonal(
+      onPressed: onOpenFile,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.open_in_new),
+          const SizedBox(width: 8),
+          WrappingButtonLabel(tr('Abrir arquivo'), reserve: 160),
+        ],
+      ),
+    );
+    // Em fonte grande o botão desce para baixo do nome: ao lado,
+    // ele espremia o nome do documento até sumir.
+    if (MediaQuery.textScalerOf(context).scale(1) > 1.35) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(_icon(message), size: 40, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(child: nameColumn),
+            ],
+          ),
+          const SizedBox(height: 8),
+          openButton,
+        ],
+      );
+    }
     return Row(
       children: [
         Icon(_icon(message), size: 40, color: scheme.onSurfaceVariant),
         const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              if (size != null)
-                Text(
-                  formatBytes(size),
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                ),
-            ],
-          ),
-        ),
+        Expanded(child: nameColumn),
         const SizedBox(width: 8),
-        FilledButton.tonalIcon(
-          onPressed: onOpenFile,
-          icon: const Icon(Icons.open_in_new),
-          label: Text(tr('Abrir arquivo')),
-        ),
+        openButton,
       ],
     );
   }
@@ -454,19 +485,22 @@ class _EnvelopeContentView extends ConsumerWidget {
         Expanded(
           child: Text(
             message.conteudoTexto ?? 'Envelope',
-            maxLines: 1,
+            maxLines: scaledMaxLines(context, 1),
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          count.when(
-            data: (value) => '$value ${value == 1 ? 'item' : 'itens'}',
-            loading: () => '…',
-            error: (_, _) => '',
+        Flexible(
+          child: Text(
+            count.when(
+              data: (value) => '$value ${value == 1 ? 'item' : 'itens'}',
+              loading: () => '…',
+              error: (_, _) => '',
+            ),
+            textAlign: TextAlign.end,
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
           ),
-          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
         ),
       ],
     );
@@ -553,7 +587,7 @@ class _FolhaContentViewState extends ConsumerState<_FolhaContentView> {
             Expanded(
               child: Text(
                 size == null ? name : '$name  ·  ${formatBytes(size)}',
-                maxLines: 1,
+                maxLines: scaledMaxLines(context, 1),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
@@ -561,10 +595,16 @@ class _FolhaContentViewState extends ConsumerState<_FolhaContentView> {
           ],
         ),
         const SizedBox(height: 8),
-        FilledButton.tonalIcon(
+        FilledButton.tonal(
           onPressed: _openEditor,
-          icon: const Icon(Icons.draw_outlined),
-          label: Text(tr('Abrir no editor')),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.draw_outlined),
+              const SizedBox(width: 8),
+              WrappingButtonLabel(tr('Abrir no editor'), reserve: 160),
+            ],
+          ),
         ),
       ],
     );
@@ -588,15 +628,21 @@ class _OpenFileFallback extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           name,
-          maxLines: 2,
+          maxLines: scaledMaxLines(context, 2),
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 12),
-        FilledButton.tonalIcon(
+        FilledButton.tonal(
           onPressed: onOpenFile,
-          icon: const Icon(Icons.open_in_new),
-          label: Text(tr('Abrir arquivo')),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.open_in_new),
+              const SizedBox(width: 8),
+              WrappingButtonLabel(tr('Abrir arquivo'), reserve: 160),
+            ],
+          ),
         ),
       ],
     );

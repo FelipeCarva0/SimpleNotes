@@ -141,8 +141,14 @@ class _PermissionsScreenState extends ConsumerState<PermissionsScreen>
         infos != null &&
         infos.every((i) => i.status == AppPermissionStatus.unknown);
 
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Gerenciar permissões'))),
+      appBar: AppBar(
+        // Altura padrão até a fonte máxima (1,5); acima, cresce
+        // para o título não cortar na vertical.
+        toolbarHeight: fontScale <= 1.5 ? null : 36 * fontScale,
+        title: Text(tr('Gerenciar permissões')),
+      ),
       body: _loading && infos == null
           ? const Center(child: CircularProgressIndicator())
           : allUnknown
@@ -160,6 +166,9 @@ class _PermissionsScreenState extends ConsumerState<PermissionsScreen>
               ),
             )
           : ListView(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.paddingOf(context).bottom + 16,
+              ),
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),

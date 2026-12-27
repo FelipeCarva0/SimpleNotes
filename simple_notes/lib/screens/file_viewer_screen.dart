@@ -640,14 +640,29 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
       appBar: _focused
           ? null
           : AppBar(
+        // Título + contador empilhados: a altura da barra
+        // acompanha a fonte (56 fixos cortavam as duas linhas
+        // em fonte grande).
+        toolbarHeight: () {
+          final scale = MediaQuery.textScalerOf(context).scale(1);
+          final needed = (_items.length > 1 ? 44.0 : 28.0) * scale;
+          return needed < 56 ? 56.0 : needed;
+        }(),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(title, overflow: TextOverflow.ellipsis),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             if (_items.length > 1)
               Text(
                 '${_index + 1} ${tr('de')} ${_items.length}',
                 style: Theme.of(context).textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
           ],
         ),
@@ -945,7 +960,16 @@ class _ExternalViewerScreenState extends ConsumerState<ExternalViewerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.name, overflow: TextOverflow.ellipsis),
+        toolbarHeight: () {
+          final needed =
+              28.0 * MediaQuery.textScalerOf(context).scale(1);
+          return needed < 56 ? 56.0 : needed;
+        }(),
+        title: Text(
+          widget.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.save_alt),

@@ -138,8 +138,12 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
             controller: _contentController,
             // Na horizontal o conteúdo começa mais baixo: com o
             // teclado aberto, 4 linhas mínimas empurravam o campo
-            // pra trás dos botões.
-            minLines: isLandscape ? 2 : 4,
+            // pra trás dos botões. Em fonte grande a linha é alta
+            // e o mínimo cai pelo mesmo motivo (o campo rola por
+            // dentro depois do maxLines).
+            minLines: isLandscape
+                ? 2
+                : (MediaQuery.textScalerOf(context).scale(1) > 1.6 ? 2 : 4),
             maxLines: 7,
             keyboardType: TextInputType.multiline,
             textAlignVertical: TextAlignVertical.top,
@@ -157,7 +161,10 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(tr('Cancelar')),
         ),
-        FilledButton(onPressed: _create, child: Text(tr('Criar e anexar'))),
+        FilledButton(
+          onPressed: _create,
+          child: WrappingButtonLabel(tr('Criar e anexar')),
+        ),
       ],
     );
   }

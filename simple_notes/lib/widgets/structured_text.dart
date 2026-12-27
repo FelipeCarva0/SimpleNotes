@@ -5,6 +5,15 @@ import '../l10n/translations.dart';
 import 'highlighted_text.dart';
 import 'landscape_form_dialog.dart';
 
+/// Linhas de um nome/legenda acompanhando a fonte: o teto de
+/// linhas de sempre vale em fonte normal e cresce com a escala,
+/// para o nome não ser cortado só porque cada linha passou a
+/// caber menos caracteres. Reticências continuam depois do teto.
+int scaledMaxLines(BuildContext context, int base) {
+  final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+  return (base * scale).ceil();
+}
+
 /// Texto estruturado dentro da anotação: lista de tarefas
 /// (checklist) e tabela, guardados como texto comum na própria
 /// anotação — sem arquivo, sem tipo novo no banco.
@@ -192,9 +201,14 @@ class StructuredTextView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              // A caixinha cresce com a fonte: 28 px em fonte
+              // normal, alvo tocável maior e alinhado à primeira
+              // linha do item em fonte grande.
               SizedBox(
-                width: 28,
-                height: 28,
+                width: 28 *
+                    MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6),
+                height: 28 *
+                    MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6),
                 child: Checkbox(
                   value: done,
                   visualDensity: VisualDensity.compact,
@@ -231,7 +245,12 @@ class StructuredTextView extends StatelessWidget {
                           onChanged!(replaceChecklist(text, items));
                         },
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 4),
+                    padding: EdgeInsets.only(
+                      top: 4 *
+                          MediaQuery.textScalerOf(context)
+                              .scale(1)
+                              .clamp(1.0, 2.0),
+                    ),
                     child: highlightedText(
                       label,
                       style.copyWith(
@@ -323,7 +342,16 @@ class _TableBlock extends StatelessWidget {
       border: TableBorder.all(
         color: scheme.onPrimaryContainer.withValues(alpha: 0.35),
       ),
-      defaultColumnWidth: const IntrinsicColumnWidth(),
+      // Teto por coluna: célula com texto longo quebra de linha
+      // dentro do teto em vez de virar uma coluna gigante que só
+      // se lê rolando (a tabela inteira continua rolando na
+      // horizontal quando há colunas demais).
+      defaultColumnWidth: MaxColumnWidth(
+        const IntrinsicColumnWidth(),
+        FixedColumnWidth(
+          (MediaQuery.sizeOf(context).width * 0.55).clamp(140.0, 320.0),
+        ),
+      ),
       children: [
         for (var r = 0; r < rows.length; r++)
           TableRow(
@@ -714,6 +742,11 @@ class _TableScreenState extends State<_TableScreen> {
       ]);
     }
     if (buttons.isEmpty) return const SizedBox.shrink();
+    // Em fonte grande os botões quebram em linhas visíveis em vez
+    // de sumirem na rolagem horizontal.
+    if (MediaQuery.textScalerOf(context).scale(1) > 1.3) {
+      return Wrap(children: buttons);
+    }
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(children: buttons),
@@ -736,15 +769,21 @@ class _TableScreenState extends State<_TableScreen> {
   /// à esquerda, com linhas de grade compartilhadas.
   Widget _excelGrid(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    const cell = 76.0;
-    const gutter = 34.0;
+    // Célula e calha crescem com a fonte (76/34 em fonte normal):
+    // com célula fixa, em fonte máxima cabiam ~2 caracteres por
+    // linha e o cabeçalho da grade era cortado. A grade rola nos
+    // dois sentidos, então crescer não esconde nada.
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final cell = 76.0 * scale.clamp(1.0, 1.8);
+    final gutter = 34.0 * scale.clamp(1.0, 1.6);
+    final headerHeight = (16 * scale + 12).clamp(28.0, 64.0);
     final borderColor = scheme.outlineVariant;
     Widget headerCell(String label, double width, {VoidCallback? onTap, bool selected = false}) =>
         GestureDetector(
           onTap: onTap,
           child: Container(
             width: width,
-            height: 28,
+            height: headerHeight,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: selected
@@ -911,6 +950,31 @@ class _TableScreenState extends State<_TableScreen> {
     );
   }
 
+  List<Widget> _addRemoveButtons() {
+    return [
+      TextButton.icon(
+        onPressed: _addRow,
+        icon: const Icon(Icons.add),
+        label: Text(tr('Linha')),
+      ),
+      TextButton.icon(
+        onPressed: _removeRow,
+        icon: const Icon(Icons.remove),
+        label: Text(tr('Linha')),
+      ),
+      TextButton.icon(
+        onPressed: _addCol,
+        icon: const Icon(Icons.add),
+        label: Text(tr('Coluna')),
+      ),
+      TextButton.icon(
+        onPressed: _removeCol,
+        icon: const Icon(Icons.remove),
+        label: Text(tr('Coluna')),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -963,15 +1027,21 @@ class _TableScreenState extends State<_TableScreen> {
           Padding(
             padding: EdgeInsets.fromLTRB(16, isLandscape ? 4 : 8, 16, isLandscape ? 4 : 8),
             child: SegmentedButton<bool>(
+              // Em fonte grande os ícones saem para os rótulos
+              // caberem nos dois segmentos.
               segments: [
                 ButtonSegment(
                   value: true,
-                  icon: const Icon(Icons.visibility_outlined),
+                  icon: MediaQuery.textScalerOf(context).scale(1) > 1.6
+                      ? null
+                      : const Icon(Icons.visibility_outlined),
                   label: Text(tr('Visualizar')),
                 ),
                 ButtonSegment(
                   value: false,
-                  icon: const Icon(Icons.edit_outlined),
+                  icon: MediaQuery.textScalerOf(context).scale(1) > 1.6
+                      ? null
+                      : const Icon(Icons.edit_outlined),
                   label: Text(tr('Editar')),
                 ),
               ],
@@ -994,33 +1064,20 @@ class _TableScreenState extends State<_TableScreen> {
                         ),
                         const SizedBox(height: 8),
                         _selectionBar(),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                            TextButton.icon(
-                              onPressed: _addRow,
-                              icon: const Icon(Icons.add),
-                              label: Text(tr('Linha')),
+                        // Em fonte grande os botões quebram em
+                        // linhas visíveis (Wrap) em vez de sumirem
+                        // na rolagem horizontal.
+                        if (MediaQuery.textScalerOf(context).scale(1) > 1.3)
+                          Wrap(
+                            children: _addRemoveButtons(),
+                          )
+                        else
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: _addRemoveButtons(),
                             ),
-                            TextButton.icon(
-                              onPressed: _removeRow,
-                              icon: const Icon(Icons.remove),
-                              label: Text(tr('Linha')),
-                            ),
-                            TextButton.icon(
-                              onPressed: _addCol,
-                              icon: const Icon(Icons.add),
-                              label: Text(tr('Coluna')),
-                            ),
-                            TextButton.icon(
-                              onPressed: _removeCol,
-                              icon: const Icon(Icons.remove),
-                              label: Text(tr('Coluna')),
-                            ),
-                            ],
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -1128,12 +1185,30 @@ class _ChecklistEditorDialogState extends State<_ChecklistEditorDialog> {
       content: SizedBox(
         width: double.maxFinite,
         // Na horizontal o formulário é tela cheia: a lista usa a
-        // altura visível menos o cabeçalho padrão (53) e o respiro
-        // do corpo (28). A conta antiga, feita pro diálogo, reservava
+        // altura visível menos o cabeçalho padrão e o respiro do
+        // corpo (28). A conta antiga, feita pro diálogo, reservava
         // 150 e deixava a lista com só 80px com o teclado aberto.
+        // Em fonte grande o cabeçalho cresce (ações embaixo do
+        // título) e a reserva acompanha, senão a lista empurrava o
+        // formulário para fora da área visível. Em fonte normal as
+        // contas são as mesmas de sempre (81 e 150).
         height: isLandscape
-            ? (visibleHeight - 81).clamp(80.0, size.height)
-            : (visibleHeight - 150).clamp(80.0, size.height * 0.65),
+            ? (visibleHeight -
+                    28 -
+                    standardFormHeaderHeight(
+                      context,
+                      hasActions: true,
+                      titleText: tr('Lista de tarefas'),
+                    ))
+                .clamp(80.0, size.height)
+            : (visibleHeight -
+                    97 -
+                    standardFormHeaderHeight(
+                      context,
+                      hasActions: true,
+                      titleText: tr('Lista de tarefas'),
+                    ))
+                .clamp(80.0, size.height * 0.65),
         child: SingleChildScrollView(
           controller: _scrollController,
           child: Column(

@@ -351,6 +351,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
     final theme = Theme.of(context);
     final size = MediaQuery.sizeOf(context);
     final isLandscape = size.width > size.height && size.width >= 560;
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
 
     Widget section(String title, Widget child) => Column(
       mainAxisSize: MainAxisSize.min,
@@ -424,8 +425,10 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Na horizontal as datas empilham na coluna delas; na
-          // vertical ficam lado a lado, como sempre.
-          if (isLandscape) ...[
+          // vertical ficam lado a lado, como sempre — exceto com
+          // a fonte grande, em que cada botão fica com a largura
+          // toda para o rótulo não quebrar dentro dele.
+          if (isLandscape || fontScale > 1.3) ...[
             OutlinedButton.icon(
               icon: const Icon(Icons.event_outlined),
               label: Text(
@@ -488,41 +491,90 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.tune_outlined,
-                      size: 18,
-                      color: theme.colorScheme.onPrimaryContainer,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      tr('Filtros'),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+              // Cabeçalho: em fonte normal título e botões na
+              // mesma linha; com a fonte grande os botões descem
+              // para a linha de baixo (em Wrap, sem estourar a
+              // largura) e o título fica inteiro.
+              if (fontScale <= 1.3)
+                Row(
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.tune_outlined,
+                        size: 18,
+                        color: theme.colorScheme.onPrimaryContainer,
                       ),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(tr('Cancelar')),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: _apply,
-                    child: Text(tr('Aplicar')),
-                  ),
-                ],
-              ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        tr('Filtros'),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(tr('Cancelar')),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: _apply,
+                      child: Text(tr('Aplicar')),
+                    ),
+                  ],
+                )
+              else ...[
+                Row(
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.tune_outlined,
+                        size: 18,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        tr('Filtros'),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(tr('Cancelar')),
+                    ),
+                    FilledButton(
+                      onPressed: _apply,
+                      child: Text(tr('Aplicar')),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _textController,

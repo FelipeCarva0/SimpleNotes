@@ -20,7 +20,6 @@ import 'structured_text.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
 import '../l10n/translations.dart';
-
 /// Balão de uma Anotação (RF01/RF02). Ramifica por tipo (Sprint 2).
 ///
 /// Sprint 4 (RF05): recebe [highlight] para destacar ocorrências da busca
@@ -388,7 +387,7 @@ class _EnvelopeContent extends ConsumerWidget {
                   message.conteudoTexto ?? 'Envelope',
                   TextStyle(color: color, fontWeight: FontWeight.w600),
                   highlight,
-                  maxLines: 2,
+                  maxLines: scaledMaxLines(context, 2),
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
@@ -422,7 +421,12 @@ class _MissingFile extends StatelessWidget {
         children: [
           Icon(Icons.broken_image_outlined, color: color),
           const SizedBox(width: 8),
-          Text(tr('Arquivo indisponível'), style: TextStyle(color: color)),
+          Flexible(
+            child: Text(
+              tr('Arquivo indisponível'),
+              style: TextStyle(color: color),
+            ),
+          ),
         ],
       ),
     );
@@ -874,7 +878,7 @@ class _MediaCaption extends StatelessWidget {
           caption,
           TextStyle(color: scheme.onPrimaryContainer, fontSize: 12),
           highlight,
-          maxLines: 2,
+          maxLines: scaledMaxLines(context, 2),
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.end,
         ),
@@ -969,7 +973,7 @@ class _FileCardState extends ConsumerState<_FileCard> {
                       name,
                       TextStyle(color: color, fontWeight: FontWeight.w500),
                       widget.highlight,
-                      maxLines: 2,
+                      maxLines: scaledMaxLines(context, 2),
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (size.isNotEmpty)

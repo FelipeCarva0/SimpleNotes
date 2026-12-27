@@ -345,22 +345,37 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen>
         if (_isMarkdown)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: SegmentedButton<bool>(
+            // Em fonte grande ocupa a largura toda e os rótulos
+            // dividem o espaço (antes estourava a tela).
+            child: SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(1) > 1.3
+                  ? double.infinity
+                  : null,
+              child: SegmentedButton<bool>(
               showSelectedIcon: false,
               segments: [
                 ButtonSegment(
                   value: false,
                   icon: Icon(Icons.edit_outlined),
-                  label: Text(tr('Editar')),
+                  label: Text(
+                    tr('Editar'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 ButtonSegment(
                   value: true,
                   icon: Icon(Icons.visibility_outlined),
-                  label: Text(tr('Visualizar')),
+                  label: Text(
+                    tr('Visualizar'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
               selected: {_preview},
               onSelectionChanged: (s) => setState(() => _preview = s.first),
+              ),
             ),
           ),
         Expanded(

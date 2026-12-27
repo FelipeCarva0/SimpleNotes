@@ -7,6 +7,7 @@ import '../models/message.dart';
 import '../models/tag.dart';
 import '../providers/conversation_providers.dart';
 import '../utils/format.dart';
+import 'landscape_form_dialog.dart';
 import 'tag_chip.dart';
 import '../l10n/translations.dart';
 
@@ -126,7 +127,20 @@ class _MessageDetailsSheet extends ConsumerWidget {
             ? Text(tr('Sem tag'))
             : Align(
                 alignment: Alignment.centerLeft,
-                child: TagChip(tag: tag!, maxWidth: 200),
+                child: TagChip(
+                tag: tag!,
+                // O teto acompanha a fonte, sem passar da tela.
+                maxWidth: (200 *
+                        MediaQuery.textScalerOf(context)
+                            .scale(1)
+                            .clamp(1.0, 2.0))
+                    .clamp(
+                      200.0,
+                      MediaQuery.sizeOf(context).width - 140 > 200
+                          ? MediaQuery.sizeOf(context).width - 140
+                          : 200.0,
+                    ),
+              ),
               ),
       ),
       _InfoRow(tr('Posição'), Text('${tr('Anotação')} $position ${tr('de')} $total')),
@@ -182,21 +196,36 @@ class _MessageDetailsSheet extends ConsumerWidget {
               ...rows,
               if (onMarkInCalendar != null) ...[
                 const SizedBox(height: 8),
-                FilledButton.tonalIcon(
+                FilledButton.tonal(
                   onPressed: () {
                     Navigator.pop(context);
                     onMarkInCalendar?.call();
                   },
-                  icon: const Icon(Icons.event_available_outlined),
-                  label: Text(tr('Marcar no calendário')),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.event_available_outlined),
+                      const SizedBox(width: 8),
+                      WrappingButtonLabel(
+                        tr('Marcar no calendário'),
+                        reserve: 160,
+                      ),
+                    ],
+                  ),
                 ),
               ],
               if (!isText && !isEnvelope && message.arquivoPath != null) ...[
                 const SizedBox(height: 8),
-                FilledButton.tonalIcon(
+                FilledButton.tonal(
                   onPressed: () => _openFile(context),
-                  icon: const Icon(Icons.open_in_new),
-                  label: Text(tr('Abrir arquivo')),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.open_in_new),
+                      const SizedBox(width: 8),
+                      WrappingButtonLabel(tr('Abrir arquivo'), reserve: 160),
+                    ],
+                  ),
                 ),
               ],
             ],
@@ -215,13 +244,20 @@ class _InfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // A coluna do rótulo cresce com a fonte (110 em fonte normal),
+    // sem passar de 40% da largura: antes "Nome original" quebrava
+    // em 4 linhas estreitas e espremia o valor.
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final maxLabelWidth = MediaQuery.sizeOf(context).width * 0.4;
+    final labelWidth = (110 * scale.clamp(1.0, 1.8))
+        .clamp(110.0, maxLabelWidth > 110 ? maxLabelWidth : 110.0);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 110,
+            width: labelWidth,
             child: Text(
               label,
               style: TextStyle(color: scheme.onSurfaceVariant),

@@ -139,17 +139,37 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
             const SizedBox(height: 12),
             const Divider(height: 1),
             const SizedBox(height: 4),
+            // Rótulo longo quebra de linha em fonte grande em vez
+            // de estourar a largura do diálogo.
             if (_showBiometricLink)
-              TextButton.icon(
-                icon: const Icon(Icons.fingerprint),
-                label: Text(tr('Desbloquear com biometria')),
+              TextButton(
                 onPressed: _useBiometric,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.fingerprint),
+                    const SizedBox(width: 8),
+                    WrappingButtonLabel(
+                      tr('Desbloquear com biometria'),
+                      reserve: 160,
+                    ),
+                  ],
+                ),
               ),
             if (_showSetupLink)
-              TextButton.icon(
-                icon: const Icon(Icons.fingerprint),
-                label: Text(tr('Configurar biometria nesta nota')),
+              TextButton(
                 onPressed: _setupBiometric,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.fingerprint),
+                    const SizedBox(width: 8),
+                    WrappingButtonLabel(
+                      tr('Configurar biometria nesta nota'),
+                      reserve: 160,
+                    ),
+                  ],
+                ),
               ),
           ],
         ],

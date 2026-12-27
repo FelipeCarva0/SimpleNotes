@@ -92,7 +92,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String? _highlightedId;
   Timer? _highlightTimer;
   Timer? _debounce;
-  static const double _previewHeight = 48;
+  /// Altura da prévia de arrastar: 48 em fonte normal, crescendo
+  /// com a fonte para o rótulo de uma linha não ser cortado.
+  double get _previewHeight {
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    return (20 * scale + 28).clamp(48.0, 96.0);
+  }
   final _listAreaKey = GlobalKey();
   final Set<_ItemProbeState> _probes = {};
   bool _moveActive = false;
@@ -1432,7 +1437,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     children: [
                       Icon(Icons.public),
                       SizedBox(width: 12),
-                      Text(tr('Seguir global')),
+                      Expanded(child: Text(tr('Seguir global'))),
                     ],
                   ),
                 ),
@@ -1442,7 +1447,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     children: [
                       Icon(Icons.chat_bubble_outline),
                       SizedBox(width: 12),
-                      Text(tr('Padrão')),
+                      Expanded(child: Text(tr('Padrão'))),
                     ],
                   ),
                 ),
@@ -1452,7 +1457,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     children: [
                       Icon(Icons.book_outlined),
                       SizedBox(width: 12),
-                      Text(tr('Caderno')),
+                      Expanded(child: Text(tr('Caderno'))),
                     ],
                   ),
                 ),
@@ -1524,7 +1529,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     children: [
                       Icon(Icons.public),
                       SizedBox(width: 12),
-                      Text(tr('Seguir global')),
+                      Expanded(child: Text(tr('Seguir global'))),
                     ],
                   ),
                 ),
@@ -1534,7 +1539,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     children: [
                       Icon(Icons.visibility_outlined),
                       SizedBox(width: 12),
-                      Text(tr('Mostrar')),
+                      Expanded(child: Text(tr('Mostrar'))),
                     ],
                   ),
                 ),
@@ -1544,7 +1549,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     children: [
                       Icon(Icons.visibility_off_outlined),
                       SizedBox(width: 12),
-                      Text(tr('Ocultar')),
+                      Expanded(child: Text(tr('Ocultar'))),
                     ],
                   ),
                 ),
@@ -3515,6 +3520,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// nome da mídia diz "Mostrar nome da mídia" com os nomes ocultos
   /// e "Ocultar nome da mídia" com eles visíveis, com o ícone do
   /// estado.
+  /// Altura da barra do topo acompanhando a fonte: a de sempre
+  /// (48 na horizontal, 56 na vertical) em fonte normal, maior
+  /// quando a linha do título (titleLarge) passa dela.
+  double _toolbarHeight(double base) {
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final needed = 28 * scale + 10;
+    return needed > base ? needed : base;
+  }
+
   PreferredSizeWidget _buildNormalAppBar(
     AsyncValue<Conversation?> conversationAsync, {
     required bool notebook,
@@ -3532,7 +3546,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final size = MediaQuery.sizeOf(context);
     return AppBar(
-      toolbarHeight: size.width > size.height && size.width >= 560 ? 48 : null,
+      toolbarHeight: _toolbarHeight(
+        size.width > size.height && size.width >= 560 ? 48 : 56,
+      ),
       title: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
@@ -3644,36 +3660,87 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// o teclado aberto. Na vertical a barra continua embaixo.
   PreferredSizeWidget _buildEditingAppBar() {
     final scheme = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    // Em fonte grande (vertical) ou enorme (horizontal), título e
+    // Cancelar/Salvar não cabem numa linha: as ações descem para
+    // uma segunda faixa da barra, com os rótulos inteiros. Em
+    // fonte normal nada muda.
+    final stacked = (scale > 1.2 && size.width < 560) || scale > 1.9;
+    final showIcons = scale <= 1.15;
+    final cancelButton = showIcons
+        ? TextButton.icon(
+            onPressed: _savingEdit ? null : _cancelInlineEdit,
+            icon: const Icon(Icons.close),
+            label: Text(tr('Cancelar')),
+          )
+        : TextButton(
+            onPressed: _savingEdit ? null : _cancelInlineEdit,
+            child: WrappingButtonLabel(tr('Cancelar')),
+          );
+    final saveButton = ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _editController!,
+      builder: (context, value, _) {
+        final dirty = value.text != (_editingInitialText ?? '');
+        if (showIcons) {
+          return FilledButton.icon(
+            onPressed: (dirty && !_savingEdit) ? _saveInlineEdit : null,
+            icon: _savingEdit
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.check),
+            label: Text(tr('Salvar')),
+          );
+        }
+        return FilledButton(
+          onPressed: (dirty && !_savingEdit) ? _saveInlineEdit : null,
+          child: _savingEdit
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : WrappingButtonLabel(tr('Salvar')),
+        );
+      },
+    );
     return AppBar(
-      toolbarHeight: 48,
+      toolbarHeight: _toolbarHeight(48),
       leading: Icon(Icons.edit_outlined, color: scheme.primary),
-      title: Text(tr('Editando anotação')),
-      actions: [
-        TextButton.icon(
-          onPressed: _savingEdit ? null : _cancelInlineEdit,
-          icon: const Icon(Icons.close),
-          label: Text(tr('Cancelar')),
-        ),
-        const SizedBox(width: 8),
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: _editController!,
-          builder: (context, value, _) {
-            final dirty = value.text != (_editingInitialText ?? '');
-            return FilledButton.icon(
-              onPressed: (dirty && !_savingEdit) ? _saveInlineEdit : null,
-              icon: _savingEdit
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.check),
-              label: Text(tr('Salvar')),
-            );
-          },
-        ),
-        const SizedBox(width: 12),
-      ],
+      title: Text(
+        tr('Editando anotação'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      actions: stacked
+          ? const []
+          : [
+              cancelButton,
+              const SizedBox(width: 8),
+              saveButton,
+              const SizedBox(width: 12),
+            ],
+      bottom: stacked
+          ? PreferredSize(
+              preferredSize: Size.fromHeight(
+                (21 * scale + 26).clamp(48.0, 96.0),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Flexible(child: cancelButton),
+                    const SizedBox(width: 8),
+                    Flexible(child: saveButton),
+                  ],
+                ),
+              ),
+            )
+          : null,
     );
   }
 
@@ -3681,13 +3748,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final count = _selectedIds.length;
     final size = MediaQuery.sizeOf(context);
     return AppBar(
-      toolbarHeight: size.width > size.height && size.width >= 560 ? 48 : null,
+      toolbarHeight: _toolbarHeight(
+        size.width > size.height && size.width >= 560 ? 48 : 56,
+      ),
       leading: IconButton(
         icon: const Icon(Icons.close),
         tooltip: tr('Cancelar seleção'),
         onPressed: _exitSelection,
       ),
-      title: Text(tr('$count selecionada${count == 1 ? '' : 's'}')),
+      title: Text(
+        tr('$count selecionada${count == 1 ? '' : 's'}'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
       actions: [
         PopupMenuButton<String>(
           onOpened: _dismissKeyboard,
@@ -3727,7 +3800,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final current = _searchSession.currentOccurrenceFlat;
     final size = MediaQuery.sizeOf(context);
     return AppBar(
-      toolbarHeight: size.width > size.height && size.width >= 560 ? 48 : null,
+      toolbarHeight: _toolbarHeight(
+        size.width > size.height && size.width >= 560 ? 48 : 56,
+      ),
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         tooltip: tr('Fechar busca'),
@@ -3868,13 +3943,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       title: tr('Não foi possível carregar as anotações'),
                       message: tr('Tente novamente.'),
                       isError: true,
-                      action: FilledButton.tonalIcon(
+                      action: FilledButton.tonal(
                         onPressed: () {
                           setState(() => _loadError = false);
                           _subscribe();
                         },
-                        icon: const Icon(Icons.refresh),
-                        label: Text(tr('Tentar novamente')),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.refresh),
+                            const SizedBox(width: 8),
+                            WrappingButtonLabel(
+                              tr('Tentar novamente'),
+                              reserve: 160,
+                            ),
+                          ],
+                        ),
                       ),
                     )
                   : !_paginationReady
@@ -4136,28 +4220,41 @@ class _ComposerState extends State<_Composer> {
               tooltip: tr('Anexar'),
             ),
             Expanded(
-              child: TextField(
-                controller: widget.controller,
-                undoController: widget.undoController,
-                enabled: widget.enabled,
-                minLines: 1,
-                // Na horizontal o campo cresce menos: com o teclado
-                // aberto, 6 linhas comiam a tela das anotações.
-                maxLines: isLandscape ? 3 : 6,
-                scrollPadding: const EdgeInsets.only(bottom: 24),
-                textInputAction: TextInputAction.newline,
-                inputFormatters: [ListContinuationFormatter()],
-                decoration: InputDecoration(
-                  hintText: tr('Escreva algo...'),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(20)),
-                  ),
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
+              child: ConstrainedBox(
+                // Teto de altura do campo: em fonte grande 6 linhas
+                // (3 na horizontal) com o teclado aberto passavam da
+                // tela e a coluna estourava; com o teto o campo rola
+                // por dentro. Em fonte normal o teto não encosta.
+                constraints: BoxConstraints(
+                  maxHeight: ((size.height -
+                              MediaQuery.viewInsetsOf(context).bottom) *
+                          0.5)
+                      .clamp(56.0, 420.0),
                 ),
-                onChanged: widget.onChanged,
+                child: TextField(
+                  controller: widget.controller,
+                  undoController: widget.undoController,
+                  enabled: widget.enabled,
+                  minLines: 1,
+                  // Na horizontal o campo cresce menos: com o teclado
+                  // aberto, 6 linhas comiam a tela das anotações.
+                  maxLines: isLandscape ? 3 : 6,
+                  scrollPadding: const EdgeInsets.only(bottom: 24),
+                  textInputAction: TextInputAction.newline,
+                  inputFormatters: [ListContinuationFormatter()],
+                  decoration: InputDecoration(
+                    hintText: tr('Escreva algo...'),
+                    hintMaxLines: 2,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(20)),
+                    ),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                  ),
+                  onChanged: widget.onChanged,
+                ),
               ),
             ),
             const SizedBox(width: 8),

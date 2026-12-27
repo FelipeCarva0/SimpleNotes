@@ -122,12 +122,24 @@ class _DestinationPickerScreenState
   @override
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationsStreamProvider);
+    final scale = MediaQuery.textScalerOf(context).scale(1);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text((widget.title ?? tr('Encaminhar para'))),
+        // Em fonte grande o título quebra em 2 linhas e a barra
+        // cresce; a busca embaixo também ganha altura para o campo
+        // não ser cortado pelos 56 px fixos de sempre.
+        toolbarHeight: (28 * scale + (scale > 1.4 ? 28 * scale : 0) + 10)
+            .clamp(56.0, 180.0),
+        title: Text(
+          (widget.title ?? tr('Encaminhar para')),
+          maxLines: scale > 1.4 ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(56),
+          preferredSize: Size.fromHeight(
+            (24 * scale + 24).clamp(56.0, 110.0),
+          ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: TextField(
@@ -183,11 +195,20 @@ class _DestinationPickerScreenState
                   title: tr('Não foi possível carregar as notas'),
                   message: tr('Tente novamente.'),
                   isError: true,
-                  action: FilledButton.tonalIcon(
+                  action: FilledButton.tonal(
                     onPressed: () =>
                         ref.invalidate(conversationsStreamProvider),
-                    icon: const Icon(Icons.refresh),
-                    label: Text(tr('Tentar novamente')),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.refresh),
+                        const SizedBox(width: 8),
+                        WrappingButtonLabel(
+                          tr('Tentar novamente'),
+                          reserve: 160,
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -203,20 +224,38 @@ class _DestinationPickerScreenState
                         ? tr('Crie uma nota para usá-la como destino.')
                         : tr('Tente buscar por outro título.'),
                     action: all.isEmpty
-                        ? FilledButton.icon(
+                        ? FilledButton(
                             onPressed: _createAndPick,
-                            icon: const Icon(Icons.add),
-                            label: Text(tr('Criar nota')),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.add),
+                                const SizedBox(width: 8),
+                                WrappingButtonLabel(
+                                  tr('Criar nota'),
+                                  reserve: 160,
+                                ),
+                              ],
+                            ),
                           )
                         : _query.isEmpty
                         ? null
-                        : TextButton.icon(
+                        : TextButton(
                             onPressed: () {
                               _searchController.clear();
                               setState(() => _query = '');
                             },
-                            icon: const Icon(Icons.close),
-                            label: Text(tr('Limpar busca')),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.close),
+                                const SizedBox(width: 8),
+                                WrappingButtonLabel(
+                                  tr('Limpar busca'),
+                                  reserve: 160,
+                                ),
+                              ],
+                            ),
                           ),
                   );
                 }

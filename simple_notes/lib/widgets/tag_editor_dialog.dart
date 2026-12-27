@@ -167,7 +167,8 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
           decoration: InputDecoration(
             labelText: tr('Nome'),
             helperText: widget.helper ?? tr('Salvo em maiúsculas'),
-            helperMaxLines: 2,
+            // Sem teto de linhas: com a fonte grande a instrução
+            // passava de 2 linhas e era cortada com reticências.
             errorText: _error,
             counterText: '',
           ),
@@ -185,8 +186,10 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
             Text(tr('Cor'), style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 8),
             Wrap(
-              spacing: 10,
-              runSpacing: 10,
+              // Alvo de toque de 48 em volta do círculo de 36;
+              // o espaçamento menor compensa o passo.
+              spacing: 2,
+              runSpacing: 2,
               children: [
                 for (final hex in kTagPalette)
                   _ColorDot(
@@ -245,20 +248,28 @@ class _ColorDot extends StatelessWidget {
 
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-          border: selected
-              ? Border.all(
-                  width: 3,
-                  color: Theme.of(context).colorScheme.onSurface,
-                )
-              : null,
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Center(
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: selected
+                  ? Border.all(
+                      width: 3,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    )
+                  : null,
+            ),
+            child: selected
+                ? Icon(Icons.check, size: 20, color: onColor)
+                : null,
+          ),
         ),
-        child: selected ? Icon(Icons.check, size: 20, color: onColor) : null,
       ),
     );
   }
@@ -287,40 +298,50 @@ class _CustomColorDot extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: color == null
-                  ? const SweepGradient(
-                      colors: [
-                        Color(0xFFFF0000),
-                        Color(0xFFFFFF00),
-                        Color(0xFF00FF00),
-                        Color(0xFF00FFFF),
-                        Color(0xFF0000FF),
-                        Color(0xFFFF00FF),
-                        Color(0xFFFF0000),
-                      ],
-                    )
-                  : null,
-              color: color,
-              border: selected
-                  ? Border.all(
-                      width: 3,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    )
-                  : null,
-            ),
-            child: Icon(
-              selected ? Icons.check : Icons.palette_outlined,
-              size: 20,
-              color: onColor,
+          SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: color == null
+                      ? const SweepGradient(
+                          colors: [
+                            Color(0xFFFF0000),
+                            Color(0xFFFFFF00),
+                            Color(0xFF00FF00),
+                            Color(0xFF00FFFF),
+                            Color(0xFF0000FF),
+                            Color(0xFFFF00FF),
+                            Color(0xFFFF0000),
+                          ],
+                        )
+                      : null,
+                  color: color,
+                  border: selected
+                      ? Border.all(
+                          width: 3,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        )
+                      : null,
+                ),
+                child: Icon(
+                  selected ? Icons.check : Icons.palette_outlined,
+                  size: 20,
+                  color: onColor,
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 2),
-          Text(tr('Personalizada'), style: TextStyle(fontSize: 10)),
+          Text(
+            tr('Personalizada'),
+            style: const TextStyle(fontSize: 10),
+            textAlign: TextAlign.center,
+          ),
         ],
       ),
     );

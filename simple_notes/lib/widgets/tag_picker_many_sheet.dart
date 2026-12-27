@@ -73,8 +73,12 @@ class _TagPickerManySheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tagsAsync = ref.watch(tagsStreamProvider(conversationId));
     final media = MediaQuery.of(context);
+    // Sem piso forçado de 160: com teclado na horizontal o
+    // disponível pode ser menor, e forçar empurrava a folha
+    // para fora da tela. O conteúdo rola (ver _content).
     final maxHeight =
-        (media.size.height - media.viewInsets.bottom - 24).clamp(160.0, media.size.height * 0.75);
+        (media.size.height - media.viewInsets.bottom - 24)
+            .clamp(48.0, media.size.height * 0.75);
 
     return SafeArea(
       child: ConstrainedBox(
@@ -95,9 +99,12 @@ class _TagPickerManySheet extends ConsumerWidget {
   }
 
   Widget _content(BuildContext context, WidgetRef ref, List<Tag> tags) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    // Lista única rolável (shrinkWrap): com a fonte grande o
+    // cabeçalho + ações fixas passavam do teto da folha e a
+    // coluna estourava; agora tudo rola junto. Com poucas tags
+    // a folha continua do tamanho do conteúdo, como sempre.
+    return ListView(
+      shrinkWrap: true,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -107,35 +114,29 @@ class _TagPickerManySheet extends ConsumerWidget {
           ),
         ),
         const Divider(height: 1),
-        Flexible(
-          child: tags.isEmpty
-              ? Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(tr('Nenhuma tag ainda. Crie a primeira abaixo.')),
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final tag in tags)
-                      ListTile(
-                        // ITEM 5 — ícone identificador na cor da tag;
-                        // o chip continua sendo o título.
-                        leading: Icon(
-                          Icons.label,
-                          color: tagColorFromHex(tag.cor),
-                        ),
-                        title: Align(
-                          alignment: Alignment.centerLeft,
-                          child: TagChip(tag: tag, maxWidth: 220),
-                        ),
-                        onTap: () => Navigator.pop<TagChoice>(
-                          context,
-                          TagChoice.set(tag.id),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
+        if (tags.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(tr('Nenhuma tag ainda. Crie a primeira abaixo.')),
+          )
+        else
+          for (final tag in tags)
+            ListTile(
+              // ITEM 5 — ícone identificador na cor da tag;
+              // o chip continua sendo o título.
+              leading: Icon(
+                Icons.label,
+                color: tagColorFromHex(tag.cor),
+              ),
+              title: Align(
+                alignment: Alignment.centerLeft,
+                child: TagChip(tag: tag, maxWidth: 220),
+              ),
+              onTap: () => Navigator.pop<TagChoice>(
+                context,
+                TagChoice.set(tag.id),
+              ),
+            ),
         const Divider(height: 1),
         ListTile(
           leading: const Icon(Icons.add),

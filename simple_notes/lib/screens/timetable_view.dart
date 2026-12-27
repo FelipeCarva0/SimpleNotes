@@ -80,7 +80,10 @@ class _DragPayload {
 }
 
 class _TimetableViewState extends State<TimetableView> {
-  static const double _timeColumnWidth = 56;
+  // Coluna do horário/faixas: 56 na fonte normal, cresce com a
+  // fonte para "Sem horário" e "23:59" não cortarem (a grade já
+  // rola na horizontal quando não cabe).
+  double get _timeColumnWidth => 56 * _fontScale.clamp(1.0, 2.5);
 
   final _store = const TimetableStore();
   late DateTime _weekStart;
@@ -125,7 +128,9 @@ class _TimetableViewState extends State<TimetableView> {
 
   double get _fontScale => MediaQuery.textScalerOf(context).scale(1);
 
-  double get _blockHeight => 60 * _fontScale.clamp(1.0, 1.4);
+  // Sem teto em 1,4: em fonte 2,0 o texto do bloco crescia mas
+  // a célula não, e título/detalhes cortavam em reticências.
+  double get _blockHeight => 60 * _fontScale.clamp(1.0, 2.5);
 
   double _rowHeight(int maxBlocks) {
     if (maxBlocks == 0) return 64;
@@ -455,9 +460,12 @@ class _TimetableViewState extends State<TimetableView> {
       }
       // Faixa vazia ("Sem horário" sempre visível) também precisa
       // caber o rótulo com fonte grande.
+      // Ícone (16) + respiros + até 2 linhas do rótulo
+      // (labelSmall 11): a altura acompanha a fonte em vez de
+      // parar em 1,4 e cortar "Sem horário".
       final height = math.max(
         _rowHeight(maxBlocks),
-        64 * _fontScale.clamp(1.0, 1.4),
+        math.max(64.0, 30 + 27 * _fontScale),
       );
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -510,12 +518,21 @@ class _TimetableViewState extends State<TimetableView> {
               onPressed: () =>
                   setState(() => _weekStart = _datePlus(_weekStart, -7)),
             ),
-            TextButton.icon(
-              onPressed: () => setState(
-                () => _weekStart = timetableWeekStart(DateTime.now()),
+            // Flexível: com fonte grande (e "Aujourd'hui") o
+            // botão encolhe e o rótulo cai em reticências em vez
+            // de estourar a linha da navegação.
+            Flexible(
+              child: TextButton.icon(
+                onPressed: () => setState(
+                  () => _weekStart = timetableWeekStart(DateTime.now()),
+                ),
+                icon: const Icon(Icons.today_outlined),
+                label: Text(
+                  tr('Hoje'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              icon: const Icon(Icons.today_outlined),
-              label: Text(tr('Hoje')),
             ),
             IconButton(
               tooltip: tr('Próxima semana'),
@@ -545,7 +562,9 @@ class _TimetableViewState extends State<TimetableView> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final dayWidth = _dayWidth(available: constraints.maxWidth);
-              final headerHeight = 52 * _fontScale.clamp(1.0, 1.4);
+              // Dia + data empilhados: acompanha a fonte até
+              // 2,5 (o teto 1,4 cortava as duas linhas).
+              final headerHeight = 52 * _fontScale.clamp(1.0, 2.5);
               final totalWidth = _timeColumnWidth + dayWidth * 7;
               return SingleChildScrollView(
                 child: SingleChildScrollView(
@@ -607,6 +626,7 @@ class _TimetableViewState extends State<TimetableView> {
                                         weekDates[weekday - 1],
                                       ),
                                       maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: theme.textTheme.bodySmall
                                           ?.copyWith(
                                             color:
@@ -702,7 +722,10 @@ class _TimetableViewState extends State<TimetableView> {
   /// Largura da coluna do dia: mínima legível (rola na horizontal
   /// no retrato) e estica para preencher na paisagem.
   double _dayWidth({required double available}) {
-    final minimum = 120.0 * _fontScale.clamp(1.0, 1.6);
+    // Sem teto em 1,6: a coluna do dia continua alargando com
+    // a fonte (a grade rola na horizontal), senão o bloco vira
+    // uma tirinha de reticências em fonte máxima.
+    final minimum = 120.0 * _fontScale.clamp(1.0, 2.5);
     return math.max(minimum, (available - _timeColumnWidth) / 7);
   }
 
@@ -1025,7 +1048,9 @@ class _ItemFormDialogState extends State<_ItemFormDialog> {
                   color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 8),
-                Text(tr('Cor'), style: theme.textTheme.titleSmall),
+                Expanded(
+                  child: Text(tr('Cor'), style: theme.textTheme.titleSmall),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -1040,8 +1065,9 @@ class _ItemFormDialogState extends State<_ItemFormDialog> {
                       onTap: () => setState(() => _colorIndex = index),
                       borderRadius: BorderRadius.circular(20),
                       child: Container(
-                        width: 40,
-                        height: 40,
+                        // Alvo de toque de 48 (era 40).
+                        width: 48,
+                        height: 48,
                         decoration: BoxDecoration(
                           color: tagColorFromHex(kTagPalette[index]),
                           shape: BoxShape.circle,
@@ -1206,9 +1232,11 @@ class _ConfigFormDialogState extends State<_ConfigFormDialog> {
                   color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  tr('Linhas de horário'),
-                  style: theme.textTheme.titleSmall,
+                Expanded(
+                  child: Text(
+                    tr('Linhas de horário'),
+                    style: theme.textTheme.titleSmall,
+                  ),
                 ),
               ],
             ),

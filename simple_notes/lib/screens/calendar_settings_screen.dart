@@ -104,7 +104,13 @@ class _CalendarSettingsScreenState
     );
 
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Lembretes do calendário'))),
+      appBar: AppBar(
+        title: Text(
+          tr('Lembretes do calendário'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
       body: ListView(
         children: [
           ListTile(

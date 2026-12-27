@@ -68,15 +68,37 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
     // o SnackBar em si é desenhado já dentro da área segura.
     final safeWidth = size.width - padding.left - padding.right;
     final isLandscape = size.width > size.height && size.width >= 560;
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+    // Em fonte muito grande o cartão próprio também vale na
+    // vertical: o SnackBar comum põe a ação ao lado do texto e o
+    // conjunto estourava a largura; no cartão a ação desce para
+    // baixo do texto.
+    final customCard = isLandscape || scale > 1.8;
+    // Reserva de altura do cartão: a de sempre (76 na horizontal,
+    // 140 na vertical), crescendo com a estimativa do texto quebrado
+    // em fonte grande — sem isso o cartão alto saía pelo topo da
+    // tela. O teto mantém o cartão inteiro dentro da tela.
+    final baseReserve = isLandscape ? 76.0 : 140.0;
+    final estimated = _estimatedNoticeHeight(
+      snackBar,
+      cardWidth: isLandscape ? safeWidth * 0.275 : safeWidth - 32,
+      scale: scale,
+      stackedAction: customCard && scale > 1.6,
+    );
+    final reserve = (estimated + 8 > baseReserve ? estimated + 8 : baseReserve)
+        .clamp(
+          0.0,
+          (size.height - topPadding - 16).clamp(0.0, size.height),
+        );
     // Flutuante com margem inferior calculada pra encostar no topo.
     // Na horizontal a reserva é menor: a altura é pouca e o aviso
     // tem que ficar colado no topo, não no meio da tela.
-    final bottomMargin = (size.height - topPadding - (isLandscape ? 76 : 140))
-        .clamp(16.0, size.height);
+    final bottomMargin =
+        (size.height - topPadding - reserve).clamp(16.0, size.height);
     return super.showSnackBar(
       SnackBar(
-        content: isLandscape
-            ? _LandscapeNotice(
+        content: customCard
+            ? _NoticeCard(
                 content: snackBar.content,
                 action: snackBar.action,
                 showCloseIcon: snackBar.showCloseIcon ?? false,
@@ -92,7 +114,7 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
                 ),
               )
             : snackBar.content,
-        action: isLandscape ? null : snackBar.action,
+        action: customCard ? null : snackBar.action,
         // Teto de 4 segundos pra qualquer aviso.
         duration: snackBar.duration > const Duration(seconds: 4)
             ? const Duration(seconds: 4)
@@ -102,9 +124,9 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
         // direita para a esquerda; o SnackBar continua cuidando de
         // duração, fila e arrastar para dispensar.
         backgroundColor:
-            isLandscape ? Colors.transparent : snackBar.backgroundColor,
-        elevation: isLandscape ? 0 : snackBar.elevation,
-        shape: isLandscape
+            customCard ? Colors.transparent : snackBar.backgroundColor,
+        elevation: customCard ? 0 : snackBar.elevation,
+        shape: customCard
             ? const RoundedRectangleBorder()
             : snackBar.shape,
         behavior: SnackBarBehavior.floating,
@@ -117,9 +139,9 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
                 bottom: bottomMargin,
               )
             : EdgeInsets.only(left: 16, right: 16, bottom: bottomMargin),
-        padding: isLandscape ? EdgeInsets.zero : snackBar.padding,
-        width: isLandscape ? null : snackBar.width,
-        showCloseIcon: isLandscape ? false : snackBar.showCloseIcon,
+        padding: customCard ? EdgeInsets.zero : snackBar.padding,
+        width: customCard ? null : snackBar.width,
+        showCloseIcon: customCard ? false : snackBar.showCloseIcon,
         closeIconColor: snackBar.closeIconColor,
         onVisible: snackBar.onVisible,
         dismissDirection: DismissDirection.horizontal,
@@ -128,7 +150,7 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
       ),
       // Sem a animação vertical padrão na horizontal: quem anima
       // é o cartão, da direita para a esquerda.
-      snackBarAnimationStyle: isLandscape
+      snackBarAnimationStyle: customCard
           ? const AnimationStyle(
               duration: Duration.zero,
               reverseDuration: Duration.zero,
@@ -138,10 +160,41 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
   }
 }
 
-/// Cartão do aviso na horizontal: mesmo visual do SnackBar do tema,
-/// entrando da direita para a esquerda até o centro da metade
-/// direita da tela.
-class _LandscapeNotice extends StatelessWidget {
+/// Estimativa da altura do cartão do aviso, para a reserva do
+/// topo acompanhar a fonte: texto quebrado na largura do cartão
+/// (bodyMedium ~14 px, caractere médio ~7 px na escala 1) mais os
+/// respiros e, quando empilhada, a linha da ação. Conteúdo que não
+/// é Text simples cai numa estimativa de duas linhas escaladas.
+double _estimatedNoticeHeight(
+  SnackBar snackBar, {
+  required double cardWidth,
+  required double scale,
+  required bool stackedAction,
+}) {
+  final content = snackBar.content;
+  final text = content is Text ? (content.data ?? '') : '';
+  var available = cardWidth - 24;
+  if (!stackedAction && snackBar.action != null) {
+    available -= snackBar.action!.label.length * 7 * scale + 32;
+  }
+  if (snackBar.showCloseIcon ?? false) available -= 48;
+  if (available < 60) available = 60;
+  final charsPerLine = available / (7 * scale);
+  final lines = text.isEmpty
+      ? 2
+      : (text.length / charsPerLine).ceil().clamp(1, 8);
+  var height = lines * 20 * scale + 24;
+  if (stackedAction && snackBar.action != null) {
+    height += 21 * scale + 22;
+  }
+  return height;
+}
+
+/// Cartão do aviso: mesmo visual do SnackBar do tema, entrando da
+/// direita para a esquerda. Na horizontal fica centrado na metade
+/// direita da tela (27,5% da largura segura); na vertical só
+/// aparece em fonte muito grande, com a ação embaixo do texto.
+class _NoticeCard extends StatelessWidget {
   final Widget content;
   final SnackBarAction? action;
   final bool showCloseIcon;
@@ -152,7 +205,7 @@ class _LandscapeNotice extends StatelessWidget {
   final VoidCallback onAction;
   final VoidCallback onClose;
 
-  const _LandscapeNotice({
+  const _NoticeCard({
     required this.content,
     required this.action,
     required this.showCloseIcon,
@@ -183,41 +236,82 @@ class _LandscapeNotice extends StatelessWidget {
             snackTheme.shape ??
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: DefaultTextStyle.merge(
-                  style: snackTheme.contentTextStyle ??
-                      TextStyle(color: theme.colorScheme.onInverseSurface),
-                  child: content,
-                ),
+        // Teto de altura com rolagem: aviso longo em fonte máxima
+        // na horizontal não cabe inteiro na tela; rola dentro do
+        // cartão em vez de sair pelo topo.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: (MediaQuery.sizeOf(context).height -
+                    MediaQuery.paddingOf(context).top -
+                    16)
+                .clamp(80.0, MediaQuery.sizeOf(context).height),
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+              child: Builder(
+                builder: (context) {
+                  final scale = MediaQuery.textScalerOf(context).scale(1);
+                      final text = DefaultTextStyle.merge(
+                        style: snackTheme.contentTextStyle ??
+                            TextStyle(color: theme.colorScheme.onInverseSurface),
+                        child: content,
+                      );
+                      final actionButton = action == null
+                          ? null
+                          : TextButton(
+                              onPressed: () {
+                                action!.onPressed();
+                                onAction();
+                            },
+                          style: TextButton.styleFrom(
+                            foregroundColor: action!.textColor ??
+                                snackTheme.actionTextColor ??
+                                theme.colorScheme.inversePrimary,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: Text(action!.label),
+                        );
+                  final closeButton = !showCloseIcon
+                      ? null
+                      : IconButton(
+                          onPressed: onClose,
+                          icon: const Icon(Icons.close, size: 20),
+                          color: closeIconColor ??
+                              snackTheme.closeIconColor ??
+                              theme.colorScheme.onInverseSurface,
+                          visualDensity: VisualDensity.compact,
+                        );
+                  // Em fonte grande a ação desce para baixo do texto:
+                  // ao lado, ela espremia a mensagem do cartão estreito
+                  // (27,5% da largura) até virar uma coluna de palavras.
+                  if (scale > 1.6 && (actionButton != null || closeButton != null)) {
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        text,
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            ?actionButton,
+                            ?closeButton,
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: text),
+                      ?actionButton,
+                      ?closeButton,
+                    ],
+                  );
+                },
               ),
-              if (action != null)
-                TextButton(
-                  onPressed: () {
-                    action!.onPressed();
-                    onAction();
-                  },
-                  style: TextButton.styleFrom(
-                    foregroundColor: action!.textColor ??
-                        snackTheme.actionTextColor ??
-                        theme.colorScheme.inversePrimary,
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  child: Text(action!.label),
-                ),
-              if (showCloseIcon)
-                IconButton(
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close, size: 20),
-                  color: closeIconColor ??
-                      snackTheme.closeIconColor ??
-                      theme.colorScheme.onInverseSurface,
-                  visualDensity: VisualDensity.compact,
-                ),
-            ],
+            ),
           ),
         ),
       ),

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 /// Padrão único de ferramentas dos editores na horizontal
 /// (imagem, vídeo e Folha): trilho na borda DIREITA da tela,
-/// largura fixa de 76, fundo `surfaceContainerLow` (o mesmo do
+/// largura de 76 na fonte normal (cresce com a fonte do usuário,
+/// até 1,8x, para o rótulo não cortar), fundo
+/// `surfaceContainerLow` (o mesmo do
 /// cabeçalho padrão) com divisória `outlineVariant` à esquerda,
 /// ícones com rótulo curto abaixo e rolagem vertical quando os
 /// itens não cabem na altura (fonte grande incluída: o rótulo
@@ -42,8 +44,12 @@ class EditorToolRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // Fonte maior pede trilho mais largo: em 76 fixos o rótulo
+    // ("Desenhar", "Borracha") quebrava no meio da palavra e
+    // caía em reticências. Na fonte normal continua 76.
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
     return Container(
-      width: width,
+      width: width * fontScale.clamp(1.0, 1.8),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         border: Border(left: BorderSide(color: scheme.outlineVariant)),
@@ -97,7 +103,8 @@ class EditorRailButton extends StatelessWidget {
   /// a cor é aplicada pelo botão via `IconTheme`.
   final Widget icon;
 
-  /// Rótulo curto sob o ícone; quebra em até duas linhas.
+  /// Rótulo curto sob o ícone; quebra em até três linhas
+  /// (a borracha da Folha já usa duas: nome + modo).
   final String label;
 
   /// Nome completo da ação (toque longo); omitir se [label] já é
@@ -160,7 +167,7 @@ class EditorRailButton extends StatelessWidget {
                     Text(
                       label,
                       textAlign: TextAlign.center,
-                      maxLines: 2,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: foreground,
@@ -199,7 +206,9 @@ class EditorRailDivider extends StatelessWidget {
 }
 
 /// Faixa de opções secundárias junto ao trilho, à esquerda dele:
-/// largura fixa (padrão 184), mesmo fundo/divisória do trilho e
+/// largura padrão 184 na fonte normal (cresce com a fonte, até
+/// 1,3x, para paleta/espessura/slider não espremerem), mesmo
+/// fundo/divisória do trilho e
 /// rolagem vertical própria, para fonte grande e altura curta
 /// não estourarem. É fechável por quem usa (botão no trilho ou
 /// no próprio painel); enquanto aberta, o conteúdo encolhe à
@@ -220,8 +229,9 @@ class EditorRailSidePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
     return Container(
-      width: width,
+      width: width * fontScale.clamp(1.0, 1.3),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         border: Border(left: BorderSide(color: scheme.outlineVariant)),

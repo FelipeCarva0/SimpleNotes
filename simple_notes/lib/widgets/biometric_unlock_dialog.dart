@@ -128,7 +128,7 @@ class _BiometricUnlockDialogState extends State<_BiometricUnlockDialog> {
           // (o sensor nativo já vai abrir sozinho). Depois de uma falha,
           // fica disponível.
           onPressed: (!_attempted || _busy) ? null : _try,
-          child: Text(tr('Tentar novamente')),
+          child: WrappingButtonLabel(tr('Tentar novamente')),
         ),
       ],
     );

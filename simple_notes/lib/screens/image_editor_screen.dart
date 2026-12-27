@@ -975,13 +975,13 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
               runSpacing: 4,
               children: [
                 for (final c in _palette)
-                  _colorChoice(c, scheme, visual: 32, target: 36),
+                  _colorChoice(c, scheme, visual: 32, target: 44),
                 Tooltip(
                   message: tr('Cor personalizada'),
                   child: _customColorChoice(
                     scheme,
                     visual: 32,
-                    target: 36,
+                    target: 44,
                     iconSize: 18,
                   ),
                 ),
@@ -1008,10 +1008,15 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
                   ),
                 ),
                 SizedBox(
-                  width: 36,
+                  width:
+                      36 *
+                      MediaQuery.textScalerOf(
+                        context,
+                      ).scale(1).clamp(1.0, 2.5),
                   child: Text(
                     _width.toStringAsFixed(1).replaceAll('.', ','),
                     textAlign: TextAlign.end,
+                    maxLines: 1,
                   ),
                 ),
               ],
@@ -1037,7 +1042,14 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
     final transformEnabled = !_busy && !_saving && !inCrop;
     return SafeArea(
       top: false,
-      child: Padding(
+      child: ConstrainedBox(
+        // Fonte máxima/altura curta: a barra rola em vez de
+        // estourar e espremer a imagem a zero.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+        ),
+        child: SingleChildScrollView(
+          child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1091,19 +1103,28 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
             if (inCrop)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                // Wrap: em fonte grande Cancelar + Aplicar corte
+                // empilham em vez de estourar a largura.
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 12,
+                  runSpacing: 8,
                   children: [
                     TextButton.icon(
                       onPressed: _busy ? null : _cancelCrop,
                       icon: const Icon(Icons.close),
-                      label: Text(tr('Cancelar')),
+                      label: Text(
+                        tr('Cancelar'),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
-                    const SizedBox(width: 12),
                     FilledButton.icon(
                       onPressed: _busy ? null : _applyCrop,
                       icon: const Icon(Icons.check),
-                      label: Text(tr('Aplicar corte')),
+                      label: Text(
+                        tr('Aplicar corte'),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ],
                 ),
@@ -1118,15 +1139,60 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
                     for (final c in _palette)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: _colorChoice(c, scheme),
+                        child: _colorChoice(c, scheme, target: 44),
                       ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: _customColorChoice(scheme),
+                      child: _customColorChoice(scheme, target: 44),
                     ),
                   ],
                 ),
               ),
+              // Em fonte grande o rótulo + prévia + valor tomam
+              // a linha e o slider vai para baixo, em largura
+              // cheia (antes ele encolhia até sumir).
+              if (MediaQuery.textScalerOf(context).scale(1) > 1.6) ...[
+                Row(
+                  children: [
+                    const Icon(Icons.line_weight, size: 20),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(tr('Espessura'))),
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Center(
+                        child: Container(
+                          width: _width.clamp(2.0, 26.0),
+                          height: _width.clamp(2.0, 26.0),
+                          decoration: BoxDecoration(
+                            color: Color(_color),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width:
+                          36 *
+                          MediaQuery.textScalerOf(
+                            context,
+                          ).scale(1).clamp(1.0, 2.5),
+                      child: Text(
+                        _width.toStringAsFixed(1).replaceAll('.', ','),
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                      ),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: _width,
+                  min: _minWidth,
+                  max: _maxWidth,
+                  label: _width.toStringAsFixed(1).replaceAll('.', ','),
+                  onChanged: (value) => setState(() => _width = value),
+                ),
+              ] else
               Row(
                 children: [
                   const Icon(Icons.line_weight, size: 20),
@@ -1157,10 +1223,15 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
                     ),
                   ),
                   SizedBox(
-                    width: 36,
+                    width:
+                        36 *
+                        MediaQuery.textScalerOf(
+                          context,
+                        ).scale(1).clamp(1.0, 2.5),
                     child: Text(
                       _width.toStringAsFixed(1).replaceAll('.', ','),
                       textAlign: TextAlign.end,
+                      maxLines: 1,
                     ),
                   ),
                 ],
@@ -1174,6 +1245,8 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
               textAlign: TextAlign.center,
             ),
           ],
+        ),
+          ),
         ),
       ),
     );

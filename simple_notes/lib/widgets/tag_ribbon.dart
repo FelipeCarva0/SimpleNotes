@@ -42,10 +42,16 @@ class TagRibbon extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final labelMaxWidth = constraints.maxWidth * 0.25;
+        // O rótulo acompanha a fonte: em 25% fixos a data
+        // (dd/mm/aaaa) era cortada com a fonte máxima. Em 100%
+        // continua 25%, como sempre.
+        final labelMaxWidth =
+            constraints.maxWidth * (0.25 * fontScale).clamp(0.25, 0.6);
 
         return Container(
-          height: baseHeight * fontScale,
+          // Altura mínima, não fixa: acima do teto do clamp o
+          // conteúdo cresce em vez de estourar a faixa.
+          constraints: BoxConstraints(minHeight: baseHeight * fontScale),
           width: double.infinity,
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.only(left: 8),
@@ -81,7 +87,7 @@ class TagRibbon extends StatelessWidget {
                 Text(
                   formatDate(date),
                   maxLines: 1,
-                  overflow: TextOverflow.clip,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: baseText.withValues(alpha: 0.75),
                     fontSize: 9,

@@ -246,6 +246,55 @@ class _PendingEditDraftBar extends StatelessWidget {
       color: scheme.onSurfaceVariant,
       fontStyle: FontStyle.italic,
     );
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final resumeButton = TextButton.icon(
+      onPressed: onResume,
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+      icon: const Icon(Icons.edit_outlined, size: 15),
+      label: Text(tr('Continuar')),
+    );
+    final discardButton = TextButton.icon(
+      onPressed: onDiscard,
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+      icon: const Icon(Icons.close, size: 15),
+      label: Text(tr('Descartar')),
+    );
+    // Em fonte grande os dois botões sozinhos já passam da largura:
+    // o rótulo fica numa linha e os botões descem, quebrando com
+    // Wrap se nem lado a lado couberem.
+    if (scale > 1.35) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 2, bottom: 4),
+        child: Column(
+          crossAxisAlignment:
+              notebook ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.edit_note_outlined,
+                  size: 15,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Flexible(child: Text(tr('Edição não salva'), style: style)),
+              ],
+            ),
+            Wrap(
+              alignment: notebook ? WrapAlignment.start : WrapAlignment.end,
+              children: [resumeButton, discardButton],
+            ),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 2, bottom: 4),
       child: Row(
@@ -260,24 +309,8 @@ class _PendingEditDraftBar extends StatelessWidget {
           ),
           const SizedBox(width: 4),
           Flexible(child: Text(tr('Edição não salva'), style: style)),
-          TextButton.icon(
-            onPressed: onResume,
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-            ),
-            icon: const Icon(Icons.edit_outlined, size: 15),
-            label: Text(tr('Continuar')),
-          ),
-          TextButton.icon(
-            onPressed: onDiscard,
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-            ),
-            icon: const Icon(Icons.close, size: 15),
-            label: Text(tr('Descartar')),
-          ),
+          resumeButton,
+          discardButton,
         ],
       ),
     );

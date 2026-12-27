@@ -55,8 +55,12 @@ class TagsScreen extends ConsumerWidget {
         .watch(tagUsageCountsProvider)
         .maybeWhen(data: (m) => m, orElse: () => const <String, int>{});
 
+    final scale = MediaQuery.textScalerOf(context).scale(1);
     return Scaffold(
-      appBar: AppBar(title: const Text('Tags')),
+      appBar: AppBar(
+        toolbarHeight: (28 * scale + 10).clamp(56.0, 110.0),
+        title: const Text('Tags'),
+      ),
       body: tagsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) {
@@ -66,11 +70,17 @@ class TagsScreen extends ConsumerWidget {
             title: tr('Não foi possível carregar as tags'),
             message: tr('Tente novamente.'),
             isError: true,
-            action: FilledButton.tonalIcon(
+            action: FilledButton.tonal(
               onPressed: () =>
                   ref.invalidate(tagsStreamProvider(conversationId)),
-              icon: const Icon(Icons.refresh),
-              label: Text(tr('Tentar novamente')),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.refresh),
+                  const SizedBox(width: 8),
+                  WrappingButtonLabel(tr('Tentar novamente'), reserve: 160),
+                ],
+              ),
             ),
           );
         },
@@ -80,11 +90,17 @@ class TagsScreen extends ConsumerWidget {
               icon: Icons.label_outline,
               title: tr('Nenhuma tag ainda'),
               message: tr('Crie tags para organizar suas anotações.'),
-              action: FilledButton.icon(
+              action: FilledButton(
                 onPressed: () =>
                     showCreateTagDialog(context, ref, conversationId),
-                icon: const Icon(Icons.add),
-                label: Text(tr('Criar tag')),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.add),
+                    const SizedBox(width: 8),
+                    WrappingButtonLabel(tr('Criar tag'), reserve: 160),
+                  ],
+                ),
               ),
             );
           }
@@ -103,7 +119,10 @@ class TagsScreen extends ConsumerWidget {
                 ),
                 title: Align(
                   alignment: Alignment.centerLeft,
-                  child: TagChip(tag: tag, maxWidth: 220),
+                  child: TagChip(
+                    tag: tag,
+                    maxWidth: 220 * scale.clamp(1.0, 2.0),
+                  ),
                 ),
                 subtitle: Text(
                   used == 0

@@ -14,7 +14,7 @@ class TermsOfUseScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Termos de Uso'))),
+      appBar: _textPageAppBar(context, tr('Termos de Uso')),
       body: _TextPage(
         sections: switch (AppStrings.currentCode) {
           'en' => _termsSectionsEn,
@@ -37,7 +37,7 @@ class AboutScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Sobre'))),
+      appBar: _textPageAppBar(context, tr('Sobre')),
       body: _TextPage(
         sections: switch (AppStrings.currentCode) {
           'en' => _aboutSectionsEn,
@@ -48,6 +48,22 @@ class AboutScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Barra do topo das páginas de texto: em fonte grande o título
+/// quebra em 2 linhas e a barra cresce, em vez de cortar o título
+/// numa linha de 56 px. O corpo já rola e quebra normalmente.
+AppBar _textPageAppBar(BuildContext context, String title) {
+  final scale = MediaQuery.textScalerOf(context).scale(1);
+  return AppBar(
+    toolbarHeight: (28 * scale + (scale > 1.4 ? 28 * scale : 0) + 10)
+        .clamp(56.0, 180.0),
+    title: Text(
+      title,
+      maxLines: scale > 1.4 ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+  );
 }
 
 class _Section {

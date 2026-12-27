@@ -304,7 +304,7 @@ class _FolhaLine extends StatelessWidget {
               label,
               TextStyle(color: Theme.of(context).colorScheme.onSurface),
               _genericHighlight(label, highlight),
-              maxLines: 1,
+              maxLines: scaledMaxLines(context, 1),
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -325,7 +325,7 @@ class _FolhaLine extends StatelessWidget {
               caption,
               TextStyle(color: Theme.of(context).colorScheme.onSurface),
               highlight,
-              maxLines: 1,
+              maxLines: scaledMaxLines(context, 1),
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -464,7 +464,7 @@ Widget _previewCaption(
         fontSize: 12,
       ),
       highlight,
-      maxLines: 1,
+      maxLines: scaledMaxLines(context, 1),
       overflow: TextOverflow.ellipsis,
     ),
   );
@@ -498,7 +498,7 @@ Widget _iconLine(
           caption,
           TextStyle(color: scheme.onSurface),
           highlight,
-          maxLines: 1,
+          maxLines: scaledMaxLines(context, 1),
           overflow: TextOverflow.ellipsis,
         ),
       ),
@@ -856,7 +856,7 @@ class _FileLine extends StatelessWidget {
             caption,
             TextStyle(color: scheme.onSurface),
             captionHighlight,
-            maxLines: 1,
+            maxLines: scaledMaxLines(context, 1),
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -885,20 +885,25 @@ class _EnvelopeLine extends ConsumerWidget {
             message.conteudoTexto ?? 'Envelope',
             TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w600),
             highlight,
-            maxLines: 1,
+            maxLines: scaledMaxLines(context, 1),
             overflow: TextOverflow.ellipsis,
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          count.when(
-            data: (value) => '$value ${value == 1 ? 'item' : 'itens'}',
-            loading: () => '…',
-            error: (_, _) => '',
-          ),
-          style: TextStyle(
-            color: scheme.onSurfaceVariant,
-            fontSize: 12,
+        // A contagem quebra de linha em fonte grande em vez de
+        // espremer o nome do envelope até sumir.
+        Flexible(
+          child: Text(
+            count.when(
+              data: (value) => '$value ${value == 1 ? 'item' : 'itens'}',
+              loading: () => '…',
+              error: (_, _) => '',
+            ),
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
           ),
         ),
         Icon(Icons.chevron_right, size: 18, color: scheme.onSurfaceVariant),

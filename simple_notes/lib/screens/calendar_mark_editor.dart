@@ -277,6 +277,18 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     // coluna rolável; na horizontal, tela cheia em duas colunas
     // roláveis (principal | repetição e lembretes), para o teclado
     // não esconder o campo em edição.
+    // Item de dropdown: texto flexível com reticências — sem
+    // isso, em fonte grande a linha ícone+texto estourava a
+    // largura do campo/menu.
+    Widget dropdownItem(IconData icon, String label) => Row(
+      children: [
+        Icon(icon),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    );
     final mainFields = <Widget>[
       TextField(
         controller: _titleController,
@@ -314,7 +326,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
       ListTile(
         dense: isLandscape,
         visualDensity: isLandscape ? VisualDensity.compact : null,
-        minTileHeight: isLandscape ? 44 : null,
+        minTileHeight: isLandscape ? 48 : null,
         contentPadding: EdgeInsets.zero,
         // ITEM 5 — ícone identificador à esquerda (antes era
         // trailing; o toque na linha continua abrindo o seletor).
@@ -326,7 +338,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
       ListTile(
         dense: isLandscape,
         visualDensity: isLandscape ? VisualDensity.compact : null,
-        minTileHeight: isLandscape ? 44 : null,
+        minTileHeight: isLandscape ? 48 : null,
         contentPadding: EdgeInsets.zero,
         leading: const Icon(Icons.schedule_outlined),
         title: Text(tr('Horário')),
@@ -363,6 +375,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
     final recurrenceFields = <Widget>[
       DropdownButtonFormField<RecurrenceType>(
         initialValue: _recurrenceType,
+        isExpanded: true,
         isDense: isLandscape,
         onTap: _dismissKeyboard,
         decoration: InputDecoration(
@@ -375,53 +388,23 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
         items: [
           DropdownMenuItem(
             value: RecurrenceType.none,
-            child: Row(
-              children: [
-                Icon(Icons.block_outlined),
-                SizedBox(width: 12),
-                Text(tr('Nunca')),
-              ],
-            ),
+            child: dropdownItem(Icons.block_outlined, tr('Nunca')),
           ),
           DropdownMenuItem(
             value: RecurrenceType.daily,
-            child: Row(
-              children: [
-                Icon(Icons.today_outlined),
-                SizedBox(width: 12),
-                Text(tr('Todo dia')),
-              ],
-            ),
+            child: dropdownItem(Icons.today_outlined, tr('Todo dia')),
           ),
           DropdownMenuItem(
             value: RecurrenceType.weekly,
-            child: Row(
-              children: [
-                Icon(Icons.date_range_outlined),
-                SizedBox(width: 12),
-                Text(tr('Toda semana')),
-              ],
-            ),
+            child: dropdownItem(Icons.date_range_outlined, tr('Toda semana')),
           ),
           DropdownMenuItem(
             value: RecurrenceType.monthly,
-            child: Row(
-              children: [
-                Icon(Icons.calendar_view_month_outlined),
-                SizedBox(width: 12),
-                Text(tr('Todo mês')),
-              ],
-            ),
+            child: dropdownItem(Icons.calendar_view_month_outlined, tr('Todo mês')),
           ),
           DropdownMenuItem(
             value: RecurrenceType.yearly,
-            child: Row(
-              children: [
-                Icon(Icons.event_repeat_outlined),
-                SizedBox(width: 12),
-                Text(tr('Todo ano')),
-              ],
-            ),
+            child: dropdownItem(Icons.event_repeat_outlined, tr('Todo ano')),
           ),
         ],
         onChanged: (value) {
@@ -481,6 +464,7 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
           padding: const EdgeInsets.only(top: 12),
           child: DropdownButtonFormField<int>(
             initialValue: _recurrenceEndMode,
+            isExpanded: true,
             isDense: isLandscape,
             onTap: _dismissKeyboard,
             decoration: InputDecoration(
@@ -493,33 +477,15 @@ class _CalendarMarkEditorState extends State<_CalendarMarkEditor> {
             items: [
               DropdownMenuItem(
                 value: 0,
-                child: Row(
-                  children: [
-                    Icon(Icons.block_outlined),
-                    SizedBox(width: 12),
-                    Text(tr('Nunca')),
-                  ],
-                ),
+                child: dropdownItem(Icons.block_outlined, tr('Nunca')),
               ),
               DropdownMenuItem(
                 value: 1,
-                child: Row(
-                  children: [
-                    Icon(Icons.event_outlined),
-                    SizedBox(width: 12),
-                    Text(tr('Em uma data')),
-                  ],
-                ),
+                child: dropdownItem(Icons.event_outlined, tr('Em uma data')),
               ),
               DropdownMenuItem(
                 value: 2,
-                child: Row(
-                  children: [
-                    Icon(Icons.repeat_outlined),
-                    SizedBox(width: 12),
-                    Text(tr('Após N vezes')),
-                  ],
-                ),
+                child: dropdownItem(Icons.repeat_outlined, tr('Após N vezes')),
               ),
             ],
             onChanged: (value) {

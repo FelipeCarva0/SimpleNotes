@@ -172,8 +172,14 @@ class _TextEditDialogState extends State<_TextEditDialog> {
               children: [
                 for (final c in _FolhaEditorScreenState._palette)
                   GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onTap: () => setState(() => _color = c),
-                    child: Container(
+                    // Alvo de toque de 44 com o círculo de 28.
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Center(
+                        child: Container(
                       width: 28,
                       height: 28,
                       decoration: BoxDecoration(
@@ -194,8 +200,10 @@ class _TextEditDialogState extends State<_TextEditDialog> {
                                       ).colorScheme.outlineVariant,
                                 width: c == 0xFFFFFFFF ? 1.5 : 1,
                               ),
+                        ),
                       ),
                     ),
+                  ),
                   ),
               ],
             ),
@@ -1886,7 +1894,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     // altura do canvas.
     final compact = ButtonStyle(
       visualDensity: VisualDensity.compact,
-      minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
       padding: const WidgetStatePropertyAll(
         EdgeInsets.symmetric(horizontal: 8),
       ),
@@ -1965,7 +1973,14 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         top: false,
         left: false,
         right: false,
-        child: Column(
+        child: ConstrainedBox(
+          // Fonte máxima/altura curta: a barra rola em vez de
+          // estourar e espremer a folha a zero.
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SingleChildScrollView(
@@ -1995,14 +2010,14 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                 for (final c in _palette)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: _paletteColorChoice(c, scheme),
+                    child: _paletteColorChoice(c, scheme, target: 44),
                   ),
                 // Cor personalizada da caneta: abre a roda de cores.
                 // Sem cor personalizada, mostra o arco-íris; com ela,
                 // mostra a cor escolhida (com a borda de selecionada).
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: _customColorChoice(scheme),
+                  child: _customColorChoice(scheme, target: 44),
                 ),
                 const SizedBox(width: 12),
                 // Cor de fundo do papel: a amostra mostra a cor
@@ -2014,18 +2029,35 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
           // Tamanho analógico do lápis: slider contínuo com prévia
           // (círculo do tamanho escolhido) e valor. A borracha usa
           // o mesmo tamanho para apagar.
-          Row(
-            children: [
-              const Icon(Icons.line_weight, size: 20),
-              const SizedBox(width: 6),
-              Text(tr('Espessura')),
-              const SizedBox(width: 8),
-              _widthPreview(),
-              Expanded(child: _widthSlider()),
-              _widthValueText(),
-            ],
-          ),
+          // Em fonte grande o rótulo + prévia + valor tomam a
+          // linha e o slider vai para baixo, em largura cheia
+          // (antes ele encolhia até sumir).
+          if (MediaQuery.textScalerOf(context).scale(1) > 1.6) ...[
+            Row(
+              children: [
+                const Icon(Icons.line_weight, size: 20),
+                const SizedBox(width: 6),
+                Expanded(child: Text(tr('Espessura'))),
+                _widthPreview(),
+                _widthValueText(),
+              ],
+            ),
+            _widthSlider(),
+          ] else
+            Row(
+              children: [
+                const Icon(Icons.line_weight, size: 20),
+                const SizedBox(width: 6),
+                Text(tr('Espessura')),
+                const SizedBox(width: 8),
+                _widthPreview(),
+                Expanded(child: _widthSlider()),
+                _widthValueText(),
+              ],
+            ),
           ],
+            ),
+          ),
         ),
       ),
     );
@@ -2248,11 +2280,14 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   Widget _widthValueText() {
+    // 36 fixo quebrava "12,0" em fonte grande.
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
     return SizedBox(
-      width: 36,
+      width: 36 * scale,
       child: Text(
         _width.toStringAsFixed(1).replaceAll('.', ','),
         textAlign: TextAlign.end,
+        maxLines: 1,
       ),
     );
   }
@@ -2363,13 +2398,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             runSpacing: 4,
             children: [
               for (final c in _palette)
-                _paletteColorChoice(c, scheme, visual: 32, target: 36),
+                _paletteColorChoice(c, scheme, visual: 32, target: 44),
               Tooltip(
                 message: tr('Cor personalizada'),
                 child: _customColorChoice(
                   scheme,
                   visual: 32,
-                  target: 36,
+                  target: 44,
                   iconSize: 18,
                 ),
               ),

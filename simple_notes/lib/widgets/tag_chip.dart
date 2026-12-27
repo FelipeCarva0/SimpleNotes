@@ -30,7 +30,12 @@ class TagChip extends StatelessWidget {
     final padH = compact ? 5.0 : 8.0;
     final padV = compact ? 1.0 : 3.0;
     final fontSize = compact ? 10.0 : 12.0;
-    final width = maxWidth ?? (compact ? 64.0 : 140.0);
+    // A largura máxima acompanha a fonte (teto 2,5x): fixa, o
+    // nome da tag virava reticências cada vez mais cedo conforme
+    // a fonte crescia. O pai continua podendo limitar mais.
+    final fontScale =
+        MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+    final width = (maxWidth ?? (compact ? 64.0 : 140.0)) * fontScale;
 
     return ClipPath(
       clipper: _TagArrowClipper(tip),

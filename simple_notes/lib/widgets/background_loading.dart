@@ -308,6 +308,28 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
         : task.label;
     final media = MediaQuery.of(context);
 
+    // Em fonte grande o composer cresce e a pílula sobe junto;
+    // com teclado aberto na horizontal, o teto impede a pílula de
+    // sair pelo topo da tela (ela sobrepõe o teclado, mas aparece).
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final desiredBottom = media.viewInsets.bottom +
+        media.padding.bottom +
+        88 +
+        (scale > 1 ? (scale - 1) * 32 : 0);
+    // Altura estimada da pílula (rótulo em até 3 linhas) para o
+    // teto garantir o cartão inteiro dentro da tela.
+    final pillWidth =
+        (media.size.width - 32).clamp(0.0, 420.0) - 32 - 30;
+    final charsPerLine =
+        (pillWidth > 60 ? pillWidth : 60) / (7 * scale.clamp(1.0, 2.5));
+    final labelLines =
+        (label.length / charsPerLine).ceil().clamp(1, 3);
+    final pillHeight = labelLines * 20 * scale + 20 + (hasProgress ? 11 : 0);
+    final maxBottom = (media.size.height -
+            media.padding.top -
+            pillHeight -
+            8)
+        .clamp(16.0, media.size.height);
     return Stack(
       children: [
         widget.child,
@@ -315,7 +337,7 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
           left: 16,
           right: 16,
           // Acima da navegação inferior/composer e do teclado.
-          bottom: media.viewInsets.bottom + media.padding.bottom + 88,
+          bottom: desiredBottom > maxBottom ? maxBottom : desiredBottom,
           child: IgnorePointer(
             child: Center(
               child: ConstrainedBox(
@@ -348,7 +370,10 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
                             Flexible(
                               child: Text(
                                 label,
-                                maxLines: 1,
+                                // O rótulo carrega a contagem do
+                                // progresso: quebra em até 3 linhas
+                                // em vez de cortar numa só.
+                                maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   color: theme.colorScheme.onInverseSurface,

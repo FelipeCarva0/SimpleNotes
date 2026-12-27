@@ -20,8 +20,14 @@ class SettingsScreen extends ConsumerWidget {
     final notifier = ref.read(settingsProvider.notifier);
     final strings = AppStrings.of(settings.language);
 
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
     return Scaffold(
-      appBar: AppBar(title: Text(strings.settings)),
+      appBar: AppBar(
+        // Altura padrão até a fonte máxima (1,5); acima, cresce
+        // para o título não cortar na vertical.
+        toolbarHeight: fontScale <= 1.5 ? null : 36 * fontScale,
+        title: Text(strings.settings),
+      ),
       body: ListView(
         children: [
           Padding(
@@ -31,12 +37,12 @@ class SettingsScreen extends ConsumerWidget {
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
-          ListTile(
+          _ChoiceTile<AppThemeMode>(
             // ITEM 5 — ícone em todo item de escolha.
-            leading: const Icon(Icons.brightness_6_outlined),
-            title: Text(tr('Tema')),
-            subtitle: Text(tr('Claro, escuro ou sistema')),
-            trailing: DropdownButton<AppThemeMode>(
+            icon: Icons.brightness_6_outlined,
+            title: tr('Tema'),
+            subtitle: tr('Claro, escuro ou sistema'),
+            dropdown: DropdownButton<AppThemeMode>(
               value: settings.themeMode,
               onChanged: (value) {
                 if (value != null) {
@@ -77,11 +83,11 @@ class SettingsScreen extends ConsumerWidget {
               ],
             ),
           ),
-          ListTile(
-            leading: const Icon(Icons.language_outlined),
-            title: Text(strings.language),
-            subtitle: Text(strings.languageSubtitle),
-            trailing: DropdownButton<AppLanguage>(
+          _ChoiceTile<AppLanguage>(
+            icon: Icons.language_outlined,
+            title: strings.language,
+            subtitle: strings.languageSubtitle,
+            dropdown: DropdownButton<AppLanguage>(
               value: settings.language,
               onChanged: (value) {
                 if (value != null) {
@@ -192,7 +198,10 @@ class SettingsScreen extends ConsumerWidget {
                     Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   child: Wrap(
-                    spacing: 12,
+                    // Alvo de toque de 48 em volta do círculo de
+                    // 40; o espaçamento menor compensa o passo.
+                    spacing: 4,
+                    runSpacing: 4,
                     children: [
                       for (var i = 0; i < AppTheme.palettes.length; i++)
                         Semantics(
@@ -203,21 +212,27 @@ class SettingsScreen extends ConsumerWidget {
                             onTap: () => notifier.update(
                               settings.copyWith(paletteIndex: i),
                             ),
-                            borderRadius: BorderRadius.circular(20),
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: AppTheme.palettes[i],
-                                shape: BoxShape.circle,
-                                border: settings.paletteIndex == i
-                                    ? Border.all(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurface,
-                                        width: 3,
-                                      )
-                                    : null,
+                            borderRadius: BorderRadius.circular(24),
+                            child: SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: Center(
+                                child: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.palettes[i],
+                                    shape: BoxShape.circle,
+                                    border: settings.paletteIndex == i
+                                        ? Border.all(
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.onSurface,
+                                            width: 3,
+                                          )
+                                        : null,
+                                      ),
+                                ),
                               ),
                             ),
                           ),
@@ -264,13 +279,11 @@ class SettingsScreen extends ConsumerWidget {
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
-          ListTile(
-            leading: const Icon(Icons.visibility_outlined),
-            title: Text(tr('Visualização padrão')),
-            subtitle: Text(
-              tr('Usada quando a nota está em "Seguir global"'),
-            ),
-            trailing: DropdownButton<ConversationViewMode>(
+          _ChoiceTile<ConversationViewMode>(
+            icon: Icons.visibility_outlined,
+            title: tr('Visualização padrão'),
+            subtitle: tr('Usada quando a nota está em "Seguir global"'),
+            dropdown: DropdownButton<ConversationViewMode>(
               value: settings.conversationView,
               onChanged: (value) {
                 if (value != null) {
@@ -433,6 +446,52 @@ class SettingsScreen extends ConsumerWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(tr('Configurações restauradas para o padrão.')),
+      ),
+    );
+  }
+}
+
+/// Item de escolha com dropdown (tema, idioma, visualização).
+///
+/// Em fonte normal o dropdown fica à direita, como sempre. Com a
+/// fonte grande ele desce para baixo do subtítulo: à direita, ele
+/// espremia título e subtítulo numa coluna estreita de palavras
+/// quebradas (e, no limite, estourava a largura da linha).
+class _ChoiceTile<T> extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final DropdownButton<T> dropdown;
+
+  const _ChoiceTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.dropdown,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
+    if (fontScale <= 1.3) {
+      return ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: dropdown,
+      );
+    }
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(subtitle),
+          const SizedBox(height: 4),
+          Align(alignment: Alignment.centerLeft, child: dropdown),
+        ],
       ),
     );
   }

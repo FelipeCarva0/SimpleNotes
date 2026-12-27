@@ -542,9 +542,50 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     return 'Em: ${names.reversed.join(' › ')}';
   }
 
-  PreferredSizeWidget _buildNormalAppBar() {
+  /// Barra do topo da busca. Em fonte normal, título + ações na
+  /// mesma linha, como sempre. Com a fonte grande as ações (5–6
+  /// ícones de 48) espremiam o título até ele sumir: elas descem
+  /// para uma faixa própria, rolável na horizontal, e o título
+  /// fica com a largura toda. Acima da fonte máxima do app a
+  /// altura também cresce para o título não cortar.
+  PreferredSizeWidget _buildAppBar({
+    Widget? leading,
+    required String title,
+    required List<Widget> actions,
+  }) {
+    final fontScale = MediaQuery.textScalerOf(context).scale(1);
+    final stacked = fontScale > 1.3;
     return AppBar(
-      title: Text(tr('Resultados')),
+      toolbarHeight: fontScale <= 1.5 ? null : 36 * fontScale,
+      leading: leading,
+      title: Text(title),
+      actions: stacked ? null : actions,
+      bottom: stacked
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: LayoutBuilder(
+                builder: (context, constraints) =>
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: constraints.maxWidth,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: actions,
+                        ),
+                      ),
+                    ),
+              ),
+            )
+          : null,
+    );
+  }
+
+  PreferredSizeWidget _buildNormalAppBar() {
+    return _buildAppBar(
+      title: tr('Resultados'),
       actions: [
         _sortButton(
           SearchSortMode.sent,
@@ -583,13 +624,13 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
 
   PreferredSizeWidget _buildSelectionAppBar() {
     final count = _selectedIds.length;
-    return AppBar(
+    return _buildAppBar(
       leading: IconButton(
         icon: const Icon(Icons.close),
         tooltip: tr('Cancelar seleção'),
         onPressed: _exitSelection,
       ),
-      title: Text(tr('$count selecionada${count == 1 ? '' : 's'}')),
+      title: tr('$count selecionada${count == 1 ? '' : 's'}'),
       actions: [
         IconButton(
           icon: const Icon(Icons.select_all),
@@ -735,7 +776,11 @@ class _ResultTile extends StatelessWidget {
             : hit.matches.isEmpty
             ? Tooltip(
                 message: tr('Casou pelo nome original do arquivo'),
-                child: const Icon(Icons.info_outline, size: 18),
+                child: const SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Icon(Icons.info_outline, size: 18),
+                ),
               )
             : null,
       ),
@@ -885,16 +930,22 @@ class _ResultThumbnailState extends ConsumerState<_ResultThumbnail> {
   Widget _iconBox(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final format = _formatLabel;
+    // Sem FittedBox encolhendo o formato: quem cede espaço é o
+    // ícone, para ícone + formato caberem nos 64×64 com a fonte
+    // no tamanho escolhido (labelSmall = 11, linha ~1,45x).
+    final formatLine = format.isEmpty
+        ? 0.0
+        : MediaQuery.textScalerOf(context).scale(11) * 1.45;
+    // 60 e não 64: margem para o arredondamento da linha do
+    // texto não estourar a miniatura por fração de pixel.
+    final iconSize = (60 - formatLine).clamp(16.0, 30.0);
     return ColoredBox(
       color: scheme.surfaceContainerHighest,
-      // Fonte grande: ícone + formato encolhem juntos para caber
-      // nos 64×64, sem estourar a miniatura.
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
+      child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(_icon, size: 30, color: scheme.onSurfaceVariant),
+            Icon(_icon, size: iconSize, color: scheme.onSurfaceVariant),
             if (format.isNotEmpty)
               Text(
                 format,
@@ -990,14 +1041,15 @@ class _AnnotationPreviewSheet extends StatelessWidget {
     final m = message;
     final isEnvelope = m.tipo == MessageType.envelope;
     final title = shownText(m);
+    final media = MediaQuery.of(context);
+    // Sem piso forçado: com teclado na horizontal o disponível
+    // pode ser menor que 160, e forçar 160 empurrava a folha
+    // para fora da tela. O conteúdo rola.
+    final maxHeight = (media.size.height - media.viewInsets.bottom - 24)
+        .clamp(48.0, media.size.height * 0.8);
     return SafeArea(
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: (MediaQuery.sizeOf(context).height -
-                  MediaQuery.viewInsetsOf(context).bottom -
-                  24)
-              .clamp(160.0, MediaQuery.sizeOf(context).height * 0.8),
-        ),
+        constraints: BoxConstraints(maxHeight: maxHeight),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(

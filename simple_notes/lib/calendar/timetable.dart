@@ -316,7 +316,7 @@ class TimetableStore {
     if (decoded is! List) return const [];
     return [
       for (final entry in decoded)
-        if (TimetableItem.tryFromJson(entry) case final item?) item,
+        ?TimetableItem.tryFromJson(entry),
     ];
   }
 

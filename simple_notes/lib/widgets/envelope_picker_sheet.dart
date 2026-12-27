@@ -225,6 +225,7 @@ class _EnvelopePickerSheetState<T>
     final media = MediaQuery.of(context);
     final maxHeight =
         (media.size.height - media.viewInsets.bottom - 24).clamp(160.0, media.size.height * 0.8);
+    final scale = MediaQuery.textScalerOf(context).scale(1);
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(
@@ -234,82 +235,115 @@ class _EnvelopePickerSheetState<T>
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: Column(
             children: [
-              if (widget.askMoveOrCopy) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      tr('Enviar para envelope'),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  child: SegmentedButton<bool>(
-                    segments: [
-                      ButtonSegment(
-                        value: false,
-                        icon: Icon(Icons.drive_file_move_outline),
-                        label: Text(tr('Mover')),
-                      ),
-                      ButtonSegment(
-                        value: true,
-                        icon: Icon(Icons.copy_all_outlined),
-                        label: Text(tr('Copiar')),
-                      ),
-                    ],
-                    selected: {_copy},
-                    onSelectionChanged: (selection) =>
-                        setState(() => _copy = selection.single),
-                  ),
-                ),
-              ],
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    labelText: tr('Buscar envelope'),
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: tr('Limpar busca'),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _query = '');
-                            },
-                            icon: const Icon(Icons.close),
+              // Os controles do topo rolam quando fonte grande +
+              // teclado deixam pouca altura: antes a coluna fixa
+              // estourava (a lista encolhia a zero e o resto não
+              // cabia). Em uso normal o Flexible ocupa só o tamanho
+              // do conteúdo e nada muda.
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.askMoveOrCopy) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              tr('Enviar para envelope'),
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
                           ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                          child: SegmentedButton<bool>(
+                            // Em fonte grande os ícones saem: com eles os
+                            // dois segmentos passavam da largura da folha.
+                            segments: [
+                              ButtonSegment(
+                                value: false,
+                                icon: scale > 1.6
+                                    ? null
+                                    : const Icon(Icons.drive_file_move_outline),
+                                label: Text(tr('Mover')),
+                              ),
+                              ButtonSegment(
+                                value: true,
+                                icon: scale > 1.6
+                                    ? null
+                                    : const Icon(Icons.copy_all_outlined),
+                                label: Text(tr('Copiar')),
+                              ),
+                            ],
+                            selected: {_copy},
+                            onSelectionChanged: (selection) =>
+                                setState(() => _copy = selection.single),
+                          ),
+                        ),
+                      ],
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: TextField(
+                          controller: _searchController,
+                          decoration: InputDecoration(
+                            labelText: tr('Buscar envelope'),
+                            prefixIcon: const Icon(Icons.search),
+                            suffixIcon: _query.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: tr('Limpar busca'),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() => _query = '');
+                                    },
+                                    icon: const Icon(Icons.close),
+                                  ),
+                          ),
+                          onChanged: (value) => setState(() => _query = value),
+                        ),
+                      ),
+                      ListTile(
+                        leading: _creating
+                            ? const SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.create_new_folder_outlined),
+                        title: Text(tr('Novo envelope')),
+                        enabled: !_creating,
+                        onTap: _creating ? null : _createAndPick,
+                      ),
+                      const Divider(height: 1),
+                    ],
                   ),
-                  onChanged: (value) => setState(() => _query = value),
                 ),
               ),
-              ListTile(
-                leading: _creating
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.create_new_folder_outlined),
-                title: Text(tr('Novo envelope')),
-                enabled: !_creating,
-                onTap: _creating ? null : _createAndPick,
-              ),
-              const Divider(height: 1),
               Expanded(
                 child: options.isEmpty
-                    ? Center(child: Text(tr('Nenhum envelope disponível.')))
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Text(
+                            tr('Nenhum envelope disponível.'),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      )
                     : ListView.builder(
                         itemCount: options.length,
                         itemBuilder: (context, index) {
                           final option = options[index];
                           return ListTile(
+                            // Recuo por nível com teto: envelope
+                            // muito aninhado não pode espremer o
+                            // nome até sumir em fonte grande.
                             contentPadding: EdgeInsetsDirectional.fromSTEB(
-                              16 + option.depth * 20,
+                              16 +
+                                  (option.depth * 20.0)
+                                      .clamp(0.0, media.size.width * 0.3),
                               0,
                               16,
                               0,

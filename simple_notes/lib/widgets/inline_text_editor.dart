@@ -36,7 +36,9 @@ class InlineTextEditor extends StatelessWidget {
       autofocus: true,
       enabled: enabled,
       maxLines: null,
-      scrollPadding: const EdgeInsets.only(bottom: 24),
+      // Respiro maior embaixo: com fonte grande a linha do cursor
+      // é alta e 24 px deixavam parte dela atrás do teclado.
+      scrollPadding: const EdgeInsets.only(bottom: 48),
       keyboardType: TextInputType.multiline,
       textCapitalization: TextCapitalization.sentences,
       style: textStyle,

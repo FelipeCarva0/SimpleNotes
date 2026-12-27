@@ -75,8 +75,12 @@ class _TagPickerSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tagsAsync = ref.watch(tagsStreamProvider(message.conversationId));
     final media = MediaQuery.of(context);
+    // Sem piso forçado de 160: com teclado na horizontal o
+    // disponível pode ser menor, e forçar empurrava a folha
+    // para fora da tela. O conteúdo rola (ver _content).
     final maxHeight =
-        (media.size.height - media.viewInsets.bottom - 24).clamp(160.0, media.size.height * 0.75);
+        (media.size.height - media.viewInsets.bottom - 24)
+            .clamp(48.0, media.size.height * 0.75);
 
     return SafeArea(
       child: ConstrainedBox(
@@ -99,9 +103,12 @@ class _TagPickerSheet extends ConsumerWidget {
   Widget _content(BuildContext context, WidgetRef ref, List<Tag> tags) {
     final current = tags.where((t) => t.id == message.tagId).firstOrNull;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    // Lista única rolável (shrinkWrap): com a fonte grande o
+    // cabeçalho + ações fixas passavam do teto da folha e a
+    // coluna estourava; agora tudo rola junto. Com poucas tags
+    // a folha continua do tamanho do conteúdo, como sempre.
+    return ListView(
+      shrinkWrap: true,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -111,14 +118,19 @@ class _TagPickerSheet extends ConsumerWidget {
           ),
         ),
 
-        // Tag atual + configuração global.
+        // Tag atual + configuração global. Wrap em vez de Row:
+        // com a fonte grande o botão desce para a linha de baixo
+        // em vez de espremer o chip até ele sumir.
         if (current != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-            child: Row(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                Flexible(child: TagChip(tag: current, maxWidth: 180)),
-                const Spacer(),
+                TagChip(tag: current, maxWidth: 180),
                 TextButton.icon(
                   onPressed: () => showEditTagDialog(context, ref, current),
                   icon: const Icon(Icons.tune, size: 18),
@@ -131,36 +143,30 @@ class _TagPickerSheet extends ConsumerWidget {
         const Divider(height: 1),
 
         // Tags existentes.
-        Flexible(
-          child: tags.isEmpty
-              ? Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(tr('Nenhuma tag ainda. Crie a primeira abaixo.')),
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final tag in tags)
-                      ListTile(
-                        // ITEM 5 — ícone identificador na cor da tag;
-                        // o chip continua sendo o título.
-                        leading: Icon(
-                          Icons.label,
-                          color: tagColorFromHex(tag.cor),
-                        ),
-                        title: Align(
-                          alignment: Alignment.centerLeft,
-                          child: TagChip(tag: tag, maxWidth: 220),
-                        ),
-                        trailing:
-                            tag.id == message.tagId ? const Icon(Icons.check) : null,
-                        onTap: tag.id == message.tagId
-                            ? () => Navigator.pop(context)
-                            : () => _assign(context, ref, tag.id),
-                      ),
-                  ],
-                ),
-        ),
+        if (tags.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(tr('Nenhuma tag ainda. Crie a primeira abaixo.')),
+          )
+        else
+          for (final tag in tags)
+            ListTile(
+              // ITEM 5 — ícone identificador na cor da tag;
+              // o chip continua sendo o título.
+              leading: Icon(
+                Icons.label,
+                color: tagColorFromHex(tag.cor),
+              ),
+              title: Align(
+                alignment: Alignment.centerLeft,
+                child: TagChip(tag: tag, maxWidth: 220),
+              ),
+              trailing:
+                  tag.id == message.tagId ? const Icon(Icons.check) : null,
+              onTap: tag.id == message.tagId
+                  ? () => Navigator.pop(context)
+                  : () => _assign(context, ref, tag.id),
+            ),
 
         const Divider(height: 1),
 

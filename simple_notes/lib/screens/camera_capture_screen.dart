@@ -386,7 +386,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
             const Center(child: CircularProgressIndicator(color: Colors.white)),
           if (_error != null)
             Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -409,7 +409,10 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                         const CameraCaptureResult.systemCamera(),
                       ),
                       icon: const Icon(Icons.photo_camera_outlined),
-                      label: Text(tr('Usar câmera do sistema')),
+                      label: Text(
+                        tr('Usar câmera do sistema'),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ],
                 ),
@@ -449,7 +452,15 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                 alignment: Alignment.bottomCenter,
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 24),
-                  child: Column(
+                  // Altura curta + fonte grande: os controles da
+                  // prévia rolam em vez de estourar a tela.
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight:
+                          MediaQuery.sizeOf(context).height * 0.85,
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (_preview!.tipo == MessageType.video &&
@@ -502,8 +513,12 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                             },
                           ),
                         ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  // Wrap: em fonte grande os dois botões não
+                  // cabem lado a lado e empilham, sem estourar.
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 12,
+                    runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
                         onPressed: _retake,
@@ -514,6 +529,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                                 ? 'Gravar outro'
                                 : 'Tirar outra',
                           ),
+                          textAlign: TextAlign.center,
                         ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.white,
@@ -524,11 +540,16 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                       FilledButton.icon(
                         onPressed: _confirmPreview,
                         icon: const Icon(Icons.check),
-                        label: Text(tr('Enviar para a nota')),
+                        label: Text(
+                          tr('Enviar para a nota'),
+                          textAlign: TextAlign.center,
+                        ),
                       ),
                     ],
                   ),
                     ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -592,16 +613,28 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                 const Spacer(),
                 if (!_recording)
                   SegmentedButton<bool>(
+                    // Em fonte grande o ✓ do selecionado roubava
+                    // a largura do rótulo.
+                    showSelectedIcon:
+                        MediaQuery.textScalerOf(context).scale(1) <= 1.6,
                     segments: [
                       ButtonSegment(
                         value: false,
                         icon: const Icon(Icons.photo_camera_outlined),
-                        label: Text(tr('Foto')),
+                        label: Text(
+                          tr('Foto'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       ButtonSegment(
                         value: true,
                         icon: const Icon(Icons.videocam_outlined),
-                        label: Text(tr('Vídeo')),
+                        label: Text(
+                          tr('Vídeo'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                     selected: {_videoMode},

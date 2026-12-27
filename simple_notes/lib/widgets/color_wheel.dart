@@ -185,10 +185,12 @@ class _ColorWheelState extends State<ColorWheel> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                colorToHex(_color),
-                key: const Key('color_wheel_hex'),
-                style: Theme.of(context).textTheme.titleMedium,
+              Flexible(
+                child: Text(
+                  colorToHex(_color),
+                  key: const Key('color_wheel_hex'),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
             ],
           ),
@@ -325,10 +327,21 @@ class _ColorWheelDialogState extends State<_ColorWheelDialog> {
     final isLandscape = size.width > size.height && size.width >= 560;
     // Na horizontal a roda encolhe pra caber inteira (disco +
     // brilho + amostra) abaixo do cabeçalho padrão, sem cortar a
-    // parte de baixo nem precisar rolar.
+    // parte de baixo nem precisar rolar. A reserva acompanha o
+    // cabeçalho e os controles em fonte grande; na vertical o teto
+    // é a largura do diálogo em tela estreita.
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final reserve = standardFormHeaderHeight(
+          context,
+          hasActions: true,
+          titleText: widget.title,
+        ) +
+        28 +
+        (scale > 1 ? (scale - 1) * 60 : 0) +
+        89;
     final wheelSize = isLandscape
-        ? (size.height - 170).clamp(140.0, 220.0)
-        : 220.0;
+        ? (size.height - reserve).clamp(120.0, 220.0)
+        : (size.width - 96).clamp(140.0, 220.0);
     return LandscapeFormDialog(
       icon: Icons.palette_outlined,
       title: Text(widget.title),

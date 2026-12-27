@@ -125,7 +125,9 @@ class _BiometricSetupDialogState extends State<_BiometricSetupDialog> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text(_configured ? tr('Concluir') : tr('Ativar biometria')),
+              : WrappingButtonLabel(
+                  _configured ? tr('Concluir') : tr('Ativar biometria'),
+                ),
         ),
       ],
     );

@@ -10,6 +10,7 @@ import '../screens/file_viewer_screen.dart';
 import '../utils/format.dart';
 import 'highlighted_text.dart';
 import '../l10n/translations.dart';
+import 'structured_text.dart' show scaledMaxLines;
 
 /// Coordenação da reprodução inline de áudio: um áudio por vez na
 /// nota inteira. Começar um pausa o anterior, esteja ele no
@@ -202,7 +203,12 @@ class _AudioMessageContentState extends ConsumerState<AudioMessageContent>
           children: [
             Icon(Icons.broken_image_outlined, color: color),
             const SizedBox(width: 8),
-            Text(tr('Arquivo indisponível'), style: TextStyle(color: color)),
+            Flexible(
+              child: Text(
+                tr('Arquivo indisponível'),
+                style: TextStyle(color: color),
+              ),
+            ),
           ],
         ),
       );
@@ -320,7 +326,7 @@ class _AudioMessageContentState extends ConsumerState<AudioMessageContent>
           name,
           TextStyle(color: color, fontWeight: FontWeight.w500),
           widget.highlight,
-          maxLines: widget.notebook ? 1 : 2,
+          maxLines: scaledMaxLines(context, widget.notebook ? 1 : 2),
           overflow: TextOverflow.ellipsis,
         ),
         if (details.isNotEmpty)
@@ -399,7 +405,10 @@ class AudioWaveform extends StatelessWidget {
           onHorizontalDragUpdate: (details) =>
               seekAt(details.localPosition.dx),
           child: SizedBox(
-            height: 36,
+            // Alvo de toque da faixa: 36 em fonte normal, mais alto
+            // em fonte grande (as barrinhas acompanham a altura).
+            height: 36 *
+                MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4),
             child: CustomPaint(
               painter: _WaveformPainter(
                 bars: bars,

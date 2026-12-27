@@ -573,9 +573,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.isTab,
-        title: _showTimetable
-            ? Text(tr('Quadro de horários'))
-            : Text(tr('Calendário')),
+        title: Text(
+          _showTimetable ? tr('Quadro de horários') : tr('Calendário'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           IconButton(
             tooltip: _showTimetable
@@ -638,7 +640,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
             );
           }
           final occurrences = _occurrencesFor(marks, _selectedDay);
-          final daysOfWeekHeight = 20 * fontScale.clamp(1.0, 2.0);
+          // Até 2,5 (margem acima do máximo do app, 1,5): o
+          // teto 2,0 parava de acompanhar e dom/seg/ter cortava.
+          final daysOfWeekHeight = 20 * fontScale.clamp(1.0, 2.5);
 
           Widget calendar(double rowHeight, {bool sixWeeks = false}) =>
               TableCalendar<CalendarMarkOccurrence>(
@@ -679,16 +683,19 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                   titleTextStyle: TextStyle(fontSize: 16),
                 ),
                 calendarStyle: CalendarStyle(
+                  // O limiar do número menor acompanha a fonte:
+                  // 24 fixo em fonte 2,5 punha número de 14 (35
+                  // na tela) numa linha que não o comporta.
                   defaultTextStyle: TextStyle(
-                    fontSize: rowHeight < 24 ? 11 : 14,
+                    fontSize: rowHeight < 24 * fontScale ? 11 : 14,
                   ),
                   weekendTextStyle: TextStyle(
-                    fontSize: rowHeight < 24 ? 11 : 14,
+                    fontSize: rowHeight < 24 * fontScale ? 11 : 14,
                   ),
                   outsideTextStyle: TextStyle(
-                    fontSize: rowHeight < 24 ? 11 : 14,
+                    fontSize: rowHeight < 24 * fontScale ? 11 : 14,
                   ),
-                  markerSize: rowHeight < 24 ? 4 : 6,
+                  markerSize: rowHeight < 24 * fontScale ? 4 : 6,
                   markerDecoration: BoxDecoration(
                     color: scheme.primary,
                     shape: BoxShape.circle,
@@ -713,17 +720,44 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
               );
 
           if (!isLandscape) {
-            return Column(
-              children: [
-                calendar(52 * fontScale.clamp(1.0, 1.25)),
-                const Divider(height: 1),
-                Expanded(
-                  child: _DayMarkList(
-                    occurrences: occurrences,
-                    onTap: _showDetails,
-                  ),
-                ),
-              ],
+            final rowHeight = 52 * fontScale.clamp(1.0, 1.25);
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                // Fonte máxima + altura curta (tela dividida): o
+                // mês inteiro + lista mínima não cabem; rola a
+                // tela toda em vez de estourar a coluna.
+                final calendarHeight =
+                    56 + daysOfWeekHeight + 6 * rowHeight + 1;
+                if (constraints.maxHeight < calendarHeight + 160) {
+                  return SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        calendar(rowHeight),
+                        const Divider(height: 1),
+                        SizedBox(
+                          height: 320,
+                          child: _DayMarkList(
+                            occurrences: occurrences,
+                            onTap: _showDetails,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return Column(
+                  children: [
+                    calendar(rowHeight),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: _DayMarkList(
+                        occurrences: occurrences,
+                        onTap: _showDetails,
+                      ),
+                    ),
+                  ],
+                );
+              },
             );
           }
 
@@ -733,72 +767,101 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
           return LayoutBuilder(
             builder: (context, constraints) {
               // Cabeçalho compacto do mês (~56) + dias da semana + 6 semanas.
+              // A linha nunca fica menor que o número do dia na
+              // fonte do usuário (11 * escala + respiro): com
+              // fonte grande/altura curta o mês rola no painel
+              // direito em vez de cortar os números.
+              final desiredRow = 52.0 * fontScale.clamp(1.0, 1.25);
+              final rawMinRow = 11 * fontScale * 1.4 + 8;
+              final minRow = rawMinRow < desiredRow
+                  ? rawMinRow
+                  : desiredRow;
               final rowHeight =
                   ((constraints.maxHeight - 56 - daysOfWeekHeight) / 6)
-                      .clamp(8.0, 52.0 * fontScale.clamp(1.0, 1.25));
+                      .clamp(minRow, desiredRow);
               // Com o teclado aberto atrás do formulário, a altura
               // pode cair para ~118: o painel esquerdo achata o
-              // título e o botão para não estourar.
+              // título e o botão e rola, para não estourar.
               final compactPanel = constraints.maxHeight < 200;
+              final panelTitle = Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  compactPanel ? 6 : 12,
+                  16,
+                  compactPanel ? 0 : 4,
+                ),
+                child: Text(
+                  MaterialLocalizations.of(
+                    context,
+                  ).formatMediumDate(_selectedDay),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: compactPanel
+                      ? Theme.of(context).textTheme.titleSmall
+                      : Theme.of(context).textTheme.titleMedium,
+                ),
+              );
+              final panelButton = Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  compactPanel ? 4 : 8,
+                  16,
+                  compactPanel ? 8 : 12,
+                ),
+                child: FilledButton.icon(
+                  onPressed: _createStandalone,
+                  style: compactPanel
+                      ? FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(36),
+                          visualDensity: VisualDensity.compact,
+                        )
+                      : null,
+                  icon: const Icon(Icons.add),
+                  label: Text(tr('Nova marcação')),
+                ),
+              );
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
                     flex: 5,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            16,
-                            compactPanel ? 6 : 12,
-                            16,
-                            compactPanel ? 0 : 4,
+                    child: compactPanel
+                        ? SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment:
+                                  CrossAxisAlignment.stretch,
+                              children: [
+                                panelTitle,
+                                SizedBox(
+                                  height: 120,
+                                  child: _DayMarkList(
+                                    occurrences: occurrences,
+                                    onTap: _showDetails,
+                                  ),
+                                ),
+                                panelButton,
+                              ],
+                            ),
+                          )
+                        : Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.stretch,
+                            children: [
+                              panelTitle,
+                              Expanded(
+                                child: _DayMarkList(
+                                  occurrences: occurrences,
+                                  onTap: _showDetails,
+                                ),
+                              ),
+                              panelButton,
+                            ],
                           ),
-                          child: Text(
-                            MaterialLocalizations.of(
-                              context,
-                            ).formatMediumDate(_selectedDay),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: compactPanel
-                                ? Theme.of(context).textTheme.titleSmall
-                                : Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                        Expanded(
-                          child: _DayMarkList(
-                            occurrences: occurrences,
-                            onTap: _showDetails,
-                          ),
-                        ),
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            16,
-                            compactPanel ? 4 : 8,
-                            16,
-                            compactPanel ? 8 : 12,
-                          ),
-                          child: FilledButton.icon(
-                            onPressed: _createStandalone,
-                            style: compactPanel
-                                ? FilledButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(36),
-                                    visualDensity: VisualDensity.compact,
-                                  )
-                                : null,
-                            icon: const Icon(Icons.add),
-                            label: Text(tr('Nova marcação')),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                   const VerticalDivider(width: 1),
                   Expanded(
                     flex: 6,
-                    child: Align(
-                      alignment: Alignment.topCenter,
+                    child: SingleChildScrollView(
                       child: calendar(rowHeight, sixWeeks: true),
                     ),
                   ),
