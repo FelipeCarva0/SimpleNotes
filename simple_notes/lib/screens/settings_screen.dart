@@ -6,6 +6,7 @@ import '../repositories/settings_repository.dart';
 import '../theme/app_theme.dart';
 import '../widgets/color_wheel.dart';
 import 'calendar_settings_screen.dart';
+import 'permissions_screen.dart';
 import 'terms_about_screens.dart';
 import '../l10n/translations.dart';
 import '../widgets/landscape_form_dialog.dart';
@@ -342,6 +343,18 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const CalendarSettingsScreen()),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.admin_panel_settings_outlined),
+            title: Text(tr('Gerenciar permissões')),
+            subtitle: Text(
+              tr('Ver o que está ativo e ativar ou desativar'),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const PermissionsScreen()),
             ),
           ),
           const Divider(),

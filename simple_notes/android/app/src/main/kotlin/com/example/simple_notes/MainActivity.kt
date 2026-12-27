@@ -1,6 +1,10 @@
 package com.example.simple_notes
 
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -13,8 +17,11 @@ import android.os.StatFs
 import android.app.Activity
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -35,6 +42,11 @@ class MainActivity : FlutterFragmentActivity() {
     private var saveChannel: MethodChannel? = null
     private var pendingSavePick: MethodChannel.Result? = null
     private val saveWriteCancelled = AtomicBoolean(false)
+
+    // Pedido de permissão de runtime aguardando o diálogo do
+    // sistema: respondido em onRequestPermissionsResult com o mapa
+    // de estados já atualizado.
+    private var pendingPermissionResult: MethodChannel.Result? = null
 
     // Seletor de destino do backup (SAF) pela Activity Result API:
     // startActivityForResult/onActivityResult são depreciados no
@@ -441,6 +453,188 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         saveChannel = save
+
+        // Gerenciar permissões (Configurações): estado de todas as
+        // permissões declaradas no AndroidManifest, pedido pelo
+        // diálogo do sistema e abertura das configurações do
+        // sistema. Sem dependência nova. Contrato completo em
+        // permissions_service.dart.
+        val permissions = MethodChannel(messenger, "simple_notes/permissions")
+        permissions.setMethodCallHandler { call, result ->
+            when (call.method) {
+                // Só lê: abrir a tela não pede permissão nenhuma.
+                "status" -> result.success(permissionsStatus())
+                "request" -> {
+                    val permission =
+                        runtimePermissionFor(call.argument<String>("key"))
+                    // Normal, especial, que não se aplica neste
+                    // aparelho ou já ativa: nada a pedir, devolve o
+                    // estado atual.
+                    if (permission == null ||
+                        ContextCompat.checkSelfPermission(
+                            this,
+                            permission,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(permissionsStatus())
+                    } else if (pendingPermissionResult != null) {
+                        result.error(
+                            "busy",
+                            "pedido de permissão já aberto",
+                            null,
+                        )
+                    } else {
+                        pendingPermissionResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(permission),
+                            PERMISSIONS_REQUEST_CODE,
+                        )
+                    }
+                }
+                "openAppSettings" -> result.success(openAppSettings())
+                "openExactAlarmSettings" ->
+                    result.success(openExactAlarmSettings())
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Permissões (canal simple_notes/permissions)
+    //
+    // Estados textuais devolvidos ao Dart, por chave:
+    // "granted" (ativa), "denied" (negada) e "notApplicable" (não se
+    // aplica neste aparelho). Só entram as permissões declaradas no
+    // AndroidManifest — nada inventado:
+    // - camera/microphone: runtime (CAMERA/RECORD_AUDIO);
+    // - notifications: runtime só da API 33; abaixo, ativa (não
+    //   existia a permissão);
+    // - exactAlarm: especial da API 31 (canScheduleExactAlarms);
+    //   abaixo, ativa;
+    // - storage: runtime só até a API 32 (maxSdkVersion do
+    //   manifesto); acima, notApplicable;
+    // - boot/vibrate: normais, concedidas na instalação
+    //   (checkSelfPermission confirma);
+    // - biometric: normal da API 28; abaixo, notApplicable (a
+    //   permissão nem existia e o check devolveria "negada").
+    // ------------------------------------------------------------------
+
+    @Suppress("DEPRECATION") // READ_EXTERNAL_STORAGE (até a API 32)
+    private fun permissionsStatus(): Map<String, String> {
+        fun runtime(permission: String): String =
+            if (ContextCompat.checkSelfPermission(this, permission) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                "granted"
+            } else {
+                "denied"
+            }
+
+        val notifications = if (Build.VERSION.SDK_INT >= 33) {
+            runtime(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            "granted"
+        }
+        val exactAlarm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val alarmManager =
+                getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (alarmManager?.canScheduleExactAlarms() == true) {
+                "granted"
+            } else {
+                "denied"
+            }
+        } else {
+            "granted"
+        }
+        val storage = if (Build.VERSION.SDK_INT <= 32) {
+            runtime(Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else {
+            "notApplicable"
+        }
+        val biometric = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runtime(Manifest.permission.USE_BIOMETRIC)
+        } else {
+            "notApplicable"
+        }
+        return mapOf(
+            "camera" to runtime(Manifest.permission.CAMERA),
+            "microphone" to runtime(Manifest.permission.RECORD_AUDIO),
+            "notifications" to notifications,
+            "exactAlarm" to exactAlarm,
+            "biometric" to biometric,
+            "storage" to storage,
+            "boot" to runtime(Manifest.permission.RECEIVE_BOOT_COMPLETED),
+            "vibrate" to runtime(Manifest.permission.VIBRATE),
+        )
+    }
+
+    /// Permissão de runtime pedível pela chave, ou null quando não
+    /// há diálogo para ela neste aparelho (normal, especial ou não
+    /// aplicável).
+    @Suppress("DEPRECATION") // READ_EXTERNAL_STORAGE (até a API 32)
+    private fun runtimePermissionFor(key: String?): String? = when (key) {
+        "camera" -> Manifest.permission.CAMERA
+        "microphone" -> Manifest.permission.RECORD_AUDIO
+        "notifications" -> if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.POST_NOTIFICATIONS
+        } else {
+            null
+        }
+        "storage" -> if (Build.VERSION.SDK_INT <= 32) {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        } else {
+            null
+        }
+        else -> null
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
+        // Super primeiro: plugins que também pedem permissão
+        // (câmera, gravador, notificações) continuam recebendo o
+        // resultado deles.
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != PERMISSIONS_REQUEST_CODE) return
+        val pending = pendingPermissionResult ?: return
+        pendingPermissionResult = null
+        pending.success(permissionsStatus())
+    }
+
+    /// Página da aplicação nas configurações do sistema: é lá que
+    /// se desativa uma permissão ativa (o Android não deixa a
+    /// aplicação revogar a própria permissão).
+    private fun openAppSettings(): Boolean = try {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+        startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    /// Tela do sistema dos alarmes exatos (API 31+), onde a
+    /// permissão especial liga e desliga; sem ela, cai para a
+    /// página da aplicação.
+    private fun openExactAlarmSettings(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    .apply {
+                        data = Uri.fromParts("package", packageName, null)
+                    }
+                startActivity(intent)
+                return true
+            } catch (_: Exception) {
+                // Sem a tela própria neste aparelho: página geral.
+            }
+        }
+        return openAppSettings()
     }
 
     private class SaveCancelledException : Exception()
@@ -529,6 +723,9 @@ class MainActivity : FlutterFragmentActivity() {
         // serem cortadas pela primeira amostra além do fim.
         // Espelha trimReorderMargin em media_edit_logic.dart.
         const val TRIM_REORDER_MARGIN_US = 2_000_000L
+
+        // Pedido de permissão da tela "Gerenciar permissões".
+        const val PERMISSIONS_REQUEST_CODE = 7311
     }
 
     // App já aberto (launchMode singleTask).

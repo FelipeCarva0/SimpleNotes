@@ -1635,7 +1635,8 @@ metade exata, "Tudo" com mínimo de toque), acima da área segura
 inferior na vertical. Paleta do lápis sem roxo: branco no lugar,
 com contorno. Borracha é um botão só: tocar de novo alterna
 "Só a parte"/"Tudo", com ícone e rótulo do modo atual. Caixa de
-texto acompanha o conteúdo (quebra em 480 sem largura definida). Dois dedos movem/dão zoom em
+texto na folha acompanha o conteúdo (quebra em 480 sem largura
+definida); no formulário, o campo ocupa a largura útil inteira. Dois dedos movem/dão zoom em
 qualquer ferramenta (traço em curso descartado). Botão OK libera seleção.
 Galeria (Android Photo Picker): `useAndroidPhotoPicker = true` em `main.dart` + deps diretas
 `image_picker_android`/`image_picker_platform_interface` (seleção
@@ -1836,6 +1837,18 @@ visualizador deixa de ser só leitura p/ foto/vídeo; ZIP qualquer vira nota)
   visualização); desenhar/cortar ampliado acerta o ponto, segundo
   dedo descarta traço/arrasto, vídeo ampliado navega com um dedo e
   toque curto pausa/retoma.
+
+- Quadro de horários e permissões (2026-12-27, RF39): ícone no
+  calendário alterna para tabela semanal seg–dom de rotina fixa
+  (padrão 06–22 de 2 em 2 h, início/fim/intervalo ajustáveis e
+  persistidos em JSON nas preferências, fora do banco e do backup
+  de nota); item do quadro não aparece no calendário nem notifica;
+  marcação do calendário aparece como lembrete só de leitura na
+  semana exibida (navegável), toque abre detalhes. Configurações
+  ganha "Gerenciar permissões": as 8 permissões do manifesto com
+  estado real por canal nativo `simple_notes/permissions`, ativar
+  pelo sistema, desativar nas configurações do sistema com atalho
+  e estado atualizado ao voltar; sem dependência nova.
 
 Pendências reais (2026-12-27): analyze/test limpos e provas no aparelho
 das frentes acima (inclusive backup grande salvar+restaurar e reteste do

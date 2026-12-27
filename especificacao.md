@@ -878,8 +878,9 @@ A Folha é uma **Anotação dentro da nota** (`MessageType.folha`,
 - Em nota protegida não há faixa de aviso no editor; o rascunho
   continua só em memória (invariante 67).
 - **Caixas de texto** posicionáveis (mover, redimensionar, editar,
-  remover), com tamanho de fonte e cor. O campo de edição nasce
-  pequeno e acompanha o texto digitado; na folha, a caixa ocupa só
+  remover), com tamanho de fonte e cor. No formulário, o campo
+  ocupa toda a largura útil, com o mesmo respiro dos dois lados, e
+  a altura acompanha as linhas (rola a partir de 5); na folha, a caixa ocupa só
   o conteúdo e quebra linha em 480 unidades quando não há largura
   definida pela alça (largura definida continua valendo). Paleta
   predefinida do lápis: preto, vermelho, azul, verde, âmbar e
@@ -1417,6 +1418,33 @@ na recusa.
   preservadas, com confirmação (contagens/tamanho), pílula por bytes,
   cancelamento pelo próprio ⋮ e rollback se falhar/cancelar. ZIP sem
   nota de origem ("Abrir com") não oferece a opção.
+
+### RF39 (novo em 8.0) — Quadro de horários e gerenciar permissões
+- **Quadro de horários**: ícone no cabeçalho do calendário alterna
+  calendário ↔ quadro. Tabela de rotina semanal fixa, segunda a
+  domingo, linhas de horário ajustáveis (início, fim e intervalo
+  persistidos; padrão 06:00–22:00 de 2 em 2 horas). Tocar numa
+  célula vazia cria item (título, dia, início/fim, cor); tocar no
+  item edita/exclui, em formulário padrão. Item do quadro **não**
+  aparece no calendário e não gera notificação. Marcações do
+  calendário **aparecem** no quadro como lembrete só de leitura no
+  dia correspondente da semana exibida (navegável anterior/hoje/
+  próxima; recorrência expandida; sem horário e fora da faixa em
+  faixas próprias no topo da coluna); tocar abre os detalhes da
+  marcação como no calendário, sem revelar nota protegida. Quadro é
+  global do aparelho (JSON em preferências, sem migração de banco) e
+  **não** entra no backup de nota, que é por nota.
+- **Gerenciar permissões** (Configurações): lista todas as
+  permissões declaradas no manifesto (câmera, microfone,
+  notificações, alarmes exatos, biometria, arquivos no Android 12
+  ou anterior, iniciar com o aparelho, vibrar) com para que serve e
+  estado real (ativa/negada/não se aplica). Ativar pede pelo fluxo
+  do sistema; desativar é nas configurações do sistema (o Android
+  não deixa a aplicação revogar a própria permissão), com atalho
+  direto e estado atualizado ao voltar. Permissões normais são
+  sempre ativas; alarmes exatos têm tela própria do sistema. Abrir
+  a tela não pede permissão nenhuma. Canal nativo próprio, sem
+  dependência nova.
 
 ---
 

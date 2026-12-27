@@ -81,6 +81,7 @@ SELEÇÃO, ENCAMINHAR, COMPARTILHAR, RECEBER
 
 CALENDÁRIO E LEMBRETES
 - Tela do calendário e detalhes da marcação: lib/screens/calendar_screen.dart (CalendarScreen).
+- Quadro de horários (tabela semanal, itens, ajuste de horários, lembretes do calendário): lib/screens/timetable_view.dart (TimetableView); modelo/persistência em lib/calendar/timetable.dart (TimetableItem, TimetableConfig, TimetableStore); alternância em calendar_screen.dart; título da marcação em lib/widgets/calendar_mark_title.dart (CalendarMarkTitle).
 - Criar/editar marcação: lib/screens/calendar_mark_editor.dart (showCalendarMarkEditor).
 - Configurações do calendário: lib/screens/calendar_settings_screen.dart (CalendarSettingsScreen).
 - Modelo: lib/calendar/calendar_mark.dart (CalendarMark, CalendarMarkDraft, MarkReminder, CalendarMarkOccurrence, RecurrenceType).
@@ -123,6 +124,7 @@ BANCO, MODELOS, REPOSITÓRIOS E PROVIDERS
 
 CONFIGURAÇÕES, TEMA, ESTILOS E IDIOMAS
 - Tela de configurações: lib/screens/settings_screen.dart (SettingsScreen, _CustomStyleSection).
+- Gerenciar permissões: lib/screens/permissions_screen.dart (PermissionsScreen); estado/pedido em lib/services/permissions_service.dart (PermissionsService) e canal simple_notes/permissions no MainActivity.kt.
 - Termos de uso e Sobre: lib/screens/terms_about_screens.dart (TermsOfUseScreen, AboutScreen).
 - Estilos, paletas e tema claro/escuro: lib/theme/app_theme.dart (AppTheme); enums e estilo personalizado em settings_repository.dart (AppStyle, CustomStyle, CustomStyleElement, AppThemeMode, ConversationViewMode, ConversationSort, ConversationListMode).
 - Roda de cores: lib/widgets/color_wheel.dart (ColorWheel, showColorWheelDialog); usos em settings_screen.dart, tag_editor_dialog.dart e folha_editor_screen.dart.

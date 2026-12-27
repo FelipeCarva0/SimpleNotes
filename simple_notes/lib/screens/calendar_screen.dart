@@ -5,8 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:table_calendar/table_calendar.dart';
 
 import '../calendar/calendar_mark.dart';
-import '../calendar/mark_preview.dart';
 import '../calendar/recurrence.dart';
+import '../calendar/timetable.dart' show timetableWeekStart;
 import '../models/conversation.dart';
 import '../models/message.dart';
 import '../providers/conversation_providers.dart';
@@ -15,6 +15,8 @@ import '../security/unlock_flow.dart';
 import 'calendar_mark_editor.dart';
 import 'chat_screen.dart';
 import 'calendar_settings_screen.dart';
+import 'timetable_view.dart';
+import '../widgets/calendar_mark_title.dart';
 import '../widgets/app_state_view.dart';
 import '../widgets/message_content_view.dart';
 import '../l10n/translations.dart';
@@ -165,6 +167,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
   DateTime _focusedDay = CalendarMark.dateOnly(DateTime.now());
   DateTime _selectedDay = CalendarMark.dateOnly(DateTime.now());
   bool _initialMarkOpened = false;
+
+  /// Quadro de horários no lugar do calendário (mesma tela,
+  /// ícone no AppBar alterna).
+  bool _showTimetable = false;
 
   @override
   void initState() {
@@ -324,6 +330,58 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     } catch (error) {
       debugPrint(tr('Erro ao abrir marcação: $error'));
       if (mounted) _showSnack(tr('Não foi possível abrir a marcação.'));
+    }
+  }
+
+  /// Quadro de horários: marcação arrastada dentro da mesma data
+  /// muda de horário como quiser — linha atribui o horário dela,
+  /// faixa "Sem horário" tira o horário ([timeMinutes] null),
+  /// valendo com horário, sem horário ou fora da faixa. É a mesma
+  /// marcação (o calendário reflete); recorrente muda só esta
+  /// ocorrência (exceção na série), sem tocar nas outras.
+  /// Lembretes existentes acompanham pelo reagendamento que já
+  /// escuta mudanças no banco.
+  Future<bool> _assignMarkTime(
+    CalendarMarkOccurrence occurrence,
+    int? timeMinutes,
+  ) async {
+    final repository = ref.read(calendarRepositoryProvider);
+    try {
+      final mark = await repository.byId(occurrence.mark.id);
+      if (mark == null) return false;
+      final reminders = await repository.remindersFor(mark.id);
+      await repository.editOccurrence(
+        markId: mark.id,
+        occurrence: occurrence.date,
+        scope: mark.isRecurring
+            ? OccurrenceChangeScope.thisOccurrence
+            : OccurrenceChangeScope.all,
+        draft: CalendarMarkDraft(
+          title: mark.title,
+          description: mark.description,
+          date: mark.isRecurring ? occurrence.date : mark.date,
+          timeMinutes: timeMinutes,
+          conversationId: mark.conversationId,
+          messageId: mark.messageId,
+          recurrenceType: mark.recurrenceType,
+          recurrenceInterval: mark.recurrenceInterval,
+          recurrenceDays: mark.recurrenceDays,
+          recurrenceUntil: mark.recurrenceUntil,
+          recurrenceCount: mark.recurrenceCount,
+          exceptions: mark.exceptions,
+        ),
+        reminderOffsets: reminders
+            .map((reminder) => reminder.offsetMinutes)
+            .toList(),
+      );
+      if (mounted) _showSnack(tr('Marcação atualizada.'));
+      return true;
+    } catch (error) {
+      debugPrint(tr('Erro ao definir horário da marcação: $error'));
+      if (mounted) {
+        _showSnack(tr('Não foi possível editar a marcação.'));
+      }
+      return false;
     }
   }
 
@@ -515,8 +573,22 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.isTab,
-        title: Text(tr('Calendário')),
+        title: _showTimetable
+            ? Text(tr('Quadro de horários'))
+            : Text(tr('Calendário')),
         actions: [
+          IconButton(
+            tooltip: _showTimetable
+                ? tr('Calendário')
+                : tr('Quadro de horários'),
+            icon: Icon(
+              _showTimetable
+                  ? Icons.calendar_month
+                  : Icons.view_week_outlined,
+            ),
+            onPressed: () =>
+                setState(() => _showTimetable = !_showTimetable),
+          ),
           IconButton(
             tooltip: tr('Configurações de lembretes'),
             icon: const Icon(Icons.settings_outlined),
@@ -528,8 +600,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         ],
       ),
       // Na horizontal o botão entra no painel esquerdo, para não
-      // cobrir marcações nem o calendário.
-      floatingActionButton: isLandscape
+      // cobrir marcações nem o calendário. No quadro de horários
+      // ele some: item novo nasce tocando numa célula vazia (a
+      // dica fica no topo do quadro).
+      floatingActionButton: isLandscape || _showTimetable
           ? null
           : FloatingActionButton.extended(
               heroTag: null,
@@ -555,6 +629,14 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         },
         data: (marks) {
           _openInitialMarkIfRequested(marks);
+          if (_showTimetable) {
+            return TimetableView(
+              marks: marks,
+              onMarkTap: _showDetails,
+              onMarkAssignTime: _assignMarkTime,
+              initialWeekStart: timetableWeekStart(_selectedDay),
+            );
+          }
           final occurrences = _occurrencesFor(marks, _selectedDay);
           final daysOfWeekHeight = 20 * fontScale.clamp(1.0, 2.0);
 
@@ -786,7 +868,7 @@ class _DayMarkList extends ConsumerWidget {
           leading: Icon(
             mark.isRecurring ? Icons.repeat : Icons.event_note_outlined,
           ),
-          title: _CalendarMarkTitle(mark: mark),
+          title: CalendarMarkTitle(mark: mark),
           subtitle: mark.conversationId == null
               ? subtitle == null || subtitle.isEmpty
                     ? null
@@ -808,77 +890,6 @@ class _DayMarkList extends ConsumerWidget {
       },
     );
   }
-}
-
-class _CalendarMarkTitle extends ConsumerStatefulWidget {
-  final CalendarMark mark;
-
-  const _CalendarMarkTitle({required this.mark});
-
-  @override
-  ConsumerState<_CalendarMarkTitle> createState() =>
-      _CalendarMarkTitleState();
-}
-
-class _CalendarMarkTitleState extends ConsumerState<_CalendarMarkTitle> {
-  late Future<String> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = _loadTitle();
-  }
-
-  @override
-  void didUpdateWidget(_CalendarMarkTitle oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.mark.id != widget.mark.id ||
-        oldWidget.mark.conversationId != widget.mark.conversationId ||
-        oldWidget.mark.messageId != widget.mark.messageId ||
-        oldWidget.mark.title != widget.mark.title) {
-      _future = _loadTitle();
-    }
-  }
-
-  Future<String> _loadTitle() async {
-    final mark = widget.mark;
-    final conversationId = mark.conversationId;
-    final messageId = mark.messageId;
-    // Título dado pelo usuário na marcação vale sempre, tenha ela
-    // vindo da nota ou sido criada no calendário.
-    final customTitle = mark.title?.trim();
-    if (customTitle != null && customTitle.isNotEmpty) return customTitle;
-    if (conversationId == null || messageId == null) {
-      return tr('Marcação');
-    }
-
-    final repository = ref.read(conversationRepositoryProvider);
-    final conversation = await repository.getById(conversationId);
-    if (conversation == null) return tr('Anotação indisponível');
-    if (conversation.protegidoPorSenha &&
-        !repository.isUnlocked(conversation.id)) {
-      return tr('Conteúdo protegido');
-    }
-
-    final messages = await repository.getMessagesByIds([messageId]);
-    if (messages.isEmpty) return tr('Anotação indisponível');
-    return calendarMessageTitle(messages.first);
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<String>(
-    future: _future,
-    builder: (context, snapshot) {
-      final title = snapshot.hasError
-          ? tr('Anotação indisponível')
-          : snapshot.data ?? tr('Carregando anotação...');
-      return Text(
-        truncateCalendarPreview(title),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      );
-    },
-  );
 }
 
 class _ConversationLabel extends ConsumerStatefulWidget {
