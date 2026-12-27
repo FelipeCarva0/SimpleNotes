@@ -14,6 +14,7 @@ import android.app.Activity
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.activity.result.contract.ActivityResultContracts
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -34,6 +35,42 @@ class MainActivity : FlutterFragmentActivity() {
     private var saveChannel: MethodChannel? = null
     private var pendingSavePick: MethodChannel.Result? = null
     private val saveWriteCancelled = AtomicBoolean(false)
+
+    // Seletor de destino do backup (SAF) pela Activity Result API:
+    // startActivityForResult/onActivityResult são depreciados no
+    // ComponentActivity e geravam warning no build. Registro como
+    // inicializador de propriedade = antes de STARTED, como a API
+    // exige. O comportamento é o mesmo do fluxo antigo.
+    private val savePickLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val pending = pendingSavePick ?: return@registerForActivityResult
+        pendingSavePick = null
+        val data = result.data
+        val uri = if (result.resultCode == Activity.RESULT_OK) {
+            data?.data
+        } else {
+            null
+        }
+        if (uri == null) {
+            // Cancelou o seletor: nada foi gerado ainda.
+            pending.success(null)
+            return@registerForActivityResult
+        }
+        // Permissão persistente quando o provedor oferece: a
+        // gravação acontece depois de gerar o ZIP, que pode demorar.
+        try {
+            val flags = (data?.flags ?: 0) and
+                (Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            if (flags != 0) {
+                contentResolver.takePersistableUriPermission(uri, flags)
+            }
+        } catch (_: Exception) {
+            // Sem permissão persistente a concessão da sessão basta.
+        }
+        pending.success(uri.toString())
+    }
 
     // Gravação do backup no destino escolhido (SAF) em executor
     // próprio de prioridade BACKGROUND, pelo mesmo motivo da cópia
@@ -319,7 +356,7 @@ class MainActivity : FlutterFragmentActivity() {
                             )
                         }
                         try {
-                            startActivityForResult(intent, SAVE_PICK_REQUEST)
+                            savePickLauncher.launch(intent)
                         } catch (e: Exception) {
                             pendingSavePick = null
                             result.error(
@@ -406,36 +443,6 @@ class MainActivity : FlutterFragmentActivity() {
         saveChannel = save
     }
 
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?,
-    ) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != SAVE_PICK_REQUEST) return
-        val pending = pendingSavePick ?: return
-        pendingSavePick = null
-        val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
-        if (uri == null) {
-            // Cancelou o seletor: nada foi gerado ainda.
-            pending.success(null)
-            return
-        }
-        // Permissão persistente quando o provedor oferece: a
-        // gravação acontece depois de gerar o ZIP, que pode demorar.
-        try {
-            val flags = (data?.flags ?: 0) and
-                (Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            if (flags != 0) {
-                contentResolver.takePersistableUriPermission(uri, flags)
-            }
-        } catch (_: Exception) {
-            // Sem permissão persistente a concessão da sessão basta.
-        }
-        pending.success(uri.toString())
-    }
-
     private class SaveCancelledException : Exception()
 
     /// Copia [source] para o documento [uri] em streaming, com
@@ -517,8 +524,6 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private companion object {
-        const val SAVE_PICK_REQUEST = 4711
-
         // Varredura depois do fim do trecho, para amostras em ordem
         // de decodificação (B-frames) com PTS dentro do trecho não
         // serem cortadas pela primeira amostra além do fim.

@@ -1,347 +1,144 @@
-REGRAS DE LEITURA
-1. Comece identificando a funcionalidade e leia apenas os arquivos indicados abaixo.
-2. Antes de editar, leia o arquivo-alvo e seus imports/chamadas diretas. Siga dependências somente se a mudança exigir.
-3. Não leia chat_screen.dart inteiro por padrão: é o arquivo central e extenso. Use busca por método/símbolo e leia apenas o trecho relevante.
-4. Não leia app_database.g.dart: é gerado. Não o edite.
-5. Não procure utilitários de diff de texto no código atual; o antigo
-   `line_diff_engine.dart` foi removido na Sprint 11.
-6. Se a alteração envolver contrato público, procure também os chamadores e implementações desse contrato.
-7. Só amplie a leitura quando faltar contexto para entender fluxo, estado, persistência, segurança ou efeitos colaterais.
-8. Preserve os invariantes da seção final. Se alterar schema, confira migrations e gere novamente os arquivos Drift.
+BÚSSOLA — onde cada comportamento está no código (app em simple_notes/).
 
-MAPA POR TIPO DE ALTERAÇÃO
+ENTRADA E NAVEGAÇÃO
+- Inicialização: lib/main.dart (main).
+- App, tema/idioma aplicados, gates montados: lib/app.dart (EnveloNotesApp).
+- Abas e barra principal: lib/screens/main_shell.dart (MainShell).
+- Estados vazios/carregando/erro: lib/widgets/app_state_view.dart (AppStateView).
+- Diálogo de texto genérico: lib/widgets/text_input_dialog.dart (showTextInputDialog).
 
-CONVERSAS (criar, listar, renomear, excluir, busca por título)
-- lib/screens/home_screen.dart
-- lib/repositories/conversation_repository.dart
-- lib/providers/conversation_providers.dart
-- lib/database/tables.dart e lib/database/app_database.dart somente se mudar dados/schema.
-- Pin ("Fixar/Desafixar" no menu da nota; fixadas sempre no topo, com
-  ícone), ordenação global (atividade, título A–Z, criação) e modos de
-  exibição da lista (lista, grade, detalhes) em home_screen.dart.
-- "Sem título": "+" cria a nota com `tituloAutomatico = true`; o
-  descarte de vazias é `discardIfEmptyAutoTitled`/`discardAllEmptyAutoTitled`
-  em conversation_repository.dart, chamado pela Home e por
-  `lib/widgets/lost_capture_gate.dart` na abertura.
+NOTAS: LISTA (HOME)
+- Lista, criar, renomear, excluir, fixar, ordenar, modos de exibição, busca por título, menu ⋮: lib/screens/home_screen.dart (HomeScreen).
+- Descarte de nota vazia de título automático: lib/repositories/conversation_repository.dart (discardIfEmptyAutoTitled, discardAllEmptyAutoTitled); chamada na abertura em lib/widgets/lost_capture_gate.dart.
+- Dados da lista: lib/providers/conversation_providers.dart (conversationsStreamProvider, conversationSummariesProvider).
 
-MENU DA TELA PRINCIPAL (dois níveis)
-- O `⋮` da Home abre um bottom sheet em dois níveis: raiz só com
-  "Ordenar" e "Exibir"; tocar numa delas mostra as opções do nível, cada
-  uma com ícone próprio e marcação (check) na opção atual.
-- Arquivo: lib/screens/home_screen.dart (menu em dois níveis e ordenação/
-  modos); preferências globais em lib/repositories/settings_repository.dart.
-- Toda opção de escolha do app leva ícone + texto (ver INVARIANTES).
+NOTA ABERTA E ANOTAÇÕES
+- Tela da nota, compositor, envio, seleção, reordenação, menus: lib/screens/chat_screen.dart (ChatScreen, _Composer, _send).
+- Linha da anotação e escolha do modo de exibição: lib/widgets/chat_message_row.dart (ChatMessageRow); resolução em lib/utils/conversation_view.dart (resolveConversationView).
+- Balão (modo Padrão): lib/widgets/message_bubble.dart (MessageBubble).
+- Linha (modo Caderno): lib/widgets/notebook_entry.dart (NotebookEntry).
+- Áudio na anotação: lib/widgets/audio_message_player.dart (AudioMessageContent, AudioWaveform).
+- Detalhes da anotação: lib/widgets/message_details_sheet.dart (showMessageDetailsSheet).
+- Edição de texto no lugar: lib/widgets/inline_text_editor.dart (InlineTextEditor); acionamento em chat_screen.dart (_editMessage); gravação em conversation_repository.dart (updateMessageContent).
+- Checklist e tabela: lib/widgets/structured_text.dart (isChecklistText, isTableText, checklistItems, tableRows, showChecklistEditorDialog, showTableEditorDialog); criação/edição em chat_screen.dart.
+- Rascunho de edição de anotação persistido: lib/services/edit_draft_store.dart (EditDraftStore, AnnotationEditDraft, AnnotationEditKind); carga/retomada em chat_screen.dart (_loadAnnotationDrafts, _persistAnnotationDraft, _resumePendingDraft).
+- Excluir anotação/anotações: conversation_repository.dart (deleteMessage, deleteMessagesMany); acionamento em chat_screen.dart.
+- Renomear anexo: chat_screen.dart (_renameAttachment); conversation_repository.dart (renameAttachment).
+- Mostrar/ocultar nome da mídia: escolha por nota em chat_screen.dart (_chooseHideMediaNames); global em lib/repositories/settings_repository.dart (AppSettings.hideMediaNames); resolução em lib/utils/conversation_view.dart (resolveHideMediaNames); exibição em message_bubble.dart e notebook_entry.dart.
+- Modo de exibição por nota: chat_screen.dart (_chooseViewMode).
 
-CHAT, COMPOSIÇÃO E ENVIO DE TEXTO
-- lib/screens/chat_screen.dart (métodos de rascunho/envio relevantes)
-- lib/repositories/conversation_repository.dart
-- lib/providers/conversation_providers.dart
-- lib/database/tables.dart somente se mudar persistência.
+ENVELOPES
+- Criar, abrir, enviar seleção, mover, retirar, transferir, esvaziar: lib/screens/chat_screen.dart (_createEnvelope, _sendSelectionToEnvelope, _transferEnvelopeContents, _emptyEnvelope).
+- Mover no banco: conversation_repository.dart (moveToEnvelope, moveToEnvelopeEnd, EnvelopeLocation).
+- Seletor de destino: lib/widgets/envelope_picker_sheet.dart (showEnvelopePickerSheet, showEnvelopeSendSheet).
+- Ciclo e subárvore: lib/utils/envelope_tree.dart (wouldCreateCycle, collectEnvelopeSubtree).
 
-ANEXOS: SELEÇÃO, CAPTURA, IMPORTAÇÃO E ENVIO
-- lib/screens/chat_screen.dart ( _onAttachPressed, _sendPicked, _sendPickedMany )
-- lib/services/attachment_service.dart
-- lib/widgets/attachment_picker_sheet.dart ou audio_recorder_dialog.dart, conforme a interface
-- lib/repositories/conversation_repository.dart
-- lib/storage/media_storage.dart
-- lib/repositories/new_message.dart para inserção em lote.
+ANEXOS: ENTRADA NA NOTA
+- Botão de anexo e envio do escolhido: chat_screen.dart (_onAttachPressed, _sendPicked, _sendPickedMany).
+- Folha de opções de anexo: lib/widgets/attachment_picker_sheet.dart (showAttachmentPickerSheet, AttachmentAction).
+- Escolher foto/vídeo/áudio/documento, criar documento de texto, gravar áudio, captura pendente/perdida: lib/services/attachment_service.dart (AttachmentService, PickedAttachment, PendingCapture).
+- Criar documento (nome/extensão): lib/widgets/create_document_dialog.dart (showCreateDocumentDialog, CreateDocumentRequest).
+- Gravar áudio (interface): lib/widgets/audio_recorder_dialog.dart (showAudioRecorderDialog).
+- Câmera interna (foto/vídeo, flash, trocar câmera, foco ao tocar, prévia/confirmar): lib/screens/camera_capture_screen.dart (CameraCaptureScreen, CameraCaptureResult).
+- Inserção em lote no banco: conversation_repository.dart (appendMessages); item novo em lib/repositories/new_message.dart (NewMessage).
+- Arquivos físicos da mídia: lib/storage/media_storage.dart (MediaStorage, StoredMedia).
+- Miniatura de vídeo: lib/media/video_thumbnail_service.dart (VideoThumbnailService.ensure).
 
-VISUALIZAÇÃO / ABERTURA DE ANEXOS (Sprint 9/10)
-- lib/screens/file_viewer_screen.dart          # inclui ExternalViewerScreen (Sprint 10)
-- lib/widgets/file_viewers.dart
-- lib/utils/file_kind.dart
-- lib/widgets/message_bubble.dart e/ou lib/widgets/message_details_sheet.dart para pontos de entrada.
-- lib/storage/media_storage.dart e lib/security/app_lock_shield.dart se mexer em resolução/abertura protegida.
-- lib/services/open_with_receiver.dart e lib/widgets/open_with_gate.dart somente se mudar o fluxo "Abrir com" (Sprint 10).
-- Renderização das mensagens: `lib/widgets/chat_message_row.dart` (modo
-  Padrão) e `lib/widgets/notebook_entry.dart` (modo Caderno); resolução do
-  modo em `lib/utils/conversation_view.dart`.
-- Folha NÃO abre no visualizador: o toque abre o editor; ver FOLHA
-  (Sprints 23–25).
-
-MENSAGENS: EDITAR, EXCLUIR, RENOMEAR OU SUBSTITUIR ARQUIVO
-- Edição de texto é INLINE no balão/linha — não há tela cheia nem diálogo;
-  a antiga `MessageEditorScreen` foi REMOVIDA. Ver EDIÇÃO INLINE DE MENSAGEM.
-- lib/screens/chat_screen.dart (ação acionada; _editMessage)
-- lib/widgets/message_bubble.dart ou message_details_sheet.dart se mudar interação.
-- lib/repositories/conversation_repository.dart
-- lib/storage/media_storage.dart para operações físicas de arquivo.
-
-EDIÇÃO INLINE DE MENSAGEM
-- `lib/widgets/inline_text_editor.dart` (`InlineTextEditor`): o balão vira
-  campo editável no lugar, com Salvar/Cancelar ali mesmo; salvar persiste
-  via `updateMessageContent` no repositório. Usado em
-  `lib/widgets/message_bubble.dart` (Padrão) e `lib/widgets/notebook_entry.dart`
-  (Caderno), via `lib/widgets/chat_message_row.dart`.
-- Sem desfazer/refazer, sem listas de formatação e sem rascunho automático:
-  sair da edição sem salvar descarta o texto digitado, sem perguntar.
-  (O compositor mantém `UndoHistoryController` e listas em texto puro —
-  `lib/utils/text_lists.dart` — mas isso NÃO existe na edição inline.)
+VISUALIZADORES DE ARQUIVO E MÍDIA
+- Tela do visualizador, páginas de mídia (swipe), foco/tela cheia, menu ⋮ da mídia, Mostrar na nota: lib/screens/file_viewer_screen.dart (FileViewerScreen, showInNoteSignal; retorno em chat_screen.dart, _onShowInNote).
+- Arquivo externo ("Abrir com"): file_viewer_screen.dart (ExternalViewerScreen).
+- Renderizadores: lib/widgets/file_viewers.dart — ImageViewer, SvgViewer, MediaViewer (vídeo/áudio), PdfFileViewer, TextFileViewer, MarkdownFileViewer, CsvFileViewer, XlsxFileViewer, DocxFileViewer, EpubFileViewer, PptxFileViewer, HtmlFileViewer, ZipFileViewer, UnsupportedView.
+- Classificação do arquivo em tipo de visualizador: lib/utils/file_kind.dart (FileKind, fileKindOf).
+- Ações do menu da mídia por tipo: lib/media/media_edit_logic.dart (MediaMenuAction, mediaMenuActions, indexAfterDelete).
+- Editar imagem (girar, espelhar, recortar, desenhar): lib/screens/image_editor_screen.dart (ImageEditorScreen); geometria do recorte/rotação em media_edit_logic.dart (clampCropRect, dragCropRect, cropHandleAt, rotatedSize).
+- Editar vídeo (recorte início/fim): lib/screens/video_trim_screen.dart (VideoTrimScreen); chamada nativa em lib/services/video_trim_service.dart (VideoTrimService); plano de recorte em media_edit_logic.dart (trimPlan).
+- Troca do arquivo editado no banco: conversation_repository.dart (updateAttachmentContent, updateAttachmentFile).
+- Prévias após edição no mesmo caminho: lib/media/media_cache.dart (invalidateMediaFile, mediaFileVersion, VersionedFileImage, MediaFileImage).
+- Links clicáveis em texto: lib/widgets/highlighted_text.dart (LinkifiedRichText, TextLinkRange).
+- Editor de arquivo de texto: lib/screens/file_editor_screen.dart (FileEditorScreen); codificação em lib/utils/text_encoding.dart; rascunho em lib/services/edit_draft_store.dart (EditDraftStore.save).
 
 TAGS
-- lib/screens/tags_screen.dart ou lib/screens/chat_screen.dart, conforme o ponto de uso
-- lib/widgets/tag_picker_sheet.dart, tag_picker_many_sheet.dart, tag_editor_dialog.dart
-- lib/widgets/tag_chip.dart e tag_ribbon.dart se mudar apresentação
-- lib/repositories/tag_repository.dart
-- lib/providers/tag_providers.dart
-- lib/repositories/conversation_repository.dart para associar tag à mensagem.
+- Tela de tags: lib/screens/tags_screen.dart (TagsScreen).
+- Criar/editar tag: lib/widgets/tag_editor_dialog.dart (showCreateTagDialog, showEditTagDialog).
+- Atribuir tag a uma anotação / a várias: lib/widgets/tag_picker_sheet.dart (showTagPickerSheet), lib/widgets/tag_picker_many_sheet.dart (showTagPickerManySheet).
+- Apresentação: lib/widgets/tag_chip.dart (TagChip), lib/widgets/tag_ribbon.dart (TagRibbon), lib/utils/tag_colors.dart.
+- Dados: lib/repositories/tag_repository.dart (TagRepository); lib/providers/tag_providers.dart.
 
-EDIÇÃO DE ARQUIVOS E BACKUP (Sprints 11/12)
-- `lib/screens/file_editor_screen.dart` e `lib/utils/text_encoding.dart`
-  implementam edição textual, preservação BOM/line endings e limites de
-  segurança; `lib/services/edit_draft_store.dart` gerencia rascunhos.
-- `lib/repositories/conversation_repository.dart` e
-  `lib/storage/media_storage.dart` salvam bytes de anexo atomicamente.
-- `lib/backup/backup_manifest.dart` define formato/validação/remapeamento;
-  `lib/services/backup_service.dart` exporta/restaura ZIP com progresso.
-- O schema atual é v7; migração v6→v7 está em
-  `lib/database/app_database.dart` (fixadaEm, modoVisualizacao,
-  ocultarNomesMidia, tituloAutomatico). Backup formato 4 (Sprint 21):
-  acrescenta modoVisualizacao e ocultarNomesMidia; restauração aceita
-  formatos 1–4; fixadaEm NÃO entra no backup.
+BUSCA
+- Busca dentro da nota e por palavra: lib/screens/chat_screen.dart; lib/search/word_search_session.dart (WordSearchSession).
+- Tela de resultados e ações em lote: lib/screens/search_results_screen.dart (SearchResultsScreen).
+- Opções e filtros: lib/widgets/search_options_sheet.dart (showSearchOptionsSheet, showSearchFilterSheet); lib/search/message_filter.dart (MessageFilter), lib/search/message_search.dart (SearchHit).
+- Normalização e destaque: lib/utils/text_normalize.dart; lib/widgets/highlighted_text.dart (SearchHighlight).
 
-ENVELOPES (Sprint 13)
-- `MessageType.envelope` é uma mensagem sem anexo; o nome fica em
-  `conteudoTexto` e usa a rotina de cifragem das mensagens de texto.
-- `envelopeId == null` identifica a raiz; consultas paginadas e contagens da
-  ChatScreen filtram pelo contêiner atual.
-- `lib/utils/envelope_tree.dart` contém `wouldCreateCycle` e a coleta pura da
-  subárvore; operações futuras de movimentação devem validar ciclos.
-- `deleteMessage`/`deleteMessagesMany` expandem a subárvore via CTE recursiva
-  e apagam os arquivos físicos e rascunhos de edição.
-- Backup v2 inclui `envelopeId`, restaura pais antes dos filhos e mantém
-  compatibilidade com v1.
-- Busca e lista de resultados cobrem toda a nota; playlist do visualizador
-  fica restrita ao contêiner do anexo.
-- Arquivos centrais: `lib/screens/chat_screen.dart`,
-  `lib/repositories/conversation_repository.dart`,
-  `lib/widgets/message_bubble.dart`, `lib/screens/search_results_screen.dart`.
+SELEÇÃO, ENCAMINHAR, COMPARTILHAR, RECEBER
+- Seleção múltipla e ações em lote: chat_screen.dart, search_results_screen.dart.
+- Escolher nota de destino: lib/screens/destination_picker_screen.dart (DestinationPickerScreen, ForwardOptions).
+- Encaminhar no banco: conversation_repository.dart (forwardMessages, ForwardResult).
+- Compartilhar para fora: lib/services/share_service.dart (ShareService, PreparedShare).
+- Receber compartilhamento de outro app: lib/services/share_receiver.dart (ShareReceiver, SharedPayload); fluxo na tela em lib/widgets/share_receiver_gate.dart (ShareReceiverGate).
+- "Abrir com" de outro app: lib/services/open_with_receiver.dart (OpenWithReceiver, OpenedFile); fluxo na tela em lib/widgets/open_with_gate.dart (OpenWithGate).
+- Captura perdida e limpeza na abertura: lib/widgets/lost_capture_gate.dart (LostCaptureGate).
 
-ENVELOPES (Sprint 14)
-- `moveToEnvelope` movimenta em lotes de até 500, valida ciclos e preserva
-  posição/metadados; ao retornar à raiz, resolve colisões de posição.
-- `moveToEnvelopeEnd` coloca os itens depois do último item do contêiner.
-- O seletor `lib/widgets/envelope_picker_sheet.dart` exibe árvore pesquisável,
-  exclui destinos que causariam ciclos e permite criar envelope raiz.
-- Seleção oferece "Enviar para envelope…" (entrada única; a folha pergunta
-  Mover/Copiar, padrão Mover — Mover exclui envelope atual e selecionados
-  com subárvores, Copiar aceita qualquer um, inclusive o atual), duplicar,
-  retirar, transferir e esvaziar; mover/retirar/transferir/esvaziar
-  permitem desfazer em memória. "Adicionar como cópia…" e "Substituir
-  arquivo" foram removidos; "Transferir conteúdo…" não pergunta Mover/Copiar.
-- Folha: cor de fundo do papel (`backgroundColor` opcional no manifest, só
-  não-branco, formato v1), espessura por slider 1–24 (borracha proporcional),
-  pan/zoom com dois dedos em qualquer ferramenta, OK libera a seleção.
-- Galeria via Android Photo Picker (`useAndroidPhotoPicker = true` em
-  `main.dart`, seleção múltipla, deps diretas do image_picker).
-- Padrões de instalação nova: tema sistema, estilo Padrão, paleta 0
-  #6750A4, AMOLED off, fonte 100%, vista Padrão, mídia em miniatura ON,
-  ocultar nomes de mídia ON, Home por atividade, lembrete 09:00.
-- Arrastar para a zona central de um envelope move um item ou a seleção; as
-  bordas continuam reservadas à reordenação.
-- Cópia/duplicação aceita mensagens de texto e anexos, preservando data/tag e
-  criando arquivo físico independente. Envelopes selecionados são ignorados;
-  cópia recursiva de subárvore não faz parte desta implementação.
-- Encaminhar/compartilhar envelopes continua bloqueado; encaminhar subárvores
-  está pendente para evolução futura.
+CALENDÁRIO E LEMBRETES
+- Tela do calendário e detalhes da marcação: lib/screens/calendar_screen.dart (CalendarScreen).
+- Criar/editar marcação: lib/screens/calendar_mark_editor.dart (showCalendarMarkEditor).
+- Configurações do calendário: lib/screens/calendar_settings_screen.dart (CalendarSettingsScreen).
+- Modelo: lib/calendar/calendar_mark.dart (CalendarMark, CalendarMarkDraft, MarkReminder, CalendarMarkOccurrence, RecurrenceType).
+- Recorrência: lib/calendar/recurrence.dart (occurrencesBetween).
+- Prévia da anotação marcada: lib/calendar/mark_preview.dart; conteúdo exibido em lib/widgets/message_content_view.dart (MessageContentView).
+- Dados: lib/repositories/calendar_repository.dart (CalendarRepository); providers em conversation_providers.dart (calendarRepositoryProvider, calendarMarksProvider).
+- Agendamento de notificações: lib/services/notification_scheduler.dart (NotificationScheduler); lib/providers/notification_providers.dart.
+- Toque na notificação: lib/widgets/calendar_notification_gate.dart (CalendarNotificationGate).
 
-CALENDÁRIO E LEMBRETES (Sprints 15/16)
-- Schema v7: CalendarMarks e MarkReminders; marcações ligadas seguem a
-  nota/mensagem por FK com exclusão em cascata.
-- `lib/calendar/mark_preview.dart` monta a prévia textual/arquivo em uma linha;
-  pin visual da mensagem está em `lib/widgets/message_bubble.dart`.
-- O pop-up de detalhes da marcação usa `lib/widgets/message_content_view.dart`
-  (`MessageContentView`, Sprint 22): texto rolável, imagem com zoom, vídeo,
-  áudio, documento, envelope e folha (miniatura + abrir no editor).
-- Telas: `calendar_screen.dart`, `calendar_mark_editor.dart`,
-  `calendar_settings_screen.dart`; gate de notificação em
-  `lib/widgets/calendar_notification_gate.dart`.
-- CalendarRepository valida vínculos e redige título/descrição de marcações
-  vinculadas a notas protegidas; prévias só são lidas após desbloqueio.
-- Backup v3 inclui marcações e lembretes vinculados às notas, remapeando
-  IDs na restauração; marcações avulsas ficam fora do backup de nota.
-- Recorrência diária/semanal/mensal/anual usa ocorrências por data, com clamp
-  de fim do mês/ano, término por data ou contagem e exceções.
-- O agendador usa horário local, janela móvel de 90 dias e prioriza até 400
-  alarmes próximos; lembretes sem hora usam 09:00 configurável.
-- Notificações de notas protegidas são genéricas e privadas; o toque abre
-  a marcação e solicita desbloqueio antes de exibir conteúdo.
-- O agendador observa alterações/restaurações e reagenda ao retomar o app;
-  após mais de 90 dias sem abrir o app, a janela só se estende na próxima
-  abertura. Android usa permissão de notificações, boot receiver e fallback
-  para alarme inexato; o app não declara INTERNET.
+FOLHA
+- Editor: lib/screens/folha_editor_screen.dart (FolhaEditorScreen).
+- Modelo do documento e histórico: lib/folha/folha_document.dart (FolhaDocument, FolhaElement, FolhaHistory).
+- Rascunho: lib/folha/folha_draft_store.dart (FolhaDraftStore).
+- Miniatura e moldura: lib/folha/folha_thumbnail.dart (FolhaThumbnail, FolhaPaperFrame).
+- Exibição na nota: message_bubble.dart, notebook_entry.dart; detalhes em message_details_sheet.dart.
 
-FOLHA (Sprints 23–25)
-- `MessageType.folha` (último do enum). O arquivo `.folha` é um ZIP com
-  `manifest.json` (traços, textos, imagens) e `images/`; caminho relativo,
-  salvo via `MediaStorage` e criado por `appendMessages`; sobrescrita atômica.
-- Modelo: `lib/folha/folha_document.dart` (documento, elementos, histórico
-  de desfazer/refazer); rascunho em `lib/folha/folha_draft_store.dart`
-  (em nota protegida, só em memória — invariante 67).
-- Editor: `lib/screens/folha_editor_screen.dart` (canvas infinito,
-  caneta/borracha/texto/imagem, Mover para pan/zoom; borracha com modos
-  "Só a parte" e "Tudo"); miniatura em `lib/folha/folha_thumbnail.dart`
-  (`ensureFolhaThumbnail`, `FolhaThumbnail`, `FolhaPaperFrame`).
-- Balão com miniatura em moldura de papel (retrato, selo "Folha") e linha
-  compacta no Caderno: `lib/widgets/message_bubble.dart`,
-  `lib/widgets/notebook_entry.dart`. Tipo em `lib/utils/file_kind.dart`;
-  detalhes em `lib/widgets/message_details_sheet.dart`.
-- Encaminhar cria cópia física independente; compartilhar exporta PNG da
-  área com conteúdo (`lib/services/share_service.dart`). NÃO há colar imagem
-  da área de transferência (plugin `super_clipboard` não aprovado) nem
-  exportação em PDF.
-- Backup: o `.folha` viaja como mídia; a miniatura NÃO viaja (é regenerada).
+BACKUP E ZIP
+- Entradas na Home (exportar, compartilhar/salvar no dispositivo, "Restaurar backup ou criar nota de um ZIP"): lib/screens/home_screen.dart (_importZip e diálogo de destino).
+- Exportar, restaurar, importar ZIP, criar nota de ZIP qualquer: lib/services/backup_service.dart (BackupService.exportConversation, restoreBackup, importZip, createNoteFromZip, BackupDestination, ZipImportOutcome, ZipImportProblem).
+- Formato e validação do manifesto: lib/backup/backup_manifest.dart (validateBackupManifest, remapBackupIds, isSafeEntryName).
+- Plano de pastas/arquivos do ZIP que vira nota: lib/backup/zip_note_plan.dart (ZipNotePlan, ZipNoteNode, ZipEntryDescriptor).
+- Escrita/leitura de ZIP em fluxo: lib/backup/zip_writer.dart (StreamingZipWriter), lib/backup/zip_reader.dart (StreamingZipReader, ZipEntryInfo).
+- Gravação do backup no destino escolhido (SAF): backup_service.dart (pickSaveDestination) e MainActivity.kt (canal simple_notes/save_document).
 
-BUSCA E FILTROS
-- lib/screens/chat_screen.dart para busca dentro da nota
-- lib/screens/search_results_screen.dart para tela de resultados/seleção
-- lib/widgets/search_options_sheet.dart
-- lib/search/message_filter.dart e lib/search/message_search.dart
-- lib/utils/text_normalize.dart e lib/widgets/highlighted_text.dart se mudar normalização/destaque.
+SENHA, BLOQUEIO E BIOMETRIA
+- Definir/trocar senha: lib/widgets/password_setup_dialog.dart, lib/widgets/password_change_dialog.dart.
+- Desbloquear: lib/widgets/unlock_dialog.dart; fluxo em lib/security/unlock_flow.dart (runUnlockFlow, runBiometricSetupFlow, UnlockOutcome).
+- Biometria: lib/security/biometric_unlock.dart (BiometricUnlock), lib/security/biometric_storage_keys.dart, lib/widgets/biometric_setup_dialog.dart, lib/widgets/biometric_unlock_dialog.dart.
+- Cifragem e derivação de chave: lib/security/password_crypto.dart (PasswordCrypto); campos cifrados em conversation_repository.dart.
+- Escudo em operações externas/ciclo de vida: lib/security/app_lock_shield.dart (AppLockShield); lib/providers/security_providers.dart.
+- Bloqueio ao sair do app: lib/widgets/lock_on_background.dart (LockOnBackground).
 
-SELEÇÃO MÚLTIPLA, AÇÕES EM LOTE E REORDENAÇÃO
-- lib/screens/chat_screen.dart (métodos de seleção/reordenação relevantes)
-- lib/screens/search_results_screen.dart para ações em lote na busca
-- widgets específicos da ação (tag_picker_many_sheet.dart etc.)
-- lib/repositories/conversation_repository.dart para operações *Many/reorder.
+BANCO, MODELOS, REPOSITÓRIOS E PROVIDERS
+- Tabelas e tipos: lib/database/tables.dart (Conversations, Messages, Tags, CalendarMarks, MarkReminders, MessageType).
+- Banco, versão de schema e migrações: lib/database/app_database.dart (AppDatabase); gerado em lib/database/app_database.g.dart.
+- Modelos: lib/models/conversation.dart (Conversation, ConversationSummary), lib/models/message.dart (Message), lib/models/tag.dart (Tag).
+- Notas e anotações: lib/repositories/conversation_repository.dart (ConversationRepository).
+- Preferências: lib/repositories/settings_repository.dart (AppSettings, SettingsRepository); lib/providers/settings_provider.dart (settingsProvider).
+- Providers gerais: lib/providers/conversation_providers.dart (appDatabaseProvider, mediaStorageProvider, conversationRepositoryProvider, attachmentServiceProvider, backupServiceProvider, messagesStreamProvider).
 
-ENCAMINHAR MENSAGENS
-- lib/screens/chat_screen.dart
-- lib/screens/destination_picker_screen.dart
-- lib/repositories/conversation_repository.dart (forwardMessages)
-- lib/repositories/new_message.dart
-- lib/storage/media_storage.dart e lib/repositories/tag_repository.dart se mudar cópia de mídia/tags.
+CONFIGURAÇÕES, TEMA, ESTILOS E IDIOMAS
+- Tela de configurações: lib/screens/settings_screen.dart (SettingsScreen, _CustomStyleSection).
+- Termos de uso e Sobre: lib/screens/terms_about_screens.dart (TermsOfUseScreen, AboutScreen).
+- Estilos, paletas e tema claro/escuro: lib/theme/app_theme.dart (AppTheme); enums e estilo personalizado em settings_repository.dart (AppStyle, CustomStyle, CustomStyleElement, AppThemeMode, ConversationViewMode, ConversationSort, ConversationListMode).
+- Roda de cores: lib/widgets/color_wheel.dart (ColorWheel, showColorWheelDialog); usos em settings_screen.dart, tag_editor_dialog.dart e folha_editor_screen.dart.
+- Idiomas (pt/en/es/fr): lib/l10n/app_strings.dart (AppStrings), lib/l10n/translations.dart (tr, inglês), lib/l10n/translations_es.dart, lib/l10n/translations_fr.dart; escolha em settings_screen.dart e settings_repository.dart (AppLanguage).
 
-COMPARTILHAR / RECEBER ARQUIVOS DE OUTROS APPS (Sprint 7 / Sprint 10)
-- lib/services/share_service.dart para compartilhamento de saída
-- lib/services/share_receiver.dart para leitura do payload recebido (canal arquivo/share_in)
-- lib/services/open_with_receiver.dart para "Abrir com" (canal arquivo/open_with)
-- lib/widgets/share_receiver_gate.dart para fluxo de entrada (fila, sem descarte em paused)
-- lib/widgets/open_with_gate.dart para ACTION_VIEW -> ExternalViewerScreen
-- lib/widgets/lost_capture_gate.dart para limpeza/recuperação na inicialização
-- lib/screens/file_viewer_screen.dart (ExternalViewerScreen)
-- lib/screens/destination_picker_screen.dart e lib/repositories/conversation_repository.dart para persistência.
-- android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt para canais nativos, onNewIntent e copyOne (Sprint 10).
-- android/app/src/main/AndroidManifest.xml e arquivos Gradle somente se mudar integração Android.
-- `android:enableOnBackInvokedCallback="true"` habilita o callback preditivo;
-  preservar os fluxos `PopScope` de Home, chat, busca e editor.
-- Java e Kotlin usam target JVM 17; o override de validação permissiva e a
-  exceção antiga de `receive_sharing_intent` foram removidos na Sprint 17.
+AVISOS, CARREGAMENTO E HORIZONTAL
+- Avisos no topo: lib/widgets/top_notices.dart (TopScaffoldMessenger, TopNoticeRouteObserver).
+- Pílula de carregamento de operações pesadas e aviso imediato: lib/widgets/background_loading.dart (BackgroundLoading, BackgroundLoadingTask, BackgroundLoadingOverlay); montagem em lib/app.dart.
+- Formulários/diálogos no horizontal: lib/widgets/landscape_form_dialog.dart (LandscapeFormDialog, StandardDialog, LandscapeFieldPair, landscapeFormAppBar).
+- Adaptações ao horizontal nas telas: home_screen.dart, chat_screen.dart, calendar_screen.dart, main_shell.dart, file_viewer_screen.dart, settings_screen.dart, tags_screen.dart, search_results_screen.dart, destination_picker_screen.dart, file_editor_screen.dart, folha_editor_screen.dart, image_editor_screen.dart, video_trim_screen.dart, calendar_mark_editor.dart, calendar_settings_screen.dart.
 
-SENHA, CRIPTOGRAFIA E BLOQUEIO
-- lib/widgets/unlock_dialog.dart, password_setup_dialog.dart ou password_change_dialog.dart conforme a ação
-- lib/screens/home_screen.dart para fluxo de proteção na Home
-- lib/repositories/conversation_repository.dart para operações de proteção e campos cifrados
-- lib/security/password_crypto.dart para algoritmo/derivação
-- lib/security/app_lock_shield.dart e lib/providers/security_providers.dart para escudo de operações externas
-- lib/widgets/lock_on_background.dart e lib/screens/chat_screen.dart para ciclo de vida/bloqueio.
-- android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt se mexer em local_auth (DEVE estender FlutterFragmentActivity).
-- Não abrir todos esses arquivos se a mudança estiver claramente restrita a uma camada.
+UTILITÁRIOS
+- Datas e tamanhos: lib/utils/format.dart.
+- Listas em texto puro do compositor: lib/utils/text_lists.dart (TextLists, ListContinuationFormatter).
+- Codificação de texto: lib/utils/text_encoding.dart (DecodedText).
 
-BANCO, MODELOS E MIGRAÇÕES
-- lib/database/tables.dart para tabelas/colunas/enums Drift
-- lib/database/app_database.dart para schemaVersion e migrações
-- lib/models/conversation.dart, message.dart ou tag.dart conforme o modelo
-- lib/repositories/conversation_repository.dart ou tag_repository.dart para mapeamento e consultas
-- lib/database/app_database.g.dart é gerado: nunca editar manualmente.
-
-TEMA, FORMATAÇÃO E UTILITÁRIOS
-- lib/theme/app_theme.dart EXISTE e é central: estilos, paletas e CARVOAK;
-  ver ESTILOS, TEMA E RODA DE CORES. lib/app.dart aplica o tema global.
-- lib/utils/format.dart para datas/tamanhos
-- lib/utils/tag_colors.dart para cores de tags
-- lib/utils/text_normalize.dart para normalização textual
-- lib/utils/text_encoding.dart para BOM, line endings e validação UTF-8
-- lib/utils/file_kind.dart para classificação de anexos
-- lib/utils/text_lists.dart para listas em texto puro (compositor)
-- lib/utils/conversation_view.dart para resolução de modo de visualização
-  e ocultar nome de mídia (nota > global > padrão).
-
-ESTILOS, TEMA E RODA DE CORES
-- `AppStyle {padrao, carvoak, personalizado}` em
-  `lib/repositories/settings_repository.dart` (`AppSettings`, persistido em
-  SharedPreferences); Padrão é o default, CARVOAK é opt-in. Escolha do
-  estilo em `lib/screens/settings_screen.dart`.
-- `lib/theme/app_theme.dart`: `AppTheme.light/dark` (paleta + AMOLED),
-  `carvoakLight/carvoakDark` com esquemas explícitos — claro: Branco
-  #FFFFFF, Marrom #432212, Âmbar #E99806, Brasa #F16400; escuro: Carvão
-  #272425, Creme #F8F2ED, Âmbar #F89300, Brasa #F56900. Personalizado usa a
-  cor da roda como seed. Temas escuros são montados DO ZERO a partir do
-  esquema escuro (`_build`); nunca por `copyWith` do tema claro.
-- Roda de cores (`lib/widgets/color_wheel.dart`, só Flutter, sem dependência
-  nova): `showColorWheelDialog` usada no editor de tag
-  (`tag_editor_dialog.dart`), na paleta do tema (`settings_screen.dart`) e
-  na caneta da Folha (`folha_editor_screen.dart`).
-- Modo Caderno e ocultar nome de foto/vídeo/folha: global e por nota
-  (schema v7); resolução em `lib/utils/conversation_view.dart`; renderização
-  em `lib/widgets/chat_message_row.dart` e `lib/widgets/notebook_entry.dart`.
-
-INTEGRAÇÃO ANDROID NATIVA (Sprint 10)
-- android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt
-  # FlutterFragmentActivity (obrigatório p/ local_auth), canais arquivo/share_in
-  # e arquivo/open_with, onNewIntent, copyOne (cópia em thread de fundo).
-- android/app/src/main/AndroidManifest.xml
-  # launchMode="singleTask"; intent-filters SEND/SEND_MULTIPLE e VIEW (Sprint 10);
-  # notificações/boot e callback de back preditivo (Sprints 16/17).
-- android/build.gradle.kts e android/app/build.gradle.kts
-  # Java/Kotlin JVM 17 alinhados; validação de target padrão.
-- android/gradle.properties
-  # Sem kotlin.jvm.target.validation.mode permissivo.
-
-INVARIANTES CRÍTICOS — CONFERIR QUANDO A ÁREA FOR AFETADA
-- Ordem das mensagens é position, não data; watchMessages é cronológico e a UI usa lista invertida.
-- data não muda em edição, renomeação, substituição, tag ou reordenação.
-- Tags: no máximo uma por mensagem, pertencente à mesma nota; excluir tag não exclui mensagens.
-- Caminhos no banco são relativos; resolver arquivos sempre por MediaStorage.resolve.
-- Exclusão de nota respeita FKs e remove a pasta de mídia.
-- Nota protegida: campos de texto/metadados definidos no mapa são cifrados; chave fica somente em memória.
-- Toda escrita em nota protegida deve passar pela rotina de cifragem do repositório.
-- Ao alterar campos cifrados, invalidar plaintext cache.
-- position é esparsa (gaps de 1000); não substituir por ordenação baseada em data.
-- Operações *Many com IN usam blocos de 500.
-- appendMessages é atômico; encaminhamento cria novo ID e cópia física por mensagem.
-- Envelope não é anexo; `envelopeId` define sua árvore e excluir um nó remove
-  todos os descendentes e os arquivos físicos.
-- Ordem dentro de um contêiner desempata `position` por `id`.
-- AppLockShield.isProtecting deve ser respeitado em operações externas/ciclo de vida.
-- Visualizador é somente leitura; abrir app externo via shield.run; áudio/vídeo não tocam em segundo plano.
-- Ao voltar do background, visualizador deve fechar até Home se a nota protegida estiver bloqueada.
-- (Sprint 10) Visualizador resolve via MediaStorage.resolve; EXCEÇÃO: ExternalViewerScreen usa cópia em cache/open_with, nunca no banco.
-- (Sprint 10) cache/open_with/<uuid> apagada ao fechar o visualizador e varrida na abertura.
-- (Sprint 10) cache/share_in/<uuid> apagada no finally de cada fluxo e varrida na abertura, antes do payload inicial.
-- (Sprint 10) ShareReceiverGate nunca fica preso: finally antes de abrir a ChatScreen (sem await); simultâneos vão para a fila; gate NÃO descarta payload em paused.
-- (Sprint 10) Legenda só é descartada se igual ao nome (com/sem extensão) de um dos arquivos.
-- (Sprint 10) dispose() não usa ref (ChatScreen e gates).
-- (Sprint 10) MainActivity DEVE estender FlutterFragmentActivity; cópia de content:// em thread de fundo (copyOne); ExternalViewerScreen não grava Message sintética no banco.
-- (Sprint 20) Fixar, ordenar e trocar o modo de exibição da lista NÃO alteram
-  dados de nota nem `atualizadoEm`.
-- (Sprint 20) A prévia de nota protegida na lista NUNCA decifra conteúdo.
-- (Sprint 20) Nota com título automático, sem mensagens e sem rascunho é
-  descartada; qualquer rascunho, mensagem ou renomeação impede o descarte.
-- (Sprint 19) A home bar (MainShell) existe apenas nas telas raiz das abas;
-  telas empilhadas a cobrem.
-- (Sprint 21) Modo de visualização e ocultar nome de mídia NÃO alteram dados
-  de mensagem; só afetam a renderização. Resolução: nota > global > Padrão.
-- (Sprints 18/23) Em nota protegida, rascunhos de editores (mensagem e
-  folha) NÃO são gravados em disco.
-- (Sprint 23) O arquivo da folha usa caminho relativo, passa por MediaStorage
-  e `appendMessages`, e é substituído de forma atômica.
-- (Sprints 19–25) Preferências (tema, fonte, ordenação, modos) são locais;
-  nenhuma abre conexão de rede.
-- (Sprint 25) A folha segue o mesmo padrão de ocultar nome de foto/vídeo:
-  some no balão e no Caderno quando ocultar nomes de mídia está ativo.
-- (Sprint 25) A miniatura da folha atualiza após edição e salvamento: a
-  escrita evicta a miniatura e o tamanho do arquivo invalida o cache.
-- (Sprints 19–25) Temas escuros são montados do zero a partir do esquema
-  escuro; montar por `copyWith` do tema claro herdava texto escuro e
-  camuflava textos no fundo escuro.
-- Edição inline de mensagem NÃO tem desfazer/refazer nem rascunho automático;
-  sair sem salvar descarta o texto, sem perguntar.
-- (Sprint 24) Colar imagem da área de transferência na Folha NÃO está
-  implementado (plugin `super_clipboard` não aprovado); Folha compartilha
-  PNG, nunca PDF.
-- Todo item de escolha/opção do app tem ícone + texto (menus, diálogos,
-  seletores, configurações).
-
-REGRA FINAL
-Não abra o projeto inteiro “por garantia”. Use este mapa como índice inicial, confirme os nomes reais no código e leia arquivos adicionais apenas quando uma referência, dependência ou teste tornar isso necessário.
+ANDROID NATIVO
+- android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt (MainActivity): canais arquivo/share_in, arquivo/open_with, simple_notes/storage, simple_notes/video_trim (recorte de vídeo), simple_notes/save_document (salvar backup via SAF), onNewIntent, cópia de arquivos recebidos.
+- android/app/src/main/AndroidManifest.xml: intents de compartilhamento/"Abrir com", notificações e permissões.

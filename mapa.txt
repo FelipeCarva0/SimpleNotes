@@ -1,7 +1,11 @@
 ================================================================================
-MAPA DO PROJETO — ARQUIVO (pasta: simple_notes) — Flutter
-Spec: v7.0 | Schema Drift: v7 | Estado: Sprints 20–25 e melhorias implementadas;
-validação (flutter analyze/test) e smoke manual pendentes no Windows
+MAPA DO PROJETO — ENVELO NOTES (pasta: simple_notes) — Flutter
+Spec: v7.0 | Schema Drift: v7 | Backup: formato 4 | Versão: 1.0.0+1
+Estado: Sprints 18–25, melhorias e frentes pós-Sprint 26 (2026-12-14 a
+2026-12-27, seção 11) implementadas; validação (flutter analyze/test),
+prova de backup grande e smoke manual pendentes na máquina/aparelho de
+Felipe. Nome definitivo Envelo Notes (2026-12-14); pacote, diretório e
+applicationId continuam simple_notes / com.example.simple_notes.
 ================================================================================
 Objetivo deste arquivo: referência rápida para localizar onde alterar sem reler
 o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
@@ -9,10 +13,13 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 --------------------------------------------------------------------------------
 0. RESUMO DA APLICAÇÃO
 --------------------------------------------------------------------------------
-- App de chat-consigo-mesmo (offline) para arquivar texto e mídia.
-- Entidades: Nota (Conversations), Mensagem (Messages), Tag (Tags),
+- App de notas consigo mesmo (offline) para arquivar texto e mídia.
+  Interface em 4 idiomas (Sistema/PT/EN/ES/FR, `lib/l10n/`); vocabulário
+  nota/anotação na interface e nestes documentos (nomes no código —
+  Conversations/Messages/ChatScreen — não mudaram).
+- Entidades: Nota (Conversations), Anotação (Messages), Tag (Tags),
   CalendarMark e MarkReminder.
-- Mensagem: tipo {texto, imagem, video, audio, documento, envelope, folha};
+- Anotação: tipo {texto, imagem, video, audio, documento, envelope, folha};
   `envelopeId` aponta para o envelope pai; no máx. 1 Tag;
   `data` só dia (sem hora), imutável por edição; `position` define a ordem
   (esparsa — gaps de 1000). Folha (índice 6 do enum) é um arquivo `.folha`
@@ -27,17 +34,23 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   background ativo (LockOnBackground).
 - Stack: Riverpod 2.x, drift/SQLite, path_provider, image_picker, file_picker,
   record, video_thumbnail, open_filex, scrollable_positioned_list, mime, uuid,
-  cryptography (Sprint 5), share_plus 12.0.2 (Sprint 7), video_player e pdfrx
+  cryptography (Sprint 5), share_plus (Sprint 7), video_player e pdfrx
   (Sprint 9), flutter_markdown_plus, flutter_highlight, flutter_svg (Sprint 9),
   local_auth (Sprint 10 — via FlutterFragmentActivity), archive 4.1.0
-  (Sprint 12 — backup ZIP), table_calendar, flutter_local_notifications,
+  (Sprint 12 — backup ZIP; escrita/leitura de ZIP grande hoje é fluxo
+  próprio, seção 11), table_calendar, flutter_local_notifications,
   timezone (Sprints 15/16), shared_preferences (Sprint 19 — configurações),
-  intl.
+  intl, flutter_localizations, url_launcher (2026-12-16 — links externos;
+  já era transitiva), camera ^0.11.0 (2026-12-20 — câmera interna).
   REMOVIDO na Sprint 10: receive_sharing_intent 1.8.0 (substituído por
   MethodChannels nativos).
-- Locale fixo pt_BR. Tema Material3 com estilos (Sprint 19 + melhorias):
-  Padrão (seed indigo/paletas), CARVOAK e Personalizado (cor da roda);
-  claro/escuro/sistema + preto AMOLED. Ver seção 10 (Folha) e `app_theme.dart`.
+- Idioma: Sistema (segue o aparelho) ou PT/EN/ES/FR fixo, na interface
+  inteira (`AppLanguage`, `lib/l10n/`; padrão = Sistema). Tema Material3
+  com estilos (Sprint 19 + melhorias + 2026-12-14): Padrão (paletas de cor
+  SÓ neste estilo), CARVOAK e Personalizado (cor por elemento — fundo,
+  texto, botão, balão, destaque — pela roda de cores, estilos salvos com
+  nome, um ativo por vez); claro/escuro/sistema + preto AMOLED. Ver
+  `app_theme.dart` e `settings_repository.dart`.
 - Arquivos binários em <docs>/media/<conversationId>/<uuid>.<ext>;
   thumbs de vídeo em <docs>/media_thumbs/<uuid>.jpg; BD: <docs>/arquivo.sqlite.
   Folhas (.folha) vivem em media/ como mídia; suas miniaturas em media_thumbs/.
@@ -45,7 +58,9 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   <docs>/share_tmp/<uuid>/ — apagados no finally e varridos na abertura.
 - Sprint 9: visualizador interno (RF13) para imagem, SVG, vídeo, áudio, PDF,
   Markdown, CSV, texto e código; swipe entre mídias da nota; fallback
-  para app externo via OpenFilex.
+  para app externo via OpenFilex. Expandido em 2026-12-15 (XLSX/DOCX/EPUB/
+  PPTX/ZIP/HTML + busca interna) e 2026-12-26/27 (menu da mídia + edição);
+  ver seção 11.
 - Sprint 10: recebimento via MethodChannels nativos (`arquivo/share_in` e
   `arquivo/open_with`). Temporários de ENTRADA em <cache>/share_in/<uuid>/ e
   de "Abrir com" em <cache>/open_with/<uuid>/ — apagados no fluxo e varridos
@@ -53,26 +68,29 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 - Sprint 12: backup/restauração de uma nota em ZIP (formato 4 desde a
   Sprint 21, schema v7, com marcações/lembretes vinculados). Temporários em
   <docs>/share_tmp/ e <cache>/restore_tmp/<uuid>/; varredura na abertura.
-  Restaura formatos 1–3; `fixadaEm` não entra no backup.
+  Restaura formatos 1–3; `fixadaEm` não entra no backup. Desde 2026-12-26/27:
+  compartilhar OU salvar no dispositivo (SAF), opção única de
+  restaurar/criar nota de ZIP e ZIP em fluxo próprio p/ arquivo gigante
+  (seção 11).
 - Sprints 13/14: envelopes aninhados, operações de movimentação, cópia,
   duplicação e exclusão de subárvore.
 - Sprints 15/16: calendário, recorrência e lembretes locais; notificações
   protegidas genéricas. O release continua sem INTERNET.
 - Sprint 17: Spec v6.0, mapa e bússola consolidados; JVM 17 alinhado e
   callback preditivo de retorno habilitado.
-- Sprint 18: editor de mensagem em tela cheia com desfazer/refazer e listas
+- Sprint 18: editor de anotação em tela cheia com desfazer/refazer e listas
   em texto puro (`utils/text_lists.dart`); contagem de seleção na AppBar.
   (A tela cheia foi depois substituída pela edição inline — ver Melhorias.)
 - Sprint 19: `MainShell` com home bar (Calendário · Notas · Eu) e tela Eu
   (Configurações) com `SettingsRepository` + `settingsProvider`
   (tema, paleta, AMOLED, fonte, padrões de visualização).
 - Sprint 20: schema v7 (pin, ordenação, modos de lista, "Sem título" com
-  descarte + varredura na abertura, prévia da última mensagem na Home).
+  descarte + varredura na abertura, prévia da última anotação na Home).
 - Sprint 21: Modo Caderno, ocultar nome de foto/vídeo/folha (global e por
   nota), backup formato 4; item da lista extraído para `ChatMessageRow`
   e `NotebookEntry`.
 - Sprint 22: `MessageContentView` reutilizável no pop-up do calendário
-  (todos os tipos de mensagem, folha incluída a partir da Sprint 25).
+  (todos os tipos de anotação, folha incluída a partir da Sprint 25).
 - Sprints 23–25: Folha — arquivo `.folha` (ZIP: manifest.json + images/),
   editor com desenho/texto/imagens e borracha parcial/total, miniatura,
   encaminhar/compartilhar em PNG (sem PDF), backup como mídia, protegida
@@ -84,6 +102,17 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   em todo item de escolha/opção. Não entregues: colar imagem da área de
   transferência na Folha (plugin super_clipboard não aprovado) e exportação
   de Folha em PDF (compartilha PNG).
+- Pós-Sprint 26 (2026-12-14 a 2026-12-27, detalhe na seção 11): nome
+  Envelo Notes + 4 idiomas + Personalizado por elemento + checklist/tabela
+  na anotação; PDF com marcador/busca/leitura, avisos no topo e
+  visualizadores XLSX/DOCX/EPUB/PPTX/ZIP/HTML; links clicáveis e
+  horizontal; câmera interna, operações pesadas sem teto + pílula de
+  carregamento (+ aviso imediato em arquivo grande); menu da mídia com
+  editar imagem/vídeo, rascunho de edição persistido, Mostrar/Ocultar nome
+  da mídia, backup compartilhar/salvar no dispositivo, opção única
+  restaurar/criar nota de ZIP (ZIP qualquer → nota, pastas = envelopes
+  aninhados), ZIP em fluxo próprio e arquivo gigante interno, com limites
+  técnicos declarados. Schema continua v7; backup continua formato 4.
 
 --------------------------------------------------------------------------------
 1. ESTRUTURA DE DIRETÓRIOS (real)
@@ -92,8 +121,14 @@ lib/
 ├── main.dart
 ├── app.dart
 ├── backup/
-│   └── backup_manifest.dart     # validação do ZIP, compatibilidade e remapeamento
-│                                  #   (formato 4 desde a Sprint 21)
+│   ├── backup_manifest.dart     # validação do ZIP, compatibilidade e remapeamento
+│   │                              #   (formato 4 desde a Sprint 21)
+│   ├── zip_writer.dart          # 2026-12-26/27 — escritor ZIP em fluxo
+│   │                              #   (store, zip64, memória constante)
+│   ├── zip_reader.dart          # 2026-12-26/27 — leitor/extrator ZIP em
+│   │                              #   fluxo (CRC/tamanho conferidos)
+│   └── zip_note_plan.dart       # 2026-12-26/27 — plano ZIP qualquer → nota
+│                                  #   (pastas = envelopes aninhados)
 ├── calendar/
 │   ├── calendar_mark.dart
 │   ├── mark_preview.dart
@@ -111,12 +146,21 @@ lib/
 │   ├── folha_draft_store.dart  # rascunho do editor (disco ou só memória)
 │   └── folha_thumbnail.dart    # FolhaPaperFrame, FolhaThumbnail,
 │                               #   ensure/evictFolhaThumbnail
+├── l10n/                       # 2026-12-14 — 4 idiomas (PT/EN/ES/FR)
+│   ├── app_strings.dart        #   AppStrings, idioma ativo
+│   ├── translations.dart       #   tr(): PT->EN (+ base)
+│   ├── translations_es.dart
+│   └── translations_fr.dart
+├── media/                      # 2026-12-26/27 — edição de mídia
+│   ├── media_edit_logic.dart   #   menu ⋮ da mídia, geometria/limites (puro)
+│   ├── media_cache.dart
+│   └── video_thumbnail_service.dart
 ├── models/
 │   ├── conversation.dart
 │   ├── message.dart
 │   └── tag.dart
 ├── repositories/
-│   ├── conversation_repository.dart   # Nota + Mensagem (texto/anexo/tag/
+│   ├── conversation_repository.dart   # Nota + Anotação (texto/anexo/tag/
 │   │                                  # ordem/paginação/cache/lote/forward)
 │   │                                  # + senha/cripto + pin/resumo/descarte
 │   │                                  #   (Sprint 20)
@@ -125,7 +169,9 @@ lib/
 │   ├── settings_repository.dart       # Sprint 19 — AppSettings
 │   │                                  #   (tema/paleta/AMOLED/fonte/
 │   │                                  #   visualização/ordenação/modos/
-│   │                                  #   estilo CARVOAK/personalizado)
+│   │                                  #   estilo CARVOAK/personalizado por
+│   │                                  #   elemento + estilos salvos, idioma,
+│   │                                  #   miniatura de mídia, ocultar nomes)
 │   └── tag_repository.dart
 ├── providers/
 │   ├── conversation_providers.dart
@@ -147,6 +193,7 @@ lib/
 │   ├── backup_service.dart        # ZIP, progresso, validação e restore atômico
 │   ├── edit_draft_store.dart      # rascunhos do editor textual
 │   ├── notification_scheduler.dart # lembretes locais (janela 90d, teto 400)
+│   ├── video_trim_service.dart    # 2026-12-26/27 — recorte de vídeo nativo
 │   ├── share_receiver.dart        # Sprint 7 -> reescrito na Sprint 10
 │   │                              #   canal arquivo/share_in
 │   └── open_with_receiver.dart    # Sprint 10 — canal arquivo/open_with
@@ -171,6 +218,11 @@ lib/
 │   │                              #   (Sprint 22: pop-up com MessageContentView)
 │   ├── calendar_mark_editor.dart  # editor de marcação/recorrência
 │   ├── calendar_settings_screen.dart # horário padrão e permissões
+│   ├── camera_capture_screen.dart # 2026-12-20 — câmera interna foto/vídeo
+│   ├── image_editor_screen.dart   # 2026-12-26/27 — girar/inverter/cortar/
+│   │                              #   desenhar (sai PNG)
+│   ├── video_trim_screen.dart     # 2026-12-26/27 — recorte início/fim (MP4)
+│   ├── terms_about_screens.dart   # 2026-12-14 — Termos de Uso e Sobre
 │   └── settings_screen.dart       # Sprint 19 — tela Eu (Configurações)
 │                                  #   (REMOVIDO: message_editor_screen.dart —
 │                                  #   edição de texto agora é inline no balão)
@@ -190,7 +242,7 @@ lib/
 │   ├── inline_text_editor.dart    # Melhorias — edição inline no balão/linha
 │   ├── color_wheel.dart           # Melhorias — roda de cores (só Flutter)
 │   │                              #   + showColorWheelDialog
-│   ├── message_content_view.dart  # Sprint 22 — conteúdo da mensagem p/ o
+│   ├── message_content_view.dart  # Sprint 22 — conteúdo da anotação p/ o
 │   │                              #   pop-up do calendário (todos os tipos,
 │   │                              #   folha incluída na Sprint 25)
 │   ├── message_details_sheet.dart
@@ -223,7 +275,13 @@ lib/
 │   ├── open_with_gate.dart        # Sprint 10 — ACTION_VIEW -> ExternalViewerScreen
 │   ├── biometric_unlock_dialog.dart
 │   ├── app_state_view.dart        # vista de estado genérica do app
-│   └── file_viewers.dart          # Sprint 9 — viewers por tipo
+│   ├── file_viewers.dart          # Sprint 9 — viewers por tipo (+2026-12-15:
+│   │                              #   XLSX/DOCX/EPUB/PPTX/ZIP/HTML, busca)
+│   ├── structured_text.dart       # 2026-12-14 — checklist/tabela na anotação
+│   ├── top_notices.dart           # 2026-12-15 — avisos no topo (máx. 4 s)
+│   ├── background_loading.dart    # 2026-12-20 — pílula de carregamento
+│   ├── landscape_form_dialog.dart # 2026-12-16 — formulários na horizontal
+│   └── audio_message_player.dart  # player de áudio da anotação
 ├── utils/
 │   ├── format.dart                # formatBytes, formatDate
 │   ├── tag_colors.dart            # kTagPalette, tagColorFromHex
@@ -237,7 +295,8 @@ lib/
 │                                  #   (Sprint 23: + FileKind.folha)
 
 test/
-├── backup/                        # manifest + restauração protegida
+├── backup/                        # manifest, restauração protegida, ZIP em
+│                                  #   fluxo e ZIP→nota, escala do backup
 ├── calendar/                      # recorrência, repositório, preview e pin
 ├── conversation/                  # Sprint 20 (resumo/pin/descarte),
 │                                  #   Sprint 21 (caderno/ocultar/backup v4),
@@ -246,7 +305,15 @@ test/
 │                                  #   estilos/contraste, menu da Home,
 │                                  #   ícones de opções
 ├── envelope/                      # ciclo, repositório e UI
-├── settings/                      # persistência de AppSettings
+├── media/                         # lógica de edição de mídia, cache
+├── search/                        # opções de busca
+├── services/                      # rascunho de edição, compartilhar
+├── settings/                      # persistência de AppSettings, idioma/
+│                                  #   estilos, cobertura de traduções
+├── theme/                         # tema/estilos
+├── widgets/                       # busca em arquivo, HTML/ZIP, links,
+│                                  #   checklist/tabela, avisos, pílula,
+│                                  #   horizontal, PDF leitura/swipe
 ├── utils/text_encoding_test.dart  # BOM, line endings, UTF-8 e recusas
 ├── password_crypto_test.dart
 ├── media_storage_test.dart
@@ -256,9 +323,12 @@ android/app/src/main/kotlin/com/example/simple_notes/MainActivity.kt
                                     # Sprint 10 — FlutterFragmentActivity
                                     #   (OBRIGATÓRIO p/ local_auth), canais
                                     #   arquivo/share_in + arquivo/open_with,
-                                    #   onNewIntent, copyOne
-android/app/src/main/AndroidManifest.xml  # permissões CAMERA, RECORD_AUDIO,
-                                          # READ_MEDIA_*; queries VIEW */*;
+                                    #   onNewIntent, copyOne; + destino do
+                                    #   backup via SAF/Activity Result API e
+                                    #   recorte de vídeo (2026-12-26/27)
+android/app/src/main/AndroidManifest.xml  # label "Envelo Notes"; permissões
+                                          # CAMERA, RECORD_AUDIO, READ_MEDIA_*;
+                                          # SEM INTERNET; queries VIEW */*;
                                           # Sprint 7: launchMode="singleTask" +
                                           # intent-filters SEND/SEND_MULTIPLE;
                                           # Sprint 10: +2 intent-filters VIEW;
@@ -400,19 +470,19 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
   Future<void> delete(String id)
   // Sprint 20 — lista (RF23/RF24)
   Stream<List<ConversationSummary>> watchSummaries()   // consulta única:
-      // contagem + última mensagem do nível raiz; protegida => prévia
+      // contagem + última anotação do nível raiz; protegida => prévia
       // "Conteúdo protegido", sem decifrar (invariante 63)
   Future<void> togglePinned(String id, bool pinned)    // grava/limpa fixadaEm
   Future<void> setModoVisualizacao(String id, int? modo)
   Future<void> setOcultarNomesMidia(String id, int? ocultar)
   Future<void> discardIfEmptyAutoTitled(String id)     // exclui se título
-      // automático, 0 mensagens e rascunho vazio (invariante 64)
+      // automático, 0 anotações e rascunho vazio (invariante 64)
   Future<int> discardAllEmptyAutoTitled()   // varredura na abertura
       // (LostCaptureGate._recover); retorna quantas foram descartadas
   Future<List<Message>?> searchMessagesByText(String conversationId, String query)
   Conversation _toModel(ConversationRow)
 
-  // Mensagem — leitura
+  // Anotação — leitura
   Stream<List<Message>> watchMessages(String conversationId)  // ordem CRONOLÓGICA
   Stream<List<Message>> watchMessagesPaginated(String conversationId,
       {int limit = 100, int offset = 0})
@@ -427,7 +497,7 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
   Future<List<Message>> _decryptRows(List<MessageRow>, bool, List<int>?)
   Message _withPlaceholders(MessageRow)
 
-  // Mensagem — escrita (unitário)
+  // Anotação — escrita (unitário)
   Future<void> saveDraft(String conversationId, String draft)
   Future<void> sendDraft(String conversationId)
   Future<void> updateMessageContent(String messageId, String newContent)
@@ -436,7 +506,7 @@ class ConversationRepository(AppDatabase db, MediaStorage storage)
   Future<int> _nextPosition(String conversationId)   // +_positionGap (1000)
   Message _messageToModel(MessageRow, {overrides?})
 
-  // Mensagem — inserção em lote (Sprint 7 — 7.1a)
+  // Anotação — inserção em lote (Sprint 7 — 7.1a)
   Future<List<String>> appendMessages(String conversationId,
       List<NewMessage> items, {bool Function()? isCancelled})
       // 2 fases + 1 transação; base + i*_positionGap; rollback de arquivos
@@ -514,6 +584,10 @@ class MediaStorage
   Future<void> deleteThumbnail(String relativePath)
 
 [services/attachment_service.dart]
+  2026-12-20: foto/vídeo pela câmera interna (CameraCaptureScreen, pacote
+  camera; prévia/confirmação, flash/troca na gravação); câmera do sistema
+  só como reserva se a interna não abrir. Aviso de carregamento imediato
+  ao voltar do seletor com arquivo grande.
 class PickedAttachment { File file; String nomeOriginal; MessageType tipo; bool isTemporary }
 class AttachmentPermissionException(String message)
 class AttachmentService
@@ -583,27 +657,51 @@ class OpenWithReceiver
   Formato 4: manifest leva `modoVisualizacao` e `ocultarNomesMidia`
   (opcionais); restaura v1–v3; `fixadaEm` NÃO entra no backup; restauração
   grava `tituloAutomatico = false`. A folha (.folha) viaja como mídia.
+  2026-12-26/27: destino compartilhar OU salvar no dispositivo (SAF via
+  MainActivity/Activity Result API; desfechos savedToDevice/shared/
+  shareDismissed — folha fechada sem enviar NÃO é "Backup criado");
+  escrita/leitura em fluxo próprio (zip_writer/zip_reader, isolate,
+  progresso em bytes, contador monotônico, cancelar antes da folha);
+  ZIP qualquer/inseguro vira nota (zip_note_plan: pastas = envelopes
+  aninhados, datas preservadas, links simbólicos ignorados, caminho
+  perigoso sanitizado — nunca escreve fora). Sem teto de quantidade/
+  tamanho: limite é espaço livre + integridade; teto técnico declarado só
+  do manifesto: maxManifestBytes = 128 MB.
 
-[services/edit_draft_store.dart]  (Sprint 11)
-  rascunhos fora do banco, com leitura/gravação/exclusão por messageId
+[services/edit_draft_store.dart]  (Sprint 11 + 2026-12-26/27)
+  rascunhos fora do banco, com leitura/gravação/exclusão por messageId;
+  + AnnotationEditDraft: rascunho de edição de anotação (texto/checklist/
+  tabela) persistido — sair no meio não perde; em nota protegida vai
+  cifrado (encode/decodeEditDraftPayload no repositório), nunca texto puro
+  em disco; varredura na abertura apaga rascunho de anotação inexistente.
+  O rascunho do compositor (Conversations.rascunho) em nota protegida
+  também é gravado cifrado (antigo em texto puro continua legível).
 
 [services/notification_scheduler.dart]  (Sprint 16)
   janela móvel de 90 dias; até 400 notificações locais; horário padrão 09:00
   reconstroi alarmes ao retomar app e após alterações/restore
 
-[repositories/settings_repository.dart]  (Sprint 19 + melhorias)
+[repositories/settings_repository.dart]  (Sprint 19 + melhorias + 2026-12-14)
   enum AppThemeMode { system, light, dark }
   enum ConversationViewMode { standard, notebook }
   enum ConversationSort { activity, title, created }
   enum ConversationListMode { list, grid, details }
   enum AppStyle { padrao, carvoak, personalizado }   // melhorias (item 3)
+  enum AppLanguage { system, portugues, english, espanhol, frances }
+  enum CustomStyleElement { fundo, texto, botao, balao, destaque }
+  class CustomStyle { id, name, colors: Map<CustomStyleElement,int> }
+      // estilo personalizado salvo com nome; só o activeCustomStyleId vale;
+      // elemento sem cor usa a derivada da base; cor única antiga migra p/
+      // o botão do primeiro estilo ("Meu estilo")
   class AppSettings { themeMode, paletteIndex, amoled, fontScale,
-      conversationView, hideMediaNames, conversationSort,
-      conversationListMode, appStyle, customPaletteColor? }
+      conversationView, hideMediaNames, mediaThumbnail, conversationSort,
+      conversationListMode, appStyle, customPaletteColor?, language,
+      customStyles, activeCustomStyleId? }
       // defaults: system, paleta 0, amoled false, fonte 1×, Padrão,
-      // não ocultar nomes, ordenar por atividade, lista, estilo Padrão
+      // OCULTAR nomes de mídia LIGADO, miniatura de mídia ligada, ordenar
+      // por atividade, lista, estilo Padrão, idioma Sistema
+      // paletas de cor só aparecem/aplicam no estilo Padrão
       // customPaletteColor é o ARGB da roda de cores; nulo = nunca escolhido
-      // (Personalizado cai para o seed das paletas fixas)
   class SettingsRepository   // shared_preferences, chaves settings.*
     Future<AppSettings> load()
     Future<void> save(AppSettings settings)
@@ -637,7 +735,7 @@ class OpenWithReceiver
   settingsRepositoryProvider : Provider<SettingsRepository>
   settingsProvider : StateNotifierProvider<SettingsNotifier, AppSettings>
       // carrega na construção; update() persiste via repository.save
-  CRUD/watch das marcações; vínculo validado; cascata por mensagem/nota
+  CRUD/watch das marcações; vínculo validado; cascata por anotação/nota
   guarda reminders; conteúdo ligado a nota protegida é redigido
 
 [calendar/recurrence.dart]  (Sprint 16)
@@ -693,7 +791,7 @@ class OpenWithReceiver
     _showSnack, _buildAppBar
   _ConversationTile (ícone cadeado se protegida; menu ⋮ condicional)
   Sprint 20 (RF23/RF24): lista via repo.watchSummaries() (prévia da última
-  mensagem — fecha a pendência do RF06; protegida mostra "Conteúdo
+  anotação — fecha a pendência do RF06; protegida mostra "Conteúdo
   protegido" sem decifrar); pin (fixadaEm, fixadas no topo em qualquer
   ordenação, ícone de pin); ordenação global (atividade/título/criação);
   modos lista/grade/detalhes (detalhes: prévia, contagem, pin/cadeado);
@@ -732,22 +830,28 @@ class OpenWithReceiver
     _totalOccurrences, _currentOccurrenceFlat, _goToCurrentOccurrence,
     _nextOccurrence, _previousOccurrence, _highlightFor,
     _openResultsList, _openDateRangeResults
-  Ações de mensagem (individual; Sprint 7 reorganizou):
+  Ações de anotação (individual; Sprint 7 reorganizou):
     _editMessage(Message) | _editDate(Message) | _renameAttachment(Message)
     _replaceAttachment(Message) | _openTagPicker(Message)
     _openDetails(Message, windowIndex, Tag?) | _deleteMessage(Message)
   Edição inline (melhorias): _editingMessageId; tocar em "Editar texto"
   troca o balão/linha por InlineTextEditor (onSaveEdit ->
   repo.updateMessageContent); sem tela separada (MessageEditorScreen
-  REMOVIDA), sem desfazer/refazer e sem rascunho automático — trocar de
-  mensagem no meio da edição descarta sem perguntar.
+  REMOVIDA) e sem desfazer/refazer. Desde 2026-12-26/27 a edição tem
+  rascunho persistido (_pendingDrafts + EditDraftStore, cifrado se
+  protegida): sair/trocar não perde; cancelar volta ao original.
+  Checklist/tabela editam como lista/tabela (structured_text.dart), nunca
+  texto cru. Links no texto são clicáveis (highlighted_text + url_launcher).
+  Horizontal (2026-12-16): interior centrado em 820 px; "Mostrar/Ocultar
+  nome da mídia" é ação direta no ⋮ (2026-12-26/27).
   Sprint 20: MaterialBanner dispensável enquanto o título for automático
   ("Sem título", ação "Nomear"); tocar no título da AppBar abre o diálogo
   de renomear; menu ⋮ ganha "Renomear nota" em qualquer nível; ao sair,
   _openContainer aguarda saveDraft antes do pushReplacement, e a Home chama
   discardIfEmptyAutoTitled; menu ⋮ da nota: "Modo de visualização"
-  (Seguir global · Padrão · Caderno) e "Nome de foto, vídeo e folha…"
-  (Seguir global · Mostrar · Ocultar).
+  (Seguir global · Padrão · Caderno); nome da mídia: desde 2026-12-26/27
+  ação direta "Mostrar/Ocultar nome da mídia" no ⋮ (antes diálogo
+  Seguir global · Mostrar · Ocultar).
   Sprint 23: toque no balão de folha abre o editor (openFolhaEditor);
   "Criar folha" na folha de anexos; replace bloqueado para folha.
   Seleção (Sprint 7 — 7.2a):
@@ -783,9 +887,15 @@ class OpenWithReceiver
     ref.listen em messagesStreamProvider invalida _hitsCache
     _ResultTile: leading Checkbox/ícone; título/subtítulo com highlightedText
 
-[screens/file_viewer_screen.dart]  (Sprint 9 — RF13; +Sprint 10)
+[screens/file_viewer_screen.dart]  (Sprint 9 — RF13; +Sprint 10; +2026-12-26/27)
   Future<void> openFileViewer(BuildContext, Message)   // ponto único de entrada
-  bool _isSwipeable(Message)    // image, svg, video, audio
+  bool _isSwipeable(Message)    // foto/vídeo deslizam entre si; toque = foco
+                                // (tela cheia sem barras, persiste no swipe)
+  Menu ⋮ da mídia (media_edit_logic.dart): Editar imagem/vídeo (só no tipo),
+  Mostrar na nota (fecha devolvendo o id; a nota rola até a anotação),
+  Compartilhar, Excluir; depois Pesquisar (onde aplicável), Modo de leitura
+  (PDF) e Abrir em outro app. Arquivo sem anotação esconde os que dependem
+  da anotação.
   FileViewerScreen({message}) — ConsumerStatefulWidget; WidgetsBindingObserver
     _load() | _items/_index/_pageController/_zoomed
     _openExternal(Message)      // resolve + shield.run(OpenFilex.open)
@@ -814,12 +924,12 @@ class OpenWithReceiver
 
 [screens/calendar_screen.dart]  (Sprint 15/16 — RF18)
   CalendarScreen({initialMarkId?, initialOccurrenceDate?})
-  marcações avulsas/vinculadas; prévia segura; recorrência; navega à mensagem
+  marcações avulsas/vinculadas; prévia segura; recorrência; navega à anotação
   Sprint 22 (RF26): detalhes da marcação mostram o conteúdo completo da
-  mensagem via MessageContentView (texto rolável; imagem/SVG com zoom;
+  anotação via MessageContentView (texto rolável; imagem/SVG com zoom;
   vídeo miniatura + play; áudio compacto; documento; envelope com contagem;
-  folha com miniatura + "Abrir no editor"); "Ir para a mensagem" continua.
-  A mensagem só chega ao pop-up após o desbloqueio (invariantes 56–59).
+  folha com miniatura + "Abrir no editor"); "Ir para a anotação" continua.
+  A anotação só chega ao pop-up após o desbloqueio (invariantes 56–59).
   ALERTA (Sprint 25): o caso folha usa largura FINITA calculada da tela
   (MediaQuery − 96, clamp 200–320) num SizedBox — double.infinity
   estourava 'width.isFinite' no AlertDialog e LayoutBuilder não devolve
@@ -831,11 +941,15 @@ class OpenWithReceiver
   mover, seleção, texto); ver seção 10 para ferramentas e rascunho
 
 [screens/settings_screen.dart]  (Sprint 19 — RF22, tela Eu)
-  SettingsScreen — tema (claro/escuro/sistema), paleta, preto AMOLED,
+  SettingsScreen — tema (claro/escuro/sistema), preto AMOLED,
   tamanho da fonte (0,85×–1,5×), visualização padrão das notas,
-  ocultar nome de foto/vídeo/folha, ordenação e modo de lista;
-  melhorias: "Estilo" (Padrão/CARVOAK/Personalizado, com ícone por opção)
-  e cor personalizada via showColorWheelDialog (AppSettings.customPaletteColor)
+  ocultar nome da mídia, miniatura de mídia, ordenação e modo de lista;
+  "Estilo" (Padrão/CARVOAK/Personalizado, com ícone por opção): paletas de
+  cor só sob o Padrão selecionado; Personalizado colore elemento a elemento
+  pela roda de cores, com estilos salvos com nome (um ativo);
+  "Idioma" (Sistema/PT/EN/ES/FR); "Voltar configuração padrão" (volta ao
+  padrão de instalação nova preservando idioma e estilos salvos; não toca
+  notas/arquivos/lembretes); Termos de Uso e Sobre (terms_about_screens).
 
 [screens/calendar_mark_editor.dart]
   showCalendarMarkEditor(...) -> CalendarMarkEditorResult?
@@ -846,16 +960,28 @@ class OpenWithReceiver
 --------------------------------------------------------------------------------
 5. WIDGETS
 --------------------------------------------------------------------------------
-[widgets/file_viewers.dart]  (Sprint 9)
+[widgets/file_viewers.dart]  (Sprint 9 + 2026-12-15; maior arquivo de viewers)
   UnsupportedView({onOpenExternal, reason})
   _Zoomable({child, onZoomChanged})
   ImageViewer / SvgViewer({file, onOpenExternal, onZoomChanged})
   MediaViewer({file, isAudio, onOpenExternal})   // video_player; pausa em paused
-  PdfFileViewer({file})
-  TextFileViewer({file, lineNumbers, language?, onOpenExternal})
-  MarkdownFileViewer({file, onOpenExternal})
-  CsvFileViewer({file, isTsv, onOpenExternal})
-  parseCsv(String, String delimiter) / detectDelimiter(String)
+  PdfFileViewer({file})   // marcador por caminho do arquivo (prefs), busca
+                          // (PdfTextSearcher), barra de páginas, modo de
+                          // leitura persistente (pdfReadingModeSignal)
+  TextFileViewer / MarkdownFileViewer / CsvFileViewer (+ parseCsv/detectDelimiter)
+  XlsxFileViewer (tabela; XLSX/XLSM) / DocxFileViewer / PptxFileViewer
+  EpubFileViewer  // capítulos na ordem, busca no livro todo, posição
+                  // (capítulo:bloco) guardada e restaurada; SEM links de
+                  // sumário (removidos a pedido — não restaurar sem pedir)
+  ZipFileViewer   // explorador das entradas; abrir entrada grande avisa
+                  // de imediato (showImmediately acima de 8 MB)
+  HtmlFileViewer  // HTML offline, sem rede
+  Busca interna (FileSearchState) em PDF/texto/código/Markdown/CSV/XLSX/
+  DOCX/EPUB/PPTX/ZIP/HTML. Limites declarados: conteúdo analisado de
+  contêiner (XLSX/DOCX/EPUB/PPTX) até maxContainerParsedBytes = 64 MB
+  (imagem interna até 16 MB); SVG até maxSvgBytes = 8 MB — acima, recusa
+  nomeando o limite; o arquivo continua guardado/compartilhável. DOC/PPT
+  legados: externos (FileKind.presentation), por decisão.
 
 [widgets/message_bubble.dart]
   MessageBubble({message, tag?, onTap?, SearchHighlight? highlight,
@@ -888,8 +1014,9 @@ class OpenWithReceiver
 [widgets/inline_text_editor.dart]  (Melhorias — item 1)
   InlineTextEditor({initialText, onSave}) — edição de texto dentro do
   próprio balão/linha; salva em onSave (repo.updateMessageContent);
-  sem desfazer/refazer, sem listas, sem rascunho automático e sem diálogo
-  de alterações não salvas (trocar de mensagem descarta sem perguntar)
+  sem desfazer/refazer e sem listas de formatação. Rascunho de edição
+  persistido desde 2026-12-26/27 (EditDraftStore; ver ChatScreen) —
+  trocar de anotação NÃO descarta mais.
 
 [widgets/color_wheel.dart]  (Melhorias — item 2)
   ColorWheel({initialColor, onChanged, onSelected, showValueSlider,
@@ -900,7 +1027,7 @@ class OpenWithReceiver
   Personalizado sozinha.
 
 [widgets/message_content_view.dart]  (Sprint 22 — RF26)
-  MessageContentView({message}) — conteúdo reutilizável da mensagem para o
+  MessageContentView({message}) — conteúdo reutilizável da anotação para o
   pop-up do calendário: texto completo rolável; imagem/SVG com zoom;
   vídeo (miniatura + play abre FileViewerScreen); áudio compacto (pausa
   em segundo plano); documento (ícone, nome, tamanho, abrir); envelope
@@ -935,8 +1062,10 @@ class OpenWithReceiver
   o nome continua visível aqui mesmo com ocultarNomesMidia ativo.
 
 [widgets/attachment_picker_sheet.dart]  (Sprint 7 — 7.3 revisou)
-  enum AttachmentAction { camera, gallery, video, audioRecord, audioFile, document }
+  enum AttachmentAction { camera, gallery, video, audioRecord, audioFile,
+                          document, createFolha }
   Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext)
+  // "Abrir câmera" único (foto/vídeo na câmera interna, 2026-12-20)
 
 [widgets/audio_recorder_dialog.dart]
   Future<bool?> showAudioRecorderDialog(BuildContext)
@@ -1013,9 +1142,11 @@ class OpenWithReceiver
 
 [utils/format.dart]  String formatBytes(int?) | String formatDate(DateTime)
 [utils/tag_colors.dart]  kTagPalette | Color tagColorFromHex(String)
-[utils/file_kind.dart]  (Sprint 9)
-  enum FileKind { image, svg, video, audio, pdf, markdown, csv,
-                  presentation, text, code, unsupported, folha }
+[utils/file_kind.dart]  (Sprint 9 + 2026-12-15)
+  enum FileKind { image, svg, video, audio, pdf, markdown, csv, xlsx,
+                  docx, epub, pptx, zip, html, presentation, text, code,
+                  folha, unsupported }
+  const maxSvgBytes = 8 MB (limite declarado de exibição de SVG)
   FileKind fileKindOf(Message m)
   String? codeLanguageOf(Message m)
   bool isTsv(Message m)
@@ -1096,8 +1227,8 @@ Pós-bloco:         _exitSelection (ação de conteúdo) ou mantém (ampliação
 Abrir anexo:       toque no balão / "Abrir arquivo" nos detalhes ->
                    openFileViewer -> FileViewerScreen -> _load (playlist)
                    -> _ViewerPage -> viewer por FileKind
-Swipe de mídias:   PageView entre imagem/svg/video/audio da nota;
-                   travado enquanto há zoom
+Swipe de mídias:   PageView entre foto/vídeo da nota (2026-12-20/26; SVG/
+                   áudio não deslizam); toque = foco em tela cheia
 Abrir externo:     menu ⋮ do visualizador ou botão do fallback ->
                    shield.run(OpenFilex.open)
 Re-bloqueio:       app minimizado -> lockAll() -> resumed ->
@@ -1125,7 +1256,8 @@ Editar anexo:      FileViewerScreen -> FileEditorScreen -> decodeForEdit
 
 --- Sprint 12 (novos) ---
 Backup:            Home -> BackupService.exportConversation -> progresso ->
-                   ZIP formato 4 -> SharePlus (shield)
+                   ZIP formato 4 -> Compartilhar (SharePlus/shield) ou
+                   Salvar no dispositivo (SAF) [2026-12-26/27]
 Restaurar:         Home -> FilePicker -> BackupService.restoreBackup ->
                    validação/schema/zip-slip -> restore atômico + remapeamento
 
@@ -1169,13 +1301,13 @@ Backup v4:         exportação grava modoVisualizacao + ocultarNomesMidia;
 --- Sprint 22 (novos) ---
 Pop-up:            CalendarScreen -> detalhes da marcação ->
                    MessageContentView(message) -> conteúdo por tipo;
-                   folha a partir da Sprint 25; "Ir para a mensagem" continua
+                   folha a partir da Sprint 25; "Ir para a anotação" continua
 Protegida:         desbloqueio antes de exibir; guarda
                    _protectedDetailsConversationId (invariantes 56–59)
 
 --- Sprints 23–25 (novos) ---
 Criar folha:       ChatScreen -> anexo -> "Criar folha" -> FolhaEditorScreen
-                   (sem mensagem) -> salvar -> repo.appendMessages (nova
+                   (sem anotação) -> salvar -> repo.appendMessages (nova
                    Message tipo folha) -> miniatura em media_thumbs
 Editar folha:      toque no balão / "Abrir no editor" -> openFolhaEditor ->
                    FolhaEditorScreen -> salvar sobrescreve o .folha
@@ -1188,6 +1320,30 @@ Encaminhar:        forwardMessages copia o arquivo físico (novo id, novo
                    arquivo — invariante 21); backup leva o .folha como mídia
 Protegida:         bloqueio em segundo plano fecha o editor; rascunho só em
                    memória (invariante 67); exportação via shield.run
+
+--- Pós-Sprint 26 (2026-12-14 a 2026-12-27; detalhe na seção 11) ---
+Checklist/tabela:  anotação -> StructuredTextView -> tocar caixinha/tabela
+                   -> editor de lista/tabela -> texto estruturado gravado
+                   na própria anotação (sem tipo novo no banco)
+Visualizar:        toque -> openFileViewer -> viewer por FileKind (incl.
+                   XLSX/DOCX/EPUB/PPTX/ZIP/HTML); ⋮ Pesquisar onde cabe;
+                   PDF marcador/busca/leitura; EPUB posição restaurada
+Link:              endereço no texto -> sublinhado -> launchUrl externo
+                   (sem INTERNET no app; quem acessa é o outro app)
+Câmera:            anexo -> "Abrir câmera" -> CameraCaptureScreen ->
+                   prévia/confirmação -> nota (sistema só como reserva)
+Mídia:             visualizador -> swipe foto/vídeo, toque = foco; ⋮ ->
+                   Editar imagem/vídeo | Mostrar na nota | Compartilhar |
+                   Excluir (salvar substitui o arquivo da mesma anotação,
+                   atômico; só o tamanho muda no banco)
+Backup:            Home ⋮ -> Compartilhar | Salvar no dispositivo (SAF)
+Restaurar/ZIP:     Home -> opção única -> seletor (pílula imediata já viva
+                   atrás do seletor) -> backup válido restaura direto;
+                   ZIP qualquer/inseguro pergunta -> nota nova, pastas =
+                   envelopes aninhados, datas preservadas
+Pesado:            operação grande -> BackgroundLoading (pílula inferior
+                   não bloqueante, 300 ms anti-flicker ou imediata quando
+                   a espera já é visível; progresso N de M / bytes)
 
 --- Melhorias pós-plano (novos/alterados) ---
 Editar inline:     ChatScreen "Editar texto" -> _editingMessageId ->
@@ -1211,11 +1367,11 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 3. saveDraft NÃO altera `atualizadoEm`; sendDraft/sendAttachment alteram.
 4. Ordem da nota = `position` (não `data`). `watchMessages` devolve ordem
    CRONOLÓGICA. UI usa lista invertida (`reverse: true`).
-5. 1 envio de texto = 1 Mensagem.
-6. Tag: no máx. 1 por mensagem; tag da mesma nota; nome normalizado;
-   excluir tag não exclui mensagens.
+5. 1 envio de texto = 1 Anotação.
+6. Tag: no máx. 1 por anotação; tag da mesma nota; nome normalizado;
+   excluir tag não exclui anotações.
 7. BD guarda caminho RELATIVO; resolver sempre via MediaStorage.resolve.
-8. Excluir Nota: mensagens -> tags -> nota (FKs ligadas) + pasta
+8. Excluir Nota: anotações -> tags -> nota (FKs ligadas) + pasta
    media/<id>.
 9. Alterou tables.dart => subir schemaVersion, migrar, rodar build_runner.
    (NÃO ocorreu nas Sprints 5, 6, 7, 9 e 10; schema continua v4.)
@@ -1241,8 +1397,8 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 19. (Sprint 6) `messagesStreamProvider` devolve ordem CRONOLÓGICA.
 20. (Sprint 6) Nota protegida + app em background: ChatScreen descarta o
     conteúdo decifrado e invalida o provider; ao voltar, fecha até a Home.
-21. (Sprint 7) **Encaminhar gera novo `id` e novo arquivo físico por mensagem**;
-    nenhum arquivo é referenciado por mais de uma Mensagem.
+21. (Sprint 7) **Encaminhar gera novo `id` e novo arquivo físico por anotação**;
+    nenhum arquivo é referenciado por mais de uma Anotação.
 22. (Sprint 7) **Ações em lote seguem a ordem de `position`**, exceto
     importação em lote (segue a ordem do picker).
 23. (Sprint 7) **A seleção é descartada quando a nota bloqueia**.
@@ -1262,9 +1418,9 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 32. (Sprint 9/10) **Visualizador é somente leitura; abrir app externo usa
     `shield.run`.** Exceção Sprint 10: `ExternalViewerScreen` usa cópia em
     `cache/open_with`, nunca no banco.
-33. (Sprint 9) **Playlist do swipe = anexos da nota via
-    `getAttachmentMessages`, em ordem de `position`; falha => só a mensagem
-    tocada.**
+33. (Sprint 9; revisto 2026-12-20/26) **Playlist do swipe = foto/vídeo da
+    nota via `getAttachmentMessages` filtrado, em ordem de `position`;
+    falha => só a anotação tocada.**
 34. (Sprint 9) **Visualizador não abre rede (links/imagens de Markdown).**
 35. (Sprint 7) **`launchMode="singleTask"`** no AndroidManifest para
     recebimento de shares; com onNewIntent tratado pelo MainActivity nativo.
@@ -1299,12 +1455,12 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
     varridos na abertura.
 52. (Sprint 12) Backup/restauração não abre conexão de rede.
 53. (Sprint 13) Envelope nunca é descendente de si mesmo.
-54. (Sprint 13) Excluir envelope/mensagem/nota exclui subárvore e arquivos.
+54. (Sprint 13) Excluir envelope/anotação/nota exclui subárvore e arquivos.
 55. (Sprint 14) Mover não altera `position`, `data`, `tagId` nem
     `atualizadoEm`.
 56. (Sprint 15) Conteúdo de nota protegida não é persistido em
     `CalendarMarks`.
-57. (Sprint 15) Excluir mensagem/envelope/nota exclui marcações ligadas na
+57. (Sprint 15) Excluir anotação/envelope/nota exclui marcações ligadas na
     mesma transação.
 58. (Sprint 15) Prévia de marcação protegida só aparece após desbloqueio.
 59. (Sprint 16) Notificação de nota protegida nunca contém conteúdo.
@@ -1314,19 +1470,46 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
     alteram** dados de nota nem `atualizadoEm`.
 63. (Sprint 20) A prévia de nota protegida na lista **nunca decifra**
     conteúdo.
-64. (Sprint 20) Nota com título automático, sem mensagens e sem rascunho
-    é descartada; **qualquer rascunho, mensagem ou renomeação impede o
+64. (Sprint 20) Nota com título automático, sem anotações e sem rascunho
+    é descartada; **qualquer rascunho, anotação ou renomeação impede o
     descarte**.
 65. (Sprint 19) A home bar existe **apenas nas telas raiz** das abas; telas
     empilhadas a cobrem.
 66. (Sprint 21) Modo de visualização e ocultar nome de mídia **não alteram**
-    dados de mensagem; só afetam a renderização.
-67. (Sprints 18/23) Em nota protegida, rascunhos de editores (mensagem
+    dados de anotação; só afetam a renderização.
+67. (Sprints 18/23) Em nota protegida, rascunhos de editores (anotação
     e folha) **não são gravados em disco**.
 68. (Sprint 23) O arquivo da folha usa caminho relativo, passa por
     `MediaStorage` e `appendMessages`, e é substituído de forma atômica.
 69. (Sprint 19) Preferências (tema, fonte, ordenação, modos) são locais;
     nenhuma abre conexão de rede.
+70. (2026-12-14) Checklist/tabela vivem como texto estruturado na própria
+    anotação: sem tipo novo no banco; nota protegida, backup e busca
+    tratam como texto; prévia mostra só formato/tipo.
+71. (2026-12-14/15/26) Limite técnico é declarado e nomeado no aviso
+    (manifesto 128 MB; análise XLSX/DOCX/EPUB/PPTX, edição de imagem e
+    folha 64 MB; SVG 8 MB); fora isso, quantidade/tamanho não têm teto
+    arbitrário — só espaço livre e integridade. Arquivo recusado na
+    exibição/edição continua guardado, compartilhável e abrível fora.
+72. (2026-12-15) Avisos só no topo, estilo original, máx. 4 s, morrem ao
+    trocar de tela/aba (diálogo/folha sobre a mesma tela não mata).
+73. (2026-12-16) Link externo abre fora do app; o app continua sem
+    INTERNET e prévias não são clicáveis.
+74. (2026-12-20) Operação pesada tem um só progresso monotônico na pílula:
+    nasce no início do carregamento, morre no fim da última; tarefa
+    aninhada não entra na lista visível nem reinicia a barra. Aviso
+    imediato (sem anti-flicker) quando a espera já é visível ao usuário.
+75. (2026-12-20/26) Mídia temporária do app é MOVIDA (rename), não
+    recopiada, em compartilhar/receber/restaurar; parcial de falha é
+    apagado; cancelamento conta só o que entrou.
+76. (2026-12-26/27) ZIP qualquer nunca escreve fora da biblioteca: caminho
+    perigoso é sanitizado, link simbólico é ignorado, entrada insegura ou
+    ZIP que não é backup pede confirmação antes de virar nota. Extração
+    só store/deflate, com CRC/tamanho conferidos em fluxo.
+77. (2026-12-26/27) Editar imagem/vídeo substitui o arquivo da MESMA
+    anotação de forma atômica (só o tamanho muda no banco; nome não muda;
+    imagem sai PNG, vídeo sai MP4 no quadro-chave anterior). Falha não
+    toca o original.
 
 --------------------------------------------------------------------------------
 9. PENDÊNCIAS E ALERTAS CONHECIDOS
@@ -1337,9 +1520,10 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 - Sprint 6: feedback visual nas operações de senha na Home CANCELADO.
 - Sprint 6: busca por texto é O(n) em Dart. FTS5 descartado (viola RF08).
 - Sprint 4: modo "Reordenar" pelo ⋮ é plano B ignorado.
-- RF06: prévia da última mensagem na Home — NÃO implementado.
-- Sem "esqueci a senha" (offline); bytes de mídia e rascunhos do editor ficam
-  em claro no filesystem conforme D7.
+- Sem "esqueci a senha" (offline); bytes de mídia ficam em claro no
+  filesystem conforme D7 (rascunhos de nota protegida hoje são cifrados;
+  título/tags/marcações e mídia dentro do backup seguem em claro, e os
+  Termos/Sobre dizem isso — cifrar os bytes é decisão em aberto).
 - Encaminhar/compartilhar subárvores de envelope, backup de todas as notas
   e restauração de biometria continuam fora do escopo.
 - Recorrências além da janela de 90 dias são estendidas na próxima abertura.
@@ -1355,11 +1539,13 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 - Folha no pop-up do calendário: largura fixa da tela (MediaQuery − 96,
   clamp 200–320) — nem double.infinity nem LayoutBuilder funcionam dentro
   do AlertDialog (ver seção 4).
-- Edição inline: sem desfazer/refazer, sem listas e sem rascunho automático
-  (o editor de tela cheia da Sprint 18 tinha esses recursos e foi removido);
-  trocar de mensagem no meio da edição descarta sem perguntar.
+- Edição inline: sem desfazer/refazer e sem listas de formatação (o editor
+  de tela cheia da Sprint 18 tinha esses recursos e foi removido). O
+  rascunho de edição persistido entrou em 2026-12-26/27; prova no aparelho
+  pendente.
 - Estilo Personalizado: escolher a cor na roda NÃO troca o estilo
   sozinho — é preciso selecionar "Personalizado" em Configurações.
+  Paletas de cor só sob o estilo Padrão (2026-12-14).
 - Cores CARVOAK: tons derivados (containers etc.) foram escolhidos pelo
   agente em app_theme.dart e podem ser ajustados; Âmbar/Brasa ainda usam
   códigos diferentes no claro e no escuro (padronizar é decisão aberta).
@@ -1369,7 +1555,8 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
   para confirmar.
 
 --- Sprint 7 — pendências / alertas (histórico) ---
-- Checagem de espaço livre antes de importar/encaminhar: NÃO implementada.
+- Checagem de espaço livre: implementada nas operações pesadas/backup
+  (2026-12-20/26); à época da Sprint 7 não existia (histórico).
 - Copiar mídia para clipboard: fora do escopo (S7-6); copiar só texto.
 - Encaminhar: `forwardMessages` aceita `isCancelled`, mas a UI não expõe.
 - Compartilhar para fora: comportamento varia por app de destino.
@@ -1414,7 +1601,8 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
     gate (corrigido com fila — invariante 40).
 - `_showMessageActions` removido (ações migraram para o ⋮ do AppBar em
   seleção). `Editar texto` continua por tap no balão de texto; `Renomear` só via ⋮
-  em seleção (`Substituir arquivo` foi removido na v7.0).
+  em seleção (`Substituir arquivo` foi removido na v7.0 — conferir: não há
+  replace na UI atual; editar imagem/vídeo é o caminho de trocar conteúdo).
 - `AttachmentAction.videoGallery` removido (absorvido por `gallery`).
 - `message_bubble.dart`: `selectionMode` e `selected` são o contrato; o
   `onMenuTap` proposto durante a 7.2a-fix **não** foi aplicado.
@@ -1429,7 +1617,7 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 Arquivo `.folha` = ZIP (pacote `archive`) com `manifest.json` (traços,
 caixas de texto, imagens, ordem z) e `images/` (arquivos embutidos, copiados
 — nunca referenciados). Caminho relativo, salvo via `MediaStorage`;
-mensagem criada via `appendMessages` (cifra metadados em nota
+anotação criada via `appendMessages` (cifra metadados em nota
 protegida; bytes em claro, como no D7). Sobrescrita atômica. Miniatura em
 `media_thumbs/` (mesma pasta dos thumbs de vídeo).
 Cor de fundo do papel: campo opcional `backgroundColor` no manifest, só
@@ -1522,3 +1710,112 @@ Padrões (instalação nova): tema sistema, estilo Padrão, paleta 0
     com "controller used after being disposed").
     ALERTA: a barra de ferramentas já estourou 78 px (RenderFlex) num
     aparelho — a segunda linha rola; conferir em telas estreitas.
+
+--------------------------------------------------------------------------------
+11. PÓS-SPRINT 26 — MUDANÇAS DE PLANO E ESTADO (2026-12-14 a 2026-12-27)
+--------------------------------------------------------------------------------
+Regra de Felipe: informação de estilo e mudança de planos fica na
+especificação e neste mapa. O plano das Sprints 18–26 não ganhou sprint
+nova: o entregue depois entra aqui como mudança de plano, com data.
+Schema Drift continua v7 e backup continua formato 4 em todas as frentes.
+
+2026-12-14 — Nome, idiomas, estilos, checklist/tabela (mudança de plano:
+o app deixa de ser "Arquivo"/locale fixo)
+- Nome definitivo Envelo Notes (título, Home, Sobre/Termos, label Android;
+  applicationId inalterado). Vocabulário nota/anotação em toda a interface.
+- 4 idiomas app-wide: Sistema/PT/EN/ES/FR (`lib/l10n/`, `AppLanguage`,
+  `tr()`); padrão Sistema. Chave de tradução é o texto em português.
+- Estilo: paletas só no Padrão; Personalizado por elemento (fundo, texto,
+  botão, balão, destaque) via roda de cores, estilos salvos com nome, um
+  ativo (`CustomStyle`/`CustomStyleElement` em settings_repository).
+  "Voltar configuração padrão" preserva idioma e estilos salvos.
+- Checklist (`- [ ]`/`- [x]`) e tabela (`| a | b |` + separadora) dentro da
+  anotação: texto estruturado na própria anotação, sem tipo novo no banco
+  (`widgets/structured_text.dart`); tocar edita como lista/tabela; prévia
+  só formato/tipo; vale em nota protegida, backup e busca.
+- Termos/Sobre honestos: anexo de nota protegida em claro em disco e no
+  backup (decisão de cifrar os bytes continua aberta).
+
+2026-12-15 — PDF, avisos, visualizadores (mudança: documento deixa de cair
+no app externo por padrão)
+- PDF: marcador por caminho do arquivo, busca no ⋮, barra de páginas,
+  modo de leitura persistente entre aberturas.
+- Avisos: estilo SnackBar original, só no topo, máx. 4 s, morrem ao trocar
+  de tela/aba (`widgets/top_notices.dart`); na horizontal ficam à direita
+  (27,5% da largura, 2026-12-16).
+- Novos visualizadores internos sem pacote novo: XLSX/XLSM (tabela), DOCX,
+  EPUB (capítulos, busca no livro todo, posição automática; sumário sem
+  links — removidos a pedido, não restaurar sem pedir), PPTX, explorador
+  de ZIP, HTML offline; busca no ⋮ em txt/código/Markdown/CSV/TSV/XLSX e
+  demais analisáveis. DOC/PPT legados externos por decisão.
+
+2026-12-16 — Links e horizontal (mudança: layout deixa de ser só vertical)
+- Endereço de site em anotação/visualizador: sublinhado clicável, abre fora
+  (`url_launcher` ^6.3.3, já transitiva; `flutter pub get`; sem INTERNET);
+  prévia não clicável (`widgets/highlighted_text.dart`).
+- Horizontal: calendário marcações à esquerda/mês à direita, formulários
+  seguros com teclado (`landscape_form_dialog.dart`), avisos à direita
+  27,5%, trilho na Home, grade 3–5 colunas, interior da nota 820 px
+  centrado. Sem GlobalKey em item de lista; nunca AppBar como título de
+  diálogo. Eu/Configurações, visualizadores e Folha na horizontal: só
+  quando forem chamados, parte a parte.
+
+2026-12-20/21 — Câmera interna, pesado sem teto, pílula (mudanças: captura
+não sai do app; quantidade/tamanho não têm teto arbitrário)
+- Câmera interna (`camera` ^0.11.0, `screens/camera_capture_screen.dart`;
+  pub get + reinstalação completa): motivo — câmera do sistema encerrava o
+  app em segundo plano e perdia captura. Um só "Abrir câmera" com
+  prévia/confirmação; gravação com flash/troca; sistema só como reserva;
+  recuperação de captura perdida continua. Confirmado no aparelho que a
+  interna funciona e o bug de reinício parou (2026-12-20).
+- Regra: suportar qualquer quantidade/tamanho; só espaço livre +
+  integridade (5 GB/600 arquivos/10 GB eram ilustrativos). Mídia de
+  compartilhar/receber/restaurar é movida, não recopiada; tetos de
+  restauração removidos; ZIP do backup em isolate; pré-checagem de espaço
+  e verificação de tamanho com parcial apagado; inserção em lote no banco.
+  Texto durante cópia em lote entra já; arquivos depois, na ordem da
+  seleção (reservar posição inicial foi oferecido, sem resposta).
+- Pílula (`widgets/background_loading.dart`): inferior, não bloqueante,
+  nasce no início e morre no fim da última operação, anti-flicker 300 ms,
+  rótulo + N de M (backup/restauração com diálogo próprio). Auditoria
+  2026-12-21: voltar do Android no diálogo de backup, contador monotônico,
+  cancelar antes da folha, lote cancelado conta só o que entrou.
+- Mídia: swipe foto/vídeo e toque-para-foco persistindo no swipe.
+
+2026-12-26/27 — Mídia editável, rascunho, ZIP→nota, gigante (mudanças:
+visualizador deixa de ser só leitura p/ foto/vídeo; ZIP qualquer vira nota)
+- Menu ⋮ da mídia: Editar imagem/vídeo, Mostrar na nota, Compartilhar,
+  Excluir (`media/media_edit_logic.dart` decide ordem/visibilidade).
+  Imagem (`image_editor_screen.dart`): girar/inverter/cortar/desenhar,
+  sai PNG (GIF = 1º quadro), limite declarado 64 MB. Vídeo
+  (`video_trim_screen.dart` + `video_trim_service.dart` + nativo
+  MediaExtractor/MediaMuxer sem re-encodar): recorte início/fim, sai MP4
+  começando no quadro-chave anterior (a tela mostra a duração real).
+- Rascunho de edição de anotação persistido (`AnnotationEditDraft`),
+  cifrado em nota protegida; Mostrar/Ocultar nome da mídia direto no ⋮.
+- Backup Compartilhar ou Salvar no dispositivo (SAF; seletor migrado p/
+  Activity Result API na auditoria de 2026-12-27). Opção única "Restaurar
+  backup ou criar nota de um ZIP": válido restaura direto; inseguro/
+  desconhecido pergunta; ZIP qualquer → nota com pastas como envelopes
+  aninhados e datas preservadas (`backup/zip_note_plan.dart`).
+- Aviso imediato em toda operação de arquivo grande (pílula já viva atrás
+  do seletor, cobrindo a cópia do sistema p/ o cache).
+- Gigante interno (nota com milhares de anotações e ZIP de ~2 GB; backup
+  morria no fim): escritor/leitor ZIP em fluxo próprio
+  (`backup/zip_writer.dart` store+zip64 memória constante;
+  `backup/zip_reader.dart` diretório central em blocos, progresso em
+  bytes, teto durante a extração, CRC/tamanho conferidos, parcial
+  apagado), porque o `archive` 4.1.0 segurava a entrada em memória.
+  Limites declarados: manifesto 128 MB; análise XLSX/DOCX/EPUB/PPTX e
+  edição de imagem/folha 64 MB (imagem interna de contêiner 16 MB);
+  SVG 8 MB; extração só store/deflate. "Não respondendo" ao compartilhar
+  2 GB: saturação tratada nas correções; reteste no aparelho pendente.
+
+Pendências reais (2026-12-27): analyze/test limpos e provas no aparelho
+das frentes acima (inclusive backup grande salvar+restaurar e reteste do
+compartilhar gigante), smoke v6→v7 com cópia do banco real, APK release
+sem INTERNET; identidade de release (applicationId debug/com.example e
+assinatura debug) por decidir; colar imagem na Folha e PDF da Folha fora
+sem plugin/dependência aprovados; cifrar bytes de anexo protegido por
+decidir; INPI/domínio fora do código. Entrega não é confirmação: só conta
+o que Felipe rodar na máquina/aparelho dele.

@@ -133,7 +133,7 @@ class MessageBubble extends ConsumerWidget {
                 // Sprint 7 (7.2a): em modo seleção, o toque do balão é
                 // tratado pela camada externa (ChatScreen); aqui, só
                 // repassamos o que veio de fora.
-                onTap: selectionMode ? onTap : onTap,
+                onTap: onTap,
                 child: Container(
                   constraints: BoxConstraints(
                     maxWidth: constraints.maxWidth * maxFactor,
