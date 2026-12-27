@@ -26,13 +26,76 @@ class ZipEntryDescriptor {
   /// o formato DOS guarda), ou `null` se ausente/inválida.
   final DateTime? modified;
 
+  /// Índice da entrada no diretório central do ZIP quando a lista
+  /// foi filtrada/rebaseada (extrair só uma pasta): o plano usa
+  /// este índice para extrair, não a posição na lista filtrada.
+  /// `-1` = a posição na lista já é o índice central.
+  final int sourceIndex;
+
   const ZipEntryDescriptor({
     required this.name,
     required this.isFile,
     this.isSymbolicLink = false,
     this.size = 0,
     this.modified,
+    this.sourceIndex = -1,
   });
+}
+
+/// Segmentos do caminho como o explorador de ZIP da tela mostra:
+/// `\` vira `/`, `.`/vazios somem e `..` volta um nível (nunca
+/// escapa da raiz). É esta normalização — e não a sanitização do
+/// plano — que decide a que pasta uma entrada pertence na tela,
+/// então é ela que o recorte por pasta usa.
+List<String> zipViewerSegments(String name) {
+  final parts = <String>[];
+  for (final part in name.replaceAll(r'\', '/').split('/')) {
+    if (part == '..') {
+      if (parts.isNotEmpty) parts.removeLast();
+    } else if (part.isNotEmpty && part != '.') {
+      parts.add(part);
+    }
+  }
+  return parts;
+}
+
+/// Recorta as entradas sob [folder] (pasta navegada no explorador,
+/// `''` = raiz = tudo), rebaseando os nomes para relativos a ela:
+/// o conteúdo da pasta vira a raiz do plano (a entrada da própria
+/// pasta não vira envelope). A ordem do ZIP e o índice central de
+/// cada entrada ([ZipEntryDescriptor.sourceIndex]) se preservam;
+/// a sanitização de nomes perigosos continua sendo do plano.
+List<ZipEntryDescriptor> zipEntriesUnderFolder(
+  List<ZipEntryDescriptor> entries,
+  String folder,
+) {
+  final folderSegments = zipViewerSegments(folder);
+  final result = <ZipEntryDescriptor>[];
+  for (var i = 0; i < entries.length; i++) {
+    final entry = entries[i];
+    final segments = zipViewerSegments(entry.name);
+    if (segments.length <= folderSegments.length) continue;
+    var under = true;
+    for (var j = 0; j < folderSegments.length; j++) {
+      if (segments[j] != folderSegments[j]) {
+        under = false;
+        break;
+      }
+    }
+    if (!under) continue;
+    final remaining = segments.sublist(folderSegments.length);
+    result.add(
+      ZipEntryDescriptor(
+        name: '${remaining.join('/')}${entry.isFile ? '' : '/'}',
+        isFile: entry.isFile,
+        isSymbolicLink: entry.isSymbolicLink,
+        size: entry.size,
+        modified: entry.modified,
+        sourceIndex: entry.sourceIndex >= 0 ? entry.sourceIndex : i,
+      ),
+    );
+  }
+  return result;
 }
 
 /// True se o nome da entrada tenta escapar da pasta de destino ou
@@ -218,7 +281,7 @@ ZipNotePlan buildZipNotePlan(List<ZipEntryDescriptor> entries) {
     }
     final node = ZipNoteNode.file(
       name: segments.last,
-      entryIndex: i,
+      entryIndex: entry.sourceIndex >= 0 ? entry.sourceIndex : i,
       size: entry.size,
       modified: entry.modified,
     );

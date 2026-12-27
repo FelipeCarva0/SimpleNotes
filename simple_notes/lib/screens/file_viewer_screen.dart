@@ -18,6 +18,8 @@ import '../widgets/landscape_form_dialog.dart';
 import 'package:path/path.dart' as p;
 import '../repositories/new_message.dart';
 import '../services/attachment_service.dart';
+import '../services/backup_service.dart'
+    show BackupCancelled, ZipExtractSummary;
 import '../services/open_with_receiver.dart';
 import 'chat_screen.dart';
 import 'destination_picker_screen.dart';
@@ -95,6 +97,11 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
   // foco das outras mídias ficam como estão).
   final Map<String, int> _pageVersions = {};
   bool _busyAction = false; // compartilhar/excluir em andamento
+  // Pasta navegada no explorador do ZIP ('' = raiz): escopo de
+  // "Extrair na nota". Sem setState ao mudar — o menu lê ao abrir.
+  String _zipFolder = '';
+  bool _extractingZip = false;
+  bool _extractZipCancelled = false;
 
   @override
   void initState() {
@@ -258,6 +265,148 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
     Navigator.of(context).pop(m.id);
   }
 
+  /// "Extrair na nota" (menu ⋮ do ZIP): extrai a pasta navegada
+  /// (raiz = ZIP inteiro) para esta nota, no mesmo nível do ZIP,
+  /// como anotações. Confirmação com as contagens antes de extrair
+  /// (a pílula morre enquanto espera a resposta e renasce na
+  /// confirmação); progresso por bytes na pílula; cancelar é pelo
+  /// próprio ⋮, onde a opção vira "Cancelar extração" — o serviço
+  /// interrompe e faz rollback do que já entrou. Sucesso volta
+  /// para a nota rolando até a primeira anotação extraída (mesmo
+  /// mecanismo de "Mostrar na nota"). Sair da tela no meio não
+  /// cancela: a extração termina em segundo plano e o conteúdo
+  /// aparece na nota (só não há mais onde cancelar nem aviso).
+  Future<void> _extractZip(Message m) async {
+    if (_extractingZip) {
+      _extractZipCancelled = true;
+      _showSnack(tr('Cancelando extração...'));
+      return;
+    }
+    final path = m.arquivoPath;
+    if (path == null) return;
+    final folder = _zipFolder;
+    final file = await ref.read(mediaStorageProvider).resolve(path);
+    if (!mounted) return;
+    if (!await file.exists()) {
+      _showSnack(tr('Arquivo indisponível.'));
+      return;
+    }
+    if (!mounted) return;
+
+    setState(() {
+      _extractingZip = true;
+      _extractZipCancelled = false;
+    });
+    BackgroundLoadingTask? loadingTask = BackgroundLoading.begin(
+      tr('Extraindo na nota...'),
+      showImmediately: true,
+    );
+    try {
+      final result = await ref
+          .read(backupServiceProvider)
+          .extractZipIntoNote(
+            file,
+            conversationId: m.conversationId,
+            envelopeId: m.envelopeId,
+            folder: folder,
+            isCancelled: () => _extractZipCancelled,
+            onProgress: (progress) {
+              loadingTask?.update(
+                label: tr(progress.message),
+                current: progress.current,
+                total: progress.total > 0 ? progress.total : null,
+                fraction: progress.fraction,
+                progressText: progress.bytesTotal > 0
+                    ? '${formatBytes(progress.bytesDone)} ${tr('de')} '
+                          '${formatBytes(progress.bytesTotal)}'
+                    : progress.total > 0
+                    ? '${progress.current} ${tr('de')} ${progress.total}'
+                    : null,
+              );
+            },
+            confirm: (summary) async {
+              // Esperar o usuário não é carregamento.
+              loadingTask?.end();
+              loadingTask = null;
+              if (!mounted) return false;
+              final confirmed = await _confirmExtractZip(summary);
+              if (confirmed) {
+                loadingTask = BackgroundLoading.begin(
+                  tr('Extraindo na nota...'),
+                  showImmediately: true,
+                );
+              }
+              return confirmed;
+            },
+          );
+      if (result == null || !mounted) return;
+      _showSnack(tr('Conteúdo extraído na nota.'));
+      Navigator.of(context).pop(result.firstAnnotationId);
+    } on BackupCancelled {
+      if (mounted) {
+        _showSnack(
+          tr('Extração cancelada. Nada foi adicionado à nota.'),
+        );
+      }
+    } on FormatException catch (e) {
+      // Pasta vazia, senha, método não suportado, corrupção: o
+      // serviço/leitor nomeia o problema.
+      if (mounted) _showSnack(tr(e.message));
+    } catch (e) {
+      debugPrint('Erro ao extrair ZIP na nota: $e');
+      if (mounted) {
+        _showSnack(
+          e.toString().contains('Espaço insuficiente')
+              ? tr('Espaço insuficiente para extrair na nota.')
+              : tr('Não foi possível extrair o ZIP na nota.'),
+        );
+      }
+    } finally {
+      loadingTask?.end();
+      if (mounted) setState(() => _extractingZip = false);
+    }
+  }
+
+  Future<bool> _confirmExtractZip(ZipExtractSummary summary) async {
+    final folder = summary.folder;
+    final scope = folder.isEmpty
+        ? tr(
+            'Todo o conteúdo deste ZIP será extraído nesta nota '
+            'como anotações.',
+          )
+        : '${tr('O conteúdo da pasta')} '
+              '"${folder.endsWith('/') ? folder.substring(0, folder.length - 1) : folder}" '
+              '${tr('será extraído nesta nota como anotações.')}';
+    final counts =
+        '${summary.fileCount} ${tr('arquivos')} · '
+        '${summary.envelopeCount} ${tr('envelopes')} · '
+        '${formatBytes(summary.totalBytes)}'
+        '${summary.skippedCount > 0 ? ' · ${summary.skippedCount} ${tr('ignorados')}' : ''}';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StandardDialog(
+        icon: Icons.unarchive_outlined,
+        title: Text(tr('Extrair na nota?')),
+        content: Text(
+          '$scope\n\n$counts\n\n'
+          '${tr('Pastas viram envelopes e as datas dos arquivos são preservadas.')} '
+          '${tr('Dá para cancelar nos três pontinhos enquanto extrai.')}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Cancelar')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Extrair')),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   /// Compartilhar só esta mídia, com o mesmo aviso de nota protegida
   /// e a mesma pílula só na preparação da tela da nota.
   Future<void> _share(Message m) async {
@@ -397,12 +546,25 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
   }
 
   void _onMenuAction(MediaMenuAction action, Message current) {
+    // Extraindo: excluir/compartilhar o ZIP no meio quebraria a
+    // operação; pesquisar/abrir fora continuam livres e a própria
+    // opção de extrair vira o cancelar.
+    if (_extractingZip &&
+        (action == MediaMenuAction.delete ||
+            action == MediaMenuAction.share)) {
+      _showSnack(
+        tr('Aguarde a extração terminar ou cancele nos três pontinhos.'),
+      );
+      return;
+    }
     switch (action) {
       case MediaMenuAction.editImage:
       case MediaMenuAction.editVideo:
         _editMedia(current, action);
       case MediaMenuAction.showInNote:
         _showInNote(current);
+      case MediaMenuAction.extractZip:
+        _extractZip(current);
       case MediaMenuAction.share:
         _share(current);
       case MediaMenuAction.delete:
@@ -433,6 +595,9 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
         Icons.note_alt_outlined,
         tr('Mostrar na nota'),
       ),
+      MediaMenuAction.extractZip => _extractingZip
+          ? (Icons.cancel_outlined, tr('Cancelar extração'))
+          : (Icons.unarchive_outlined, tr('Extrair na nota')),
       MediaMenuAction.share => (Icons.share_outlined, tr('Compartilhar')),
       MediaMenuAction.delete => (Icons.delete_outline, tr('Excluir')),
       MediaMenuAction.search => (
@@ -530,6 +695,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
                   focused: _focused,
                   active: i == _index,
                   onTapMedia: _toggleFocused,
+                  onZipFolderChanged: (folder) => _zipFolder = folder,
                   onOpenExternal: () => _openExternal(m),
                   onZoomChanged: (z) {
                     if (i == _index && z != _zoomed) {
@@ -550,6 +716,11 @@ class _ViewerPage extends ConsumerStatefulWidget {
   final VoidCallback onOpenExternal;
   final ValueChanged<bool> onZoomChanged;
   final VoidCallback? onTapMedia;
+
+  /// Pasta navegada no ZIP, para o escopo de "Extrair na nota".
+  /// `null` no arquivo externo ("Abrir com"), que não tem nota de
+  /// origem e por isso não oferece a opção.
+  final ValueChanged<String>? onZipFolderChanged;
   final bool focused;
 
   /// Página atual do swipe (vizinhas ficam montadas, mas paradas).
@@ -561,6 +732,7 @@ class _ViewerPage extends ConsumerStatefulWidget {
     required this.onZoomChanged,
     this.fileOverride,
     this.onTapMedia,
+    this.onZipFolderChanged,
     this.focused = false,
     this.active = true,
   });
@@ -628,7 +800,11 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
       FileKind.docx => DocxFileViewer(file: f, onOpenExternal: ext),
       FileKind.epub => EpubFileViewer(file: f, onOpenExternal: ext),
       FileKind.pptx => PptxFileViewer(file: f, onOpenExternal: ext),
-      FileKind.zip => ZipFileViewer(file: f, onOpenExternal: ext),
+      FileKind.zip => ZipFileViewer(
+        file: f,
+        onOpenExternal: ext,
+        onFolderChanged: widget.onZipFolderChanged,
+      ),
       FileKind.html => HtmlFileViewer(file: f, onOpenExternal: ext),
       FileKind.text => TextFileViewer(file: f, onOpenExternal: ext),
       FileKind.code => TextFileViewer(

@@ -15,6 +15,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
+import '../backup/zip_note_plan.dart' show zipViewerSegments;
 import '../backup/zip_reader.dart' as zipstream;
 import '../media/media_cache.dart';
 import '../storage/media_storage.dart';
@@ -4665,15 +4666,9 @@ List<ZipEntryInfo> zipEntriesFromCentral(
 ) {
   final entries = <ZipEntryInfo>[];
   for (final file in central) {
-    final raw = file.name.replaceAll(r'\', '/');
-    final parts = <String>[];
-    for (final part in raw.split('/')) {
-      if (part == '..') {
-        if (parts.isNotEmpty) parts.removeLast();
-      } else if (part.isNotEmpty && part != '.') {
-        parts.add(part);
-      }
-    }
+    // Mesma normalização do recorte de "Extrair na nota": a pasta
+    // que a tela mostra é a pasta que a extração recorta.
+    final parts = zipViewerSegments(file.name);
     if (parts.isEmpty) continue;
     final isDirectory = !file.isFile;
     final path = isDirectory ? '${parts.join('/')}/' : parts.join('/');
@@ -4880,10 +4875,17 @@ class _ZipVisibleItem {
 class ZipFileViewer extends StatefulWidget {
   final File file;
   final VoidCallback onOpenExternal;
+
+  /// Pasta navegada agora (`''` = raiz), para o menu ⋮ da tela
+  /// saber o escopo de "Extrair na nota". Só o explorador de nível
+  /// superior passa isto: a pré-visualização de um ZIP dentro de
+  /// outro não muda o escopo do ZIP de fora.
+  final ValueChanged<String>? onFolderChanged;
   const ZipFileViewer({
     super.key,
     required this.file,
     required this.onOpenExternal,
+    this.onFolderChanged,
   });
 
   @override
@@ -4910,12 +4912,21 @@ class _ZipFileViewerState extends State<ZipFileViewer>
   void initState() {
     super.initState();
     initSearch();
+    widget.onFolderChanged?.call(_folder);
   }
 
   @override
   void dispose() {
     disposeSearch();
     super.dispose();
+  }
+
+  void _setFolder(String folder) {
+    setState(() {
+      _folder = folder;
+      matchIndex = -1;
+    });
+    widget.onFolderChanged?.call(folder);
   }
 
   @override
@@ -5214,12 +5225,11 @@ class _ZipFileViewerState extends State<ZipFileViewer>
                                   _folder.length - 1,
                                 );
                                 final slash = trimmed.lastIndexOf('/');
-                                setState(() {
-                                  _folder = slash < 0
+                                _setFolder(
+                                  slash < 0
                                       ? ''
-                                      : trimmed.substring(0, slash + 1);
-                                  matchIndex = -1;
-                                });
+                                      : trimmed.substring(0, slash + 1),
+                                );
                               },
                       ),
                       const Icon(Icons.folder_zip_outlined),
@@ -5291,10 +5301,7 @@ class _ZipFileViewerState extends State<ZipFileViewer>
                               onTap: () {
                                 if (item.isDirectory) {
                                   if (searching) closeSearch();
-                                  setState(() {
-                                    _folder = item.path;
-                                    matchIndex = -1;
-                                  });
+                                  _setFolder(item.path);
                                 } else if (item.entry != null) {
                                   _preview(item.entry!);
                                 }

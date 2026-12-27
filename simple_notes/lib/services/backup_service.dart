@@ -35,15 +35,22 @@ class BackupRestoreProgress {
   final int bytesDone;
   final int bytesTotal;
 
+  /// Fração 0..1 da operação inteira quando a contagem de itens
+  /// não anda (arquivo único gigante extraindo por bytes): quem
+  /// emite combina bytes da fase com o peso dela no total.
+  final double? fractionOverride;
+
   const BackupRestoreProgress({
     required this.message,
     this.current = 0,
     this.total = 0,
     this.bytesDone = 0,
     this.bytesTotal = 0,
+    this.fractionOverride,
   });
 
-  double? get fraction => total <= 0 ? null : current / total;
+  double? get fraction =>
+      fractionOverride ?? (total <= 0 ? null : current / total);
 }
 
 /// Por que um ZIP escolhido para restaurar não pôde ser restaurado
@@ -67,6 +74,41 @@ class ZipImportResult {
   final String? conversationId;
 
   const ZipImportResult(this.outcome, [this.conversationId]);
+}
+
+/// O que "Extrair na nota" vai adicionar, para a confirmação
+/// mostrar contagens antes de qualquer byte ser extraído.
+class ZipExtractSummary {
+  /// Pasta navegada no ZIP (`''` = raiz, o ZIP inteiro).
+  final String folder;
+  final int fileCount;
+  final int envelopeCount;
+
+  /// Entradas ignoradas (links simbólicos, nomes sem proveito).
+  final int skippedCount;
+  final int totalBytes;
+
+  const ZipExtractSummary({
+    required this.folder,
+    required this.fileCount,
+    required this.envelopeCount,
+    required this.skippedCount,
+    required this.totalBytes,
+  });
+
+  int get annotationCount => fileCount + envelopeCount;
+}
+
+class ZipExtractResult {
+  final ZipExtractSummary summary;
+
+  /// Primeira anotação extraída (para a nota rolar até ela).
+  final String firstAnnotationId;
+
+  const ZipExtractResult({
+    required this.summary,
+    required this.firstAnnotationId,
+  });
 }
 
 Future<void> _extractBackupZip(Map<String, Object> args) async {
@@ -1387,10 +1429,9 @@ class BackupService {
         plan,
         filesDir,
         onProgress: (current, bytesDone, bytesTotal) => onProgress(
-          BackupRestoreProgress(
-            message: 'Extraindo arquivos do ZIP...',
+          _zipExtractProgress(
+            plan,
             current: current,
-            total: overallTotal,
             bytesDone: bytesDone,
             bytesTotal: bytesTotal,
           ),
@@ -1400,56 +1441,16 @@ class BackupService {
       final conversation = await repo.create(
         titulo: zipNoteTitle(p.basename(zip.path), fallbackTitle),
       );
-      var inserted = 0;
-      Future<void> insertChildren(
-        List<ZipNoteNode> nodes,
-        String? envelopeId,
-      ) async {
-        if (nodes.isEmpty) return;
-        final base = inserted;
-        final items = <NewMessage>[
-          for (final node in nodes)
-            if (node.isEnvelope)
-              NewMessage.envelope(
-                node.name,
-                envelopeId: envelopeId,
-                data: node.effectiveModified,
-              )
-            else
-              NewMessage.arquivo(
-                tipo: _typeForZipEntry(node.name),
-                arquivo: File(p.join(filesDir.path, _tempFileName(node))),
-                nomeOriginal: node.name,
-                envelopeId: envelopeId,
-                data: node.modified,
-                // Extraído é temporário do app: move para a
-                // biblioteca, sem segunda cópia.
-                arquivoTemporario: true,
-              ),
-        ];
-        final ids = await repo.appendMessages(
-          conversation.id,
-          items,
-          envelopeId: envelopeId,
-          nestedLoading: true,
-          onProgress: (done) => onProgress(
-            BackupRestoreProgress(
-              message: 'Criando nota a partir do ZIP...',
-              current: plan.fileCount + base + done,
-              total: overallTotal,
-            ),
-          ),
-        );
-        inserted += nodes.length;
-        for (var i = 0; i < nodes.length; i++) {
-          if (nodes[i].isEnvelope) {
-            await insertChildren(nodes[i].children, ids[i]);
-          }
-        }
-      }
-
       try {
-        await insertChildren(plan.roots, null);
+        await _insertZipPlan(
+          conversationId: conversation.id,
+          envelopeId: null,
+          plan: plan,
+          filesDir: filesDir,
+          progressMessage: 'Criando nota a partir do ZIP...',
+          onProgress: onProgress,
+          insertedRootIds: <String>[],
+        );
       } catch (_) {
         // Rollback: a nota recém-criada (e a mídia já movida para
         // a biblioteca dela) some; o temporário é apagado no
@@ -1472,6 +1473,215 @@ class BackupService {
         await sessionDir.delete(recursive: true);
       }
     }
+  }
+
+  /// "Extrair na nota": extrai o conteúdo da pasta navegada do ZIP
+  /// ([folder], `''` = ZIP inteiro) para a nota de onde ele foi
+  /// aberto, no mesmo nível do ZIP ([envelopeId] dele), como
+  /// anotações no fim desse nível: arquivos na ordem das entradas,
+  /// pastas como envelopes aninhados (vazia = envelope vazio),
+  /// datas do ZIP preservadas. Mesmo plano, mesma extração em
+  /// fluxo, mesma sanitização (traversal ajustado, link simbólico
+  /// ignorado) e mesmo precheck de espaço da criação de nota.
+  ///
+  /// [confirm] recebe o resumo e decide antes de extrair qualquer
+  /// byte; recusar devolve `null` sem tocar na nota. Cancelar via
+  /// [isCancelled] (durante a extração em fluxo ou a gravação) ou
+  /// qualquer falha no meio faz rollback: as anotações já
+  /// inseridas desta extração somem (com a mídia movida) e o erro
+  /// sobe — nunca fica extração pela metade na nota.
+  Future<ZipExtractResult?> extractZipIntoNote(
+    File zip, {
+    required String conversationId,
+    String? envelopeId,
+    String folder = '',
+    required void Function(BackupRestoreProgress progress) onProgress,
+    required Future<bool> Function(ZipExtractSummary summary) confirm,
+    bool Function()? isCancelled,
+  }) async {
+    onProgress(
+      const BackupRestoreProgress(message: 'Lendo estrutura do ZIP...'),
+    );
+    final (entries, _) = await _inspectZipFile(zip);
+    if (isCancelled?.call() == true) throw const BackupCancelled();
+    final plan = buildZipNotePlan(zipEntriesUnderFolder(entries, folder));
+    if (plan.isEmpty) {
+      throw FormatException(
+        folder.isEmpty
+            ? 'O ZIP não contém arquivos nem pastas para extrair.'
+            : 'Esta pasta do ZIP não contém arquivos nem pastas '
+                  'para extrair.',
+      );
+    }
+    final summary = ZipExtractSummary(
+      folder: folder,
+      fileCount: plan.fileCount,
+      envelopeCount: plan.envelopeCount,
+      skippedCount: plan.skippedCount,
+      totalBytes: plan.totalBytes,
+    );
+    if (!await confirm(summary)) return null;
+    if (isCancelled?.call() == true) throw const BackupCancelled();
+
+    final cache = await getApplicationCacheDirectory();
+    final sessionDir = Directory(p.join(cache.path, _restoreTmp, _uuid.v4()));
+    final filesDir = Directory(p.join(sessionDir.path, 'files'));
+    await filesDir.create(recursive: true);
+    final overallTotal = plan.fileCount + plan.annotationCount;
+    final insertedRootIds = <String>[];
+    try {
+      await _extractZipFiles(
+        zip,
+        plan,
+        filesDir,
+        isCancelled: isCancelled,
+        onProgress: (current, bytesDone, bytesTotal) => onProgress(
+          _zipExtractProgress(
+            plan,
+            current: current,
+            bytesDone: bytesDone,
+            bytesTotal: bytesTotal,
+          ),
+        ),
+      );
+      await _insertZipPlan(
+        conversationId: conversationId,
+        envelopeId: envelopeId,
+        plan: plan,
+        filesDir: filesDir,
+        progressMessage: 'Extraindo na nota...',
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+        insertedRootIds: insertedRootIds,
+      );
+      onProgress(
+        BackupRestoreProgress(
+          message: 'Extraindo na nota...',
+          current: overallTotal,
+          total: overallTotal,
+        ),
+      );
+      return ZipExtractResult(
+        summary: summary,
+        firstAnnotationId: insertedRootIds.first,
+      );
+    } catch (_) {
+      // Rollback: só o que ESTA extração inseriu (raízes e tudo
+      // dentro delas) sai da nota; o resto nem é tocado.
+      if (insertedRootIds.isNotEmpty) {
+        try {
+          await repo.deleteMessagesMany(
+            insertedRootIds,
+            nestedLoading: true,
+          );
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      if (await sessionDir.exists()) {
+        await sessionDir.delete(recursive: true);
+      }
+    }
+  }
+
+  /// Progresso da fase de extração: contagem de arquivos mais a
+  /// fração por bytes (arquivo único gigante anda a barra pelos
+  /// bytes, ponderado pelo peso da extração no total).
+  static BackupRestoreProgress _zipExtractProgress(
+    ZipNotePlan plan, {
+    required int current,
+    required int bytesDone,
+    required int bytesTotal,
+  }) {
+    final overallTotal = plan.fileCount + plan.annotationCount;
+    return BackupRestoreProgress(
+      message: 'Extraindo arquivos do ZIP...',
+      current: current,
+      total: overallTotal,
+      bytesDone: bytesDone,
+      bytesTotal: bytesTotal,
+      fractionOverride: overallTotal <= 0
+          ? 1
+          : bytesTotal > 0
+          ? (bytesDone / bytesTotal) * (plan.fileCount / overallTotal)
+          : current / overallTotal,
+    );
+  }
+
+  /// Grava o plano como anotações de [conversationId] sob
+  /// [envelopeId], nível a nível na ordem do plano. As raízes
+  /// inseridas vão para [insertedRootIds] assim que existem (é o
+  /// que o rollback apaga). Cancelamento entre níveis ou dentro
+  /// de um lote ([ConversationRepository.appendMessages] devolve
+  /// lista vazia) vira [BackupCancelled].
+  Future<void> _insertZipPlan({
+    required String conversationId,
+    required String? envelopeId,
+    required ZipNotePlan plan,
+    required Directory filesDir,
+    required String progressMessage,
+    required void Function(BackupRestoreProgress progress) onProgress,
+    bool Function()? isCancelled,
+    required List<String> insertedRootIds,
+  }) async {
+    final overallTotal = plan.fileCount + plan.annotationCount;
+    var inserted = 0;
+    Future<void> insertChildren(
+      List<ZipNoteNode> nodes,
+      String? parentEnvelopeId,
+      bool isRoot,
+    ) async {
+      if (nodes.isEmpty) return;
+      if (isCancelled?.call() == true) throw const BackupCancelled();
+      final base = inserted;
+      final items = <NewMessage>[
+        for (final node in nodes)
+          if (node.isEnvelope)
+            NewMessage.envelope(
+              node.name,
+              envelopeId: parentEnvelopeId,
+              data: node.effectiveModified,
+            )
+          else
+            NewMessage.arquivo(
+              tipo: _typeForZipEntry(node.name),
+              arquivo: File(p.join(filesDir.path, _tempFileName(node))),
+              nomeOriginal: node.name,
+              envelopeId: parentEnvelopeId,
+              data: node.modified,
+              // Extraído é temporário do app: move para a
+              // biblioteca, sem segunda cópia.
+              arquivoTemporario: true,
+            ),
+      ];
+      final ids = await repo.appendMessages(
+        conversationId,
+        items,
+        envelopeId: parentEnvelopeId,
+        isCancelled: isCancelled,
+        nestedLoading: true,
+        onProgress: (done) => onProgress(
+          BackupRestoreProgress(
+            message: progressMessage,
+            current: plan.fileCount + base + done,
+            total: overallTotal,
+          ),
+        ),
+      );
+      if (ids.length != nodes.length) {
+        // Lote cancelado no meio: nada deste nível entrou.
+        throw const BackupCancelled();
+      }
+      inserted += nodes.length;
+      if (isRoot) insertedRootIds.addAll(ids);
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].isEnvelope) {
+          await insertChildren(nodes[i].children, ids[i], false);
+        }
+      }
+    }
+
+    await insertChildren(plan.roots, envelopeId, true);
   }
 
   /// Tipo como no envio normal (MIME pela extensão), com `.folha`
@@ -1572,7 +1782,9 @@ class BackupService {
     Directory filesDir, {
     required void Function(int current, int bytesDone, int bytesTotal)
         onProgress,
+    bool Function()? isCancelled,
   }) async {
+    if (isCancelled?.call() == true) throw const BackupCancelled();
     final indexes = plan.fileEntryIndexes;
     if (indexes.isEmpty) return;
     // Nome temporário por entrada, na mesma ordem dos índices.
@@ -1593,14 +1805,36 @@ class BackupService {
     final errors = ReceivePort();
     final exit = ReceivePort();
     final result = Completer<void>();
+    Isolate? isolate;
+
+    // Cancelar mata a isolate no meio do arquivo (o progresso por
+    // bytes chega a cada ~1 MB, então a resposta é imediata mesmo
+    // num arquivo gigante); o parcial some com a sessão
+    // temporária de quem chamou. O exit que o kill dispara não
+    // vira erro porque o resultado já está completo.
+    void cancelExtraction() {
+      if (result.isCompleted) return;
+      isolate?.kill(priority: Isolate.immediate);
+      result.completeError(const BackupCancelled());
+    }
 
     messagePort.listen((message) {
       if (message is! Map) return;
+      if (isCancelled?.call() == true &&
+          message['type'] != 'started') {
+        cancelExtraction();
+        return;
+      }
       switch (message['type']) {
         case 'started':
           final controlPort = message['controlPort'] as SendPort;
           unawaited(() async {
             try {
+              if (isCancelled?.call() == true) {
+                controlPort.send(false);
+                cancelExtraction();
+                return;
+              }
               // Mesma regra da restauração: sem teto arbitrário,
               // recusa só se não couber no espaço livre, e o
               // isolate recebe quantos bytes pode escrever
@@ -1608,6 +1842,11 @@ class BackupService {
               const margin = 64 * 1024 * 1024;
               final declaredBytes = message['totalBytes'] as int;
               final free = await availableBytes();
+              if (isCancelled?.call() == true) {
+                controlPort.send(false);
+                cancelExtraction();
+                return;
+              }
               if (free != null && free < declaredBytes + margin) {
                 throw Exception(
                   'Espaço insuficiente para criar a nota a partir '
@@ -1656,7 +1895,7 @@ class BackupService {
     });
 
     try {
-      await Isolate.spawn(
+      isolate = await Isolate.spawn(
         _extractZipEntries,
         {
           'sendPort': messagePort.sendPort,

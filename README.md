@@ -134,7 +134,6 @@ versão o build de release ainda usa a assinatura de debug e o
 ├── especificacao.md       # Requisitos e comportamento detalhados
 ├── mapa.txt               # Mapa do projeto: onde alterar cada coisa
 ├── bussola.txt            # Bússola do projeto
-├── PLANO_SPRINTS_18_26.md # Plano das Sprints 18–26 e o entregue depois
 └── simple_notes/          # Aplicativo Flutter
     ├── lib/
     │   ├── backup/        # Manifesto e ZIP em fluxo (backup e ZIP→nota)

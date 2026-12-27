@@ -67,6 +67,24 @@ void main() {
       );
     });
 
+    test('ZIP na nota ganha extrair na nota; fora da nota, não', () {
+      expect(
+        mediaMenuActions(kind: FileKind.zip, inNote: true),
+        [
+          MediaMenuAction.showInNote,
+          MediaMenuAction.extractZip,
+          MediaMenuAction.share,
+          MediaMenuAction.delete,
+          MediaMenuAction.search,
+          MediaMenuAction.openExternal,
+        ],
+      );
+      expect(
+        mediaMenuActions(kind: FileKind.zip, inNote: false),
+        isNot(contains(MediaMenuAction.extractZip)),
+      );
+    });
+
     test('fora de uma nota esconde mostrar/compartilhar/excluir', () {
       expect(
         mediaMenuActions(kind: FileKind.image, inNote: false),

@@ -102,7 +102,7 @@
 >
 > **Nota de versão (7.0 → 8.0) — pós-Sprint 26, estado real conferido
 > no código:** o nome definitivo é **Envelo Notes** e o vocabulário da
-> interface é **nota/anotação** (não conversa/mensagem). RF29 a RF37
+> interface é **nota/anotação** (não conversa/mensagem). RF29 a RF38
 > cobrem os quatro idiomas da interface, checklist e tabela dentro da
 > anotação, os visualizadores internos expandidos (XLSX/XLSM, DOCX,
 > EPUB, PPTX, ZIP e HTML, com busca dentro do arquivo e links
@@ -1346,6 +1346,42 @@ na recusa.
   - texto/código/Markdown/CSV exibido: início até **1 MB**, com aviso;
     destaque de sintaxe até 150 KB — RF13;
   - extração de ZIP: só *store*/*deflate*, sem senha (acima).
+
+### RF38 (novo em 8.0) — Busca avançada por tamanho/miniatura; extrair ZIP na nota
+- **Ordenar por tamanho**: resultados da busca avançada ordenam por
+  envio/posição, alfabética ou **tamanho (espaço ocupado)**,
+  crescente/decrescente pelo mesmo gesto (toque no ativo inverte).
+  Tamanho: arquivo/Folha = tamanho real gravado no banco; texto
+  (checklist/tabela inclusos) = bytes UTF-8 do conteúdo; envelope =
+  nome + soma recursiva do conteúdo. Desconhecido (arquivo antigo sem
+  tamanho no banco) vai sempre para o fim, nas duas direções.
+- **Tamanho ao lado da data** de cada resultado, formatado
+  (B/KB/MB/GB); desconhecido mostra só a data.
+- **Miniatura no resultado** (64×64): foto e vídeo com prévia real,
+  Folha com sua miniatura, documento/áudio com ícone+formato,
+  texto/envelope com ícone do tipo, todos no mesmo espaço. A busca é
+  dentro da nota aberta (desbloqueada se protegida); nada é revelado
+  fora desse perímetro. Na seleção múltipla a miniatura continua
+  visível e a marcação de selecionado fica na lateral direita do
+  item, em espaço fixo que não desloca o conteúdo.
+- **Pré-visualização pela miniatura**: tocar na miniatura mostra a
+  informação/conteúdo da anotação sem levar para a posição dela na
+  nota — arquivo no visualizador interno de sempre, Folha na própria
+  Folha, texto (checklist/tabela inclusos) e envelope em folha
+  inferior só de leitura; voltar retorna à lista no mesmo ponto,
+  ordenação e seleção. Vale também no modo seleção (selecionar é
+  pelo item e pela marcação à direita); tocar no resto do item
+  continua levando à posição na nota. Dentro da pré-visualização,
+  **Mostrar na nota** (menu ⋮ da mídia) fecha a pré-visualização e a
+  lista e leva para a nota rolando até a anotação destacada, no
+  contêiner certo — o pedido atravessa a lista de resultados.
+- **Extrair na nota**: dentro de um ZIP aberto a partir de uma nota, o
+  menu ⋮ oferece **"Extrair na nota"** — extrai o conteúdo da pasta
+  atual navegada (raiz = ZIP inteiro) para a mesma nota e nível de
+  envelope do ZIP, pastas virando envelopes aninhados, datas e ordem
+  preservadas, com confirmação (contagens/tamanho), pílula por bytes,
+  cancelamento pelo próprio ⋮ e rollback se falhar/cancelar. ZIP sem
+  nota de origem ("Abrir com") não oferece a opção.
 
 ---
 

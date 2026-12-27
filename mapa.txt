@@ -112,7 +112,12 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
   da mídia, backup compartilhar/salvar no dispositivo, opção única
   restaurar/criar nota de ZIP (ZIP qualquer → nota, pastas = envelopes
   aninhados), ZIP em fluxo próprio e arquivo gigante interno, com limites
-  técnicos declarados. Schema continua v7; backup continua formato 4.
+  técnicos declarados; busca avançada ordena por tamanho com tamanho ao
+  lado da data, miniatura maior visível também na seleção (marcação à
+  direita) e pré-visualização ao tocar na miniatura sem sair da busca,
+  e o ZIP aberto na nota extrai
+  na nota pelo ⋮ (pasta atual, envelopes/datas/ordem, RF38). Schema
+  continua v7; backup continua formato 4.
 
 --------------------------------------------------------------------------------
 1. ESTRUTURA DE DIRETÓRIOS (real)

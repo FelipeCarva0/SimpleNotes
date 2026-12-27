@@ -13,6 +13,7 @@ enum MediaMenuAction {
   editImage,
   editVideo,
   showInNote,
+  extractZip,
   share,
   delete,
   search,
@@ -36,10 +37,11 @@ const searchableFileKinds = <FileKind>{
 };
 
 /// Opções do menu ⋮, na ordem da tela: editar (só imagem/vídeo),
-/// mostrar na nota, compartilhar, excluir e, depois, as que já
-/// existiam (pesquisar onde aplicável, modo leitura do PDF e abrir
-/// em outro app). [inNote] falso (arquivo sem anotação) esconde
-/// mostrar/compartilhar/excluir, que dependem da anotação.
+/// mostrar na nota, extrair na nota (só ZIP dentro de uma nota),
+/// compartilhar, excluir e, depois, as que já existiam (pesquisar
+/// onde aplicável, modo leitura do PDF e abrir em outro app).
+/// [inNote] falso (arquivo sem anotação, ex.: "Abrir com") esconde
+/// mostrar/extrair/compartilhar/excluir, que dependem da anotação.
 List<MediaMenuAction> mediaMenuActions({
   required FileKind kind,
   required bool inNote,
@@ -48,6 +50,7 @@ List<MediaMenuAction> mediaMenuActions({
     if (kind == FileKind.image) MediaMenuAction.editImage,
     if (kind == FileKind.video) MediaMenuAction.editVideo,
     if (inNote) MediaMenuAction.showInNote,
+    if (inNote && kind == FileKind.zip) MediaMenuAction.extractZip,
     if (inNote) MediaMenuAction.share,
     if (inNote) MediaMenuAction.delete,
     if (searchableFileKinds.contains(kind)) MediaMenuAction.search,

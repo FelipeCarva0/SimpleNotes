@@ -66,7 +66,7 @@ TAGS
 
 BUSCA
 - Busca dentro da nota e por palavra: lib/screens/chat_screen.dart; lib/search/word_search_session.dart (WordSearchSession).
-- Tela de resultados e ações em lote: lib/screens/search_results_screen.dart (SearchResultsScreen).
+- Tela de resultados, ordenação (envio/alfabética/tamanho), tamanho ao lado da data, miniatura 64×64 com pré-visualização ao toque, seleção com marcação à direita e ações em lote: lib/screens/search_results_screen.dart (SearchResultsScreen, _ResultThumbnail, _AnnotationPreviewSheet); tamanhos e ordenação: lib/search/message_search.dart (annotationSizesBytes, sortSearchHits, SearchSortMode).
 - Opções e filtros: lib/widgets/search_options_sheet.dart (showSearchOptionsSheet, showSearchFilterSheet); lib/search/message_filter.dart (MessageFilter), lib/search/message_search.dart (SearchHit).
 - Normalização e destaque: lib/utils/text_normalize.dart; lib/widgets/highlighted_text.dart (SearchHighlight).
 
@@ -99,7 +99,7 @@ FOLHA
 
 BACKUP E ZIP
 - Entradas na Home (exportar, compartilhar/salvar no dispositivo, "Restaurar backup ou criar nota de um ZIP"): lib/screens/home_screen.dart (_importZip e diálogo de destino).
-- Exportar, restaurar, importar ZIP, criar nota de ZIP qualquer: lib/services/backup_service.dart (BackupService.exportConversation, restoreBackup, importZip, createNoteFromZip, BackupDestination, ZipImportOutcome, ZipImportProblem).
+- Exportar, restaurar, importar ZIP, criar nota de ZIP qualquer: lib/services/backup_service.dart (BackupService.exportConversation, restoreBackup, importZip, createNoteFromZip, extractZipIntoNote, BackupDestination, ZipImportOutcome, ZipImportProblem).
 - Formato e validação do manifesto: lib/backup/backup_manifest.dart (validateBackupManifest, remapBackupIds, isSafeEntryName).
 - Plano de pastas/arquivos do ZIP que vira nota: lib/backup/zip_note_plan.dart (ZipNotePlan, ZipNoteNode, ZipEntryDescriptor).
 - Escrita/leitura de ZIP em fluxo: lib/backup/zip_writer.dart (StreamingZipWriter), lib/backup/zip_reader.dart (StreamingZipReader, ZipEntryInfo).

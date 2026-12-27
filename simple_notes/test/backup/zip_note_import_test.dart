@@ -9,6 +9,7 @@ import 'package:simple_notes/backup/zip_note_plan.dart';
 import 'package:simple_notes/database/app_database.dart';
 import 'package:simple_notes/database/tables.dart' show MessageType;
 import 'package:simple_notes/repositories/conversation_repository.dart';
+import 'package:simple_notes/repositories/new_message.dart';
 import 'package:simple_notes/security/app_lock_shield.dart';
 import 'package:simple_notes/services/backup_service.dart';
 import 'package:simple_notes/storage/media_storage.dart';
@@ -153,6 +154,47 @@ void main() {
       expect(plan.envelopeCount, 4);
       expect(plan.skippedCount, 1);
       expect(plan.fileEntryIndexes, [0, 1, 2, 5]);
+    });
+
+    test('recorte por pasta rebaseia e preserva o índice central', () {
+      const entries = [
+        ZipEntryDescriptor(name: 'raiz.txt', isFile: true, size: 1),
+        ZipEntryDescriptor(name: 'fotos/', isFile: false),
+        ZipEntryDescriptor(name: 'fotos/gato.jpg', isFile: true, size: 2),
+        ZipEntryDescriptor(
+          name: 'fotos/sub/cao.jpg',
+          isFile: true,
+          size: 3,
+        ),
+        ZipEntryDescriptor(name: 'fotos2/fora.jpg', isFile: true, size: 4),
+        ZipEntryDescriptor(
+          name: 'fotos/link.jpg',
+          isFile: true,
+          isSymbolicLink: true,
+        ),
+      ];
+      final cut = zipEntriesUnderFolder(entries, 'fotos/');
+      expect(cut.map((e) => e.name), [
+        'gato.jpg',
+        'sub/cao.jpg',
+        'link.jpg',
+      ]);
+      expect(cut.map((e) => e.sourceIndex), [2, 3, 5]);
+
+      final plan = buildZipNotePlan(cut);
+      expect(plan.roots.map((n) => n.name), ['gato.jpg', 'sub']);
+      expect(plan.fileEntryIndexes, [2, 3]);
+      expect(plan.skippedCount, 1);
+
+      // Raiz = tudo, normalizado como o explorador mostra.
+      final root = zipEntriesUnderFolder(const [
+        ZipEntryDescriptor(name: '../fora.txt', isFile: true),
+        ZipEntryDescriptor(name: 'a/../b.txt', isFile: true),
+      ], '');
+      expect(root.map((e) => e.name), ['fora.txt', 'b.txt']);
+
+      // Pasta vazia/inexistente recorta nada.
+      expect(zipEntriesUnderFolder(entries, 'nada/'), isEmpty);
     });
 
     test('título vem do nome do ZIP sem extensão', () {
@@ -489,6 +531,128 @@ void main() {
         expect(dottedResult.outcome, ZipImportOutcome.restoredBackup);
       },
     );
+
+    test(
+      'extrair pasta na nota: mesmo nível do ZIP, ordem e datas',
+      () async {
+        final zip = await writeZip('pacote.zip', [
+          _ZipEntry.file('raiz.txt', utf8.encode('r'), DateTime(2024, 1, 1)),
+          _ZipEntry.file('fotos/gato.jpg', [1, 2], DateTime(2022, 1, 2)),
+          _ZipEntry.dir('fotos/vazia/', DateTime(2020, 5, 6)),
+          _ZipEntry.file('fotos/sub/cao.jpg', [3], DateTime(2021, 6, 7)),
+          _ZipEntry.symlink('fotos/link.jpg', '/etc/passwd', DateTime(2019)),
+          _ZipEntry.file('docs/a.txt', utf8.encode('a'), DateTime(2024, 2, 2)),
+        ]);
+        final conversation = await repo.create(titulo: 'Destino');
+        final envelopeId = (await repo.appendMessages(conversation.id, [
+          const NewMessage.envelope('Envelope do ZIP'),
+        ])).single;
+
+        ZipExtractSummary? asked;
+        final result = await service.extractZipIntoNote(
+          zip,
+          conversationId: conversation.id,
+          envelopeId: envelopeId,
+          folder: 'fotos/',
+          onProgress: (_) {},
+          confirm: (summary) async {
+            asked = summary;
+            return true;
+          },
+        );
+        expect(asked!.fileCount, 2);
+        expect(asked!.envelopeCount, 2); // vazia + sub
+        expect(asked!.skippedCount, 1);
+        expect(result, isNotNull);
+
+        final rows = await repo.getMessageRowsRaw(conversation.id);
+        // Só o conteúdo de fotos/ entrou (raiz/docs fora), sob o
+        // envelope onde o ZIP estava, na ordem das entradas.
+        final extracted =
+            rows.where((r) => r.envelopeId == envelopeId).toList()
+              ..sort((a, b) => a.position.compareTo(b.position));
+        String label(MessageRow r) =>
+            r.conteudoTexto ?? r.arquivoNomeOriginal ?? '';
+        expect(extracted.map(label), ['gato.jpg', 'vazia', 'sub']);
+        expect(result!.firstAnnotationId, extracted.first.id);
+        expect(extracted.first.data, DateTime(2022, 1, 2));
+        expect(extracted[1].tipo, MessageType.envelope);
+        expect(extracted[1].data, DateTime(2020, 5, 6));
+        final sub = rows.where((r) => r.envelopeId == extracted[2].id);
+        expect(sub.single.arquivoNomeOriginal, 'cao.jpg');
+        expect(sub.single.data, DateTime(2021, 6, 7));
+        expect(
+          rows.any((r) => r.arquivoNomeOriginal == 'raiz.txt'),
+          isFalse,
+        );
+        for (final row in rows.where((r) => r.arquivoPath != null)) {
+          expect(
+            File('${tempDir.path}/${row.arquivoPath}').existsSync(),
+            isTrue,
+            reason: row.arquivoPath,
+          );
+        }
+      },
+    );
+
+    test('extrair recusado ou pasta vazia não adiciona nada', () async {
+      final zip = await writeZip('pacote2.zip', [
+        _ZipEntry.file('a.txt', utf8.encode('a'), DateTime(2024, 1, 1)),
+        _ZipEntry.dir('vazia/', DateTime(2024, 1, 1)),
+      ]);
+      final conversation = await repo.create(titulo: 'Destino');
+
+      final refused = await service.extractZipIntoNote(
+        zip,
+        conversationId: conversation.id,
+        onProgress: (_) {},
+        confirm: (_) async => false,
+      );
+      expect(refused, isNull);
+      expect(await repo.getMessageRowsRaw(conversation.id), isEmpty);
+
+      await expectLater(
+        service.extractZipIntoNote(
+          zip,
+          conversationId: conversation.id,
+          folder: 'vazia/',
+          onProgress: (_) {},
+          confirm: (_) async => fail('pasta vazia não pede confirmação'),
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await repo.getMessageRowsRaw(conversation.id), isEmpty);
+    });
+
+    test('cancelar na gravação faz rollback do que já entrou', () async {
+      final zip = await writeZip('pacote3.zip', [
+        _ZipEntry.file(
+          'pasta/dentro.txt',
+          utf8.encode('x'),
+          DateTime(2024, 1, 1),
+        ),
+      ]);
+      final conversation = await repo.create(titulo: 'Destino');
+      var cancelled = false;
+
+      // A raiz (envelope pasta) entra e o progresso dela liga o
+      // cancelamento; o filho não entra e a raiz sai no rollback.
+      await expectLater(
+        service.extractZipIntoNote(
+          zip,
+          conversationId: conversation.id,
+          onProgress: (progress) {
+            if (progress.message == 'Extraindo na nota...') {
+              cancelled = true;
+            }
+          },
+          confirm: (_) async => true,
+          isCancelled: () => cancelled,
+        ),
+        throwsA(isA<BackupCancelled>()),
+      );
+      expect(await repo.getMessageRowsRaw(conversation.id), isEmpty);
+    });
 
     test('criar nota de ZIP vazio é erro e não cria nota', () async {
       final zip = await writeZip('vazio.zip', const []);

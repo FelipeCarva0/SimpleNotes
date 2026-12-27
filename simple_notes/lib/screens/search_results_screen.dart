@@ -1,6 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 import '../database/tables.dart' show MessageType;
+import '../folha/folha_thumbnail.dart';
+import '../media/media_cache.dart';
+import '../media/video_thumbnail_service.dart';
 import '../models/message.dart';
 import '../models/tag.dart';
 import '../providers/conversation_providers.dart';
@@ -13,6 +19,10 @@ import '../widgets/tag_chip.dart';
 import '../widgets/tag_picker_many_sheet.dart';
 import '../widgets/search_options_sheet.dart';
 import '../widgets/app_state_view.dart';
+import '../widgets/structured_text.dart'
+    show StructuredTextView, isChecklistText, isTableText;
+import 'file_viewer_screen.dart' show FileViewerScreen;
+import 'folha_editor_screen.dart' show FolhaEditorScreen;
 import '../l10n/translations.dart';
 import '../widgets/landscape_form_dialog.dart';
 
@@ -41,18 +51,17 @@ class SearchResultsScreen extends ConsumerStatefulWidget {
       _SearchResultsScreenState();
 }
 
-enum _SortMode { sent, alpha }
-
 class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
   late MessageFilter _filter = widget.initialFilter;
 
-  // Ordem da lista: por envio (posição na nota) ou alfabética pelo
-  // texto/nome exibido. Tocar no ícone da ordem ativa inverte a
-  // lista; tocar no outro troca a ordem.
-  _SortMode _sortMode = _SortMode.sent;
+  // Ordem da lista: por envio (posição na nota), alfabética pelo
+  // texto/nome exibido ou por tamanho (espaço ocupado). Tocar no
+  // ícone da ordem ativa inverte a lista; tocar em outro troca a
+  // ordem (começando crescente).
+  SearchSortMode _sortMode = SearchSortMode.sent;
   bool _sortAscending = true;
 
-  void _tapSort(_SortMode mode) {
+  void _tapSort(SearchSortMode mode) {
     setState(() {
       if (_sortMode == mode) {
         _sortAscending = !_sortAscending;
@@ -63,21 +72,10 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     });
   }
 
-  List<SearchHit> _sorted(List<SearchHit> hits) {
-    final sorted = [...hits];
-    sorted.sort((a, b) {
-      final cmp = _sortMode == _SortMode.sent
-          ? a.index.compareTo(b.index)
-          : shownText(a.message)
-                .toLowerCase()
-                .compareTo(shownText(b.message).toLowerCase());
-      final tie = cmp != 0 ? cmp : a.index.compareTo(b.index);
-      return _sortAscending ? tie : -tie;
-    });
-    return sorted;
-  }
+  List<SearchHit> _sorted(List<SearchHit> hits) =>
+      sortSearchHits(hits, _sortMode, _sortAscending, _sizesCache);
 
-  Widget _sortButton(_SortMode mode, IconData icon, String tooltip) {
+  Widget _sortButton(SearchSortMode mode, IconData icon, String tooltip) {
     final scheme = Theme.of(context).colorScheme;
     final active = _sortMode == mode;
     return IconButton(
@@ -113,6 +111,11 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
   final Map<MessageFilter, List<SearchHit>> _hitsCache = {};
   List<Message>? _messagesByIdSource;
   Map<String, Message> _messagesByIdCache = const {};
+  // Tamanho de cada anotação (ver `annotationSizesBytes`), calculado
+  // uma vez por lista de anotações: ordenar/exibir não sonda disco
+  // nem ressoma envelope a cada reconstrução.
+  List<Message>? _sizesSource;
+  Map<String, int?> _sizesCache = const {};
 
   void _exitSelection() {
     setState(() {
@@ -355,6 +358,16 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
             );
           },
           data: (messages) {
+            if (!identical(_messagesByIdSource, messages)) {
+              _messagesByIdSource = messages;
+              _messagesByIdCache = {
+                for (final message in messages) message.id: message,
+              };
+            }
+            if (!identical(_sizesSource, messages)) {
+              _sizesSource = messages;
+              _sizesCache = annotationSizesBytes(messages);
+            }
             final hits = _sorted(_hits ?? const <SearchHit>[]);
             if (_computing) {
               return const Center(child: CircularProgressIndicator());
@@ -376,12 +389,6 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
               );
             }
 
-            if (!identical(_messagesByIdSource, messages)) {
-              _messagesByIdSource = messages;
-              _messagesByIdCache = {
-                for (final message in messages) message.id: message,
-              };
-            }
             final messagesById = _messagesByIdCache;
             return ListView.separated(
               itemCount: hits.length,
@@ -395,10 +402,22 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
                 );
                 return _ResultTile(
                   hit: hit,
+                  sizeBytes: _sizesCache[hit.message.id],
                   tag: tagsById[hit.message.tagId],
                   containerPath: containerPath,
                   selecting: _selecting,
                   checked: checked,
+                  onPreview: () => _previewHit(
+                    hit,
+                    hit.message.tipo == MessageType.envelope
+                        ? messagesById.values
+                              .where(
+                                (other) =>
+                                    other.envelopeId == hit.message.id,
+                              )
+                              .length
+                        : null,
+                  ),
                   onTap: () {
                     if (_selecting) {
                       _toggleSelected(hit.message.id);
@@ -419,6 +438,89 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
             );
           },
         ),
+      ),
+    );
+  }
+
+  /// Pré-visualização pelo toque na miniatura: mostra a
+  /// informação/conteúdo da anotação SEM levar para a posição dela
+  /// na nota — voltar retorna a esta lista, no mesmo ponto,
+  /// ordenação e seleção. Arquivo abre no visualizador interno de
+  /// sempre (foto/vídeo deslizam entre as mídias da nota, como ao
+  /// abrir pela nota); Folha abre na própria Folha; texto e
+  /// envelope mostram o conteúdo numa folha inferior.
+  Future<void> _previewHit(SearchHit hit, int? envelopeItems) async {
+    final m = hit.message;
+    switch (m.tipo) {
+      case MessageType.imagem:
+      case MessageType.video:
+      case MessageType.audio:
+      case MessageType.documento:
+        if (m.arquivoPath == null) return;
+        // O visualizador devolve o id da anotação quando o usuário
+        // pede "Mostrar na nota" (ou extrai um ZIP na nota): esse
+        // pedido tem que atravessar esta lista e cair na nota, não
+        // parar aqui. Fechar sem pedido (voltar) devolve null e a
+        // lista continua onde estava.
+        final showId = await Navigator.of(context).push<String>(
+          MaterialPageRoute(builder: (_) => FileViewerScreen(message: m)),
+        );
+        if (showId == null || !mounted) return;
+        await _showInNoteFromPreview(hit, showId);
+      case MessageType.folha:
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => FolhaEditorScreen(
+              conversationId: m.conversationId,
+              message: m,
+            ),
+          ),
+        );
+      case MessageType.texto:
+      case MessageType.envelope:
+        await showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          showDragHandle: true,
+          builder: (context) => _AnnotationPreviewSheet(
+            message: m,
+            sizeBytes: _sizesCache[m.id],
+            envelopeItems: envelopeItems,
+          ),
+        );
+    }
+  }
+
+  /// "Mostrar na nota" pedido dentro da pré-visualização: fecha
+  /// também esta lista devolvendo o resultado alvo, e a tela da
+  /// nota rola até a anotação e a destaca (inclusive trocando de
+  /// envelope) — o mesmo caminho do toque no item. O alvo pode
+  /// ser outra mídia (deslizou no visualizador) ou uma anotação
+  /// recém-extraída de um ZIP, por isso a busca no banco quando
+  /// ele não está na lista já carregada.
+  Future<void> _showInNoteFromPreview(
+    SearchHit hit,
+    String messageId,
+  ) async {
+    var target = _messagesByIdCache[messageId];
+    if (target == null) {
+      final found = await ref
+          .read(conversationRepositoryProvider)
+          .getMessagesByIds([messageId]);
+      if (!mounted || found.isEmpty) return;
+      target = found.first;
+    }
+    if (!mounted) return;
+    final all = _messagesByIdSource;
+    final index = all == null
+        ? hit.index
+        : all.indexWhere((message) => message.id == messageId);
+    Navigator.pop(
+      context,
+      SearchHit(
+        index: index >= 0 ? index : hit.index,
+        message: target,
+        matches: const [],
       ),
     );
   }
@@ -445,14 +547,19 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
       title: Text(tr('Resultados')),
       actions: [
         _sortButton(
-          _SortMode.sent,
+          SearchSortMode.sent,
           Icons.schedule_outlined,
           tr('Ordem de envio'),
         ),
         _sortButton(
-          _SortMode.alpha,
+          SearchSortMode.alpha,
           Icons.sort_by_alpha,
           tr('Ordem alfabética'),
+        ),
+        _sortButton(
+          SearchSortMode.size,
+          Icons.storage_outlined,
+          tr('Ordem por tamanho'),
         ),
         IconButton(
           icon: const Icon(Icons.checklist),
@@ -517,41 +624,33 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
 
 class _ResultTile extends StatelessWidget {
   final SearchHit hit;
+
+  /// Espaço ocupado pela anotação; `null` = desconhecido (não
+  /// exibido), ver `annotationSizesBytes`.
+  final int? sizeBytes;
   final Tag? tag;
   final String? containerPath;
   final bool selecting;
   final bool checked;
+
+  /// Toque na miniatura: pré-visualiza sem sair da busca (vale
+  /// também no modo seleção; selecionar é pelo item e pela
+  /// marcação à direita).
+  final VoidCallback onPreview;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
   const _ResultTile({
     required this.hit,
+    required this.sizeBytes,
     required this.tag,
     required this.containerPath,
     required this.selecting,
     required this.checked,
+    required this.onPreview,
     required this.onTap,
     this.onLongPress,
   });
-
-  IconData get _icon {
-    switch (hit.message.tipo) {
-      case MessageType.texto:
-        return Icons.chat_bubble_outline;
-      case MessageType.imagem:
-        return Icons.image_outlined;
-      case MessageType.video:
-        return Icons.videocam_outlined;
-      case MessageType.audio:
-        return Icons.audiotrack_outlined;
-      case MessageType.documento:
-        return Icons.insert_drive_file_outlined;
-      case MessageType.envelope:
-        return Icons.folder_outlined;
-      case MessageType.folha:
-        return Icons.draw_outlined;
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -566,9 +665,15 @@ class _ResultTile extends StatelessWidget {
       originalNameOnly: hit.matches.isEmpty,
     );
 
-    final leading = selecting
-        ? Checkbox(value: checked, onChanged: (_) => onTap())
-        : Icon(_icon);
+    // A miniatura fica visível também na seleção; a marcação de
+    // selecionado vai na lateral direita (trailing), sem deslocar
+    // o conteúdo. Tocar na miniatura pré-visualiza a anotação sem
+    // levar para a posição dela na nota — inclusive selecionando.
+    final leading = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onPreview,
+      child: _ResultThumbnail(message: m),
+    );
 
     final subtitleParts = <Widget>[
       highlightedText(
@@ -585,7 +690,9 @@ class _ResultTile extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            formatDate(m.data),
+            sizeBytes == null
+                ? formatDate(m.data)
+                : '${formatDate(m.data)} · ${formatBytes(sizeBytes)}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           if (tag != null) TagChip(tag: tag!, compact: true, maxWidth: 120),
@@ -619,12 +726,315 @@ class _ResultTile extends StatelessWidget {
       ),
       onTap: onTap,
       onLongPress: onLongPress,
-      trailing: hit.matches.isEmpty
-          ? Tooltip(
-              message: tr('Casou pelo nome original do arquivo'),
-              child: Icon(Icons.info_outline, size: 18),
-            )
-          : null,
+      // Espaço fixo à direita: a marcação de seleção entra sem
+      // deslocar título, texto nem miniatura.
+      trailing: SizedBox(
+        width: 48,
+        child: selecting
+            ? Checkbox(value: checked, onChanged: (_) => onTap())
+            : hit.matches.isEmpty
+            ? Tooltip(
+                message: tr('Casou pelo nome original do arquivo'),
+                child: const Icon(Icons.info_outline, size: 18),
+              )
+            : null,
+      ),
+      selected: selecting && checked,
+      selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.35),
+    );
+  }
+}
+
+/// Miniatura do resultado (64×64, no lugar do ícone de tipo):
+///
+/// - foto: a própria foto, decodificada já no tamanho da miniatura
+///   (`cacheWidth`) e acompanhando a invalidação por versão do
+///   `media_cache` ([MediaFileImage]), como na grade da home;
+/// - vídeo: a miniatura em disco de sempre, gerada sob demanda pela
+///   fila serializada do [VideoThumbnailService] (só os resultados
+///   visíveis pedem; rolar a lista não sonda vídeo gigante em
+///   paralelo), com o selo de reproduzir;
+/// - Folha: a miniatura da Folha ([FolhaThumbnail]);
+/// - documento/áudio: ícone + formato (extensão), como a grade da
+///   home mostra ícone + formato do que não tem prévia visual;
+/// - texto (lista/tabela inclusos) e envelope: só o ícone do tipo.
+///
+/// A busca só existe dentro da nota aberta (desbloqueada, se
+/// protegida) e já mostra texto e nome de cada anotação; a
+/// miniatura mantém exatamente essa privacidade — nada dela aparece
+/// fora daqui. Arquivo ausente/ilegível cai no ícone do tipo.
+class _ResultThumbnail extends ConsumerStatefulWidget {
+  final Message message;
+  const _ResultThumbnail({required this.message});
+
+  @override
+  ConsumerState<_ResultThumbnail> createState() => _ResultThumbnailState();
+}
+
+class _ResultThumbnailState extends ConsumerState<_ResultThumbnail> {
+  Future<File?>? _future;
+
+  // Miniatura de vídeo acompanhada: recortar o vídeo substitui o
+  // arquivo no mesmo caminho e apaga a miniatura; sem ouvir a
+  // invalidação, o future já resolvido mantinha a miniatura antiga
+  // (mesmo cuidado do balão).
+  String? _thumbPath;
+  int _thumbVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    mediaFileVersionSignal.addListener(_onMediaVersionChanged);
+    _future = _load();
+  }
+
+  @override
+  void dispose() {
+    mediaFileVersionSignal.removeListener(_onMediaVersionChanged);
+    super.dispose();
+  }
+
+  void _onMediaVersionChanged() {
+    final path = _thumbPath;
+    if (path == null || mediaFileVersion(path) == _thumbVersion) return;
+    _thumbVersion = mediaFileVersion(path);
+    if (mounted) setState(() => _future = _load());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ResultThumbnail old) {
+    super.didUpdateWidget(old);
+    if (old.message.id != widget.message.id ||
+        old.message.tipo != widget.message.tipo ||
+        old.message.arquivoPath != widget.message.arquivoPath ||
+        old.message.arquivoTamanhoBytes !=
+            widget.message.arquivoTamanhoBytes) {
+      _future = _load();
+    }
+  }
+
+  Future<File?> _load() async {
+    final m = widget.message;
+    final path = m.arquivoPath;
+    if (path == null) return null;
+    final storage = ref.read(mediaStorageProvider);
+    try {
+      switch (m.tipo) {
+        case MessageType.imagem:
+          return await storage.resolve(path);
+        case MessageType.video:
+          final video = await storage.resolve(path);
+          if (!await video.exists()) return null;
+          final thumb = await storage.thumbnailFileFor(path);
+          _thumbPath = thumb.path;
+          _thumbVersion = mediaFileVersion(thumb.path);
+          return await VideoThumbnailService.ensure(
+            video: video,
+            thumb: thumb,
+          );
+        case MessageType.texto:
+        case MessageType.audio:
+        case MessageType.documento:
+        case MessageType.envelope:
+        case MessageType.folha:
+          return null;
+      }
+    } catch (_) {
+      // Caminho inválido/arquivo sumido: cai no ícone do tipo.
+      return null;
+    }
+  }
+
+  IconData get _icon {
+    final m = widget.message;
+    switch (m.tipo) {
+      case MessageType.texto:
+        final text = m.conteudoTexto ?? '';
+        if (isChecklistText(text)) return Icons.checklist_outlined;
+        if (isTableText(text)) return Icons.table_chart_outlined;
+        return Icons.notes_outlined;
+      case MessageType.imagem:
+        return Icons.image_outlined;
+      case MessageType.video:
+        return Icons.videocam_outlined;
+      case MessageType.audio:
+        return Icons.audiotrack_outlined;
+      case MessageType.documento:
+        return Icons.insert_drive_file_outlined;
+      case MessageType.envelope:
+        return Icons.folder_outlined;
+      case MessageType.folha:
+        return Icons.draw_outlined;
+    }
+  }
+
+  /// Formato (extensão em maiúsculas) de documento/áudio, ou vazio
+  /// nos demais tipos e quando não há extensão conhecida.
+  String get _formatLabel {
+    final m = widget.message;
+    if (m.tipo != MessageType.documento && m.tipo != MessageType.audio) {
+      return '';
+    }
+    final ext = p
+        .extension(m.arquivoPath ?? m.arquivoNomeExibicao ?? '')
+        .replaceFirst('.', '')
+        .toUpperCase();
+    return ext.length > 5 ? ext.substring(0, 5) : ext;
+  }
+
+  Widget _iconBox(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final format = _formatLabel;
+    return ColoredBox(
+      color: scheme.surfaceContainerHighest,
+      // Fonte grande: ícone + formato encolhem juntos para caber
+      // nos 64×64, sem estourar a miniatura.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(_icon, size: 30, color: scheme.onSurfaceVariant),
+            if (format.isNotEmpty)
+              Text(
+                format,
+                maxLines: 1,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.message;
+    Widget framed(Widget child) => ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: SizedBox(width: 64, height: 64, child: child),
+    );
+
+    final Widget preview;
+    switch (m.tipo) {
+      case MessageType.folha:
+        preview = framed(
+          FolhaThumbnail(message: m, width: 64, height: 64),
+        );
+      case MessageType.imagem:
+      case MessageType.video:
+        preview = framed(
+          FutureBuilder<File?>(
+            future: _future,
+            builder: (context, snap) {
+              final file = snap.data;
+              if (file == null) return _iconBox(context);
+              final image = MediaFileImage(
+                file,
+                fit: BoxFit.cover,
+                // 64 dp em tela de densidade 3: decodifica já
+                // pequeno, sem carregar a foto inteira na lista.
+                cacheWidth: 192,
+                errorBuilder: (_, _, _) => _iconBox(context),
+              );
+              if (m.tipo != MessageType.video) return image;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  image,
+                  const Positioned(
+                    right: 2,
+                    bottom: 2,
+                    child: Icon(
+                      Icons.play_circle_fill,
+                      size: 20,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      case MessageType.texto:
+      case MessageType.audio:
+      case MessageType.documento:
+      case MessageType.envelope:
+        preview = framed(_iconBox(context));
+    }
+    // O título do resultado já identifica a anotação; a miniatura é
+    // só visual (o formato sob o ícone não precisa ser lido à parte).
+    return ExcludeSemantics(child: preview);
+  }
+}
+
+/// Folha inferior de pré-visualização de texto/envelope tocando na
+/// miniatura do resultado: conteúdo e informação da anotação sem
+/// navegar para a posição dela na nota. Só leitura — editar
+/// continua sendo na nota.
+class _AnnotationPreviewSheet extends StatelessWidget {
+  final Message message;
+  final int? sizeBytes;
+  final int? envelopeItems;
+
+  const _AnnotationPreviewSheet({
+    required this.message,
+    required this.sizeBytes,
+    required this.envelopeItems,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final m = message;
+    final isEnvelope = m.tipo == MessageType.envelope;
+    final title = shownText(m);
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: (MediaQuery.sizeOf(context).height -
+                  MediaQuery.viewInsetsOf(context).bottom -
+                  24)
+              .clamp(160.0, MediaQuery.sizeOf(context).height * 0.8),
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title.isEmpty ? tr('(sem texto)') : title,
+                style: Theme.of(context).textTheme.titleMedium,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                sizeBytes == null
+                    ? formatDate(m.data)
+                    : '${formatDate(m.data)} · ${formatBytes(sizeBytes)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              if (isEnvelope)
+                Text(
+                  envelopeItems == null
+                      ? tr('Envelope')
+                      : tr('$envelopeItems itens'),
+                )
+              else
+                StructuredTextView(
+                  text: m.conteudoTexto ?? '',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

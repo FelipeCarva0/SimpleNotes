@@ -2350,11 +2350,18 @@ class ConversationRepository {
   /// depois, os arquivos físicos correspondentes do storage (se houver).
   /// Não altera `atualizadoEm` da Nota (a exclusão em si já é uma
   /// operação de conteúdo; o padrão vigente é o mesmo de `deleteMessage`).
-  Future<void> deleteMessagesMany(Iterable<String> messageIds) {
+  /// [nestedLoading]: a exclusão faz parte de outra operação que
+  /// já abriu a pílula (rollback de extração de ZIP) e não abre
+  /// uma segunda tarefa visível.
+  Future<void> deleteMessagesMany(
+    Iterable<String> messageIds, {
+    bool nestedLoading = false,
+  }) {
     final ids = messageIds.toList();
     return BackgroundLoading.run(
       tr('Excluindo...'),
       (task) => _deleteMessagesManyImpl(ids, loadingTask: task),
+      nested: nestedLoading,
     );
   }
 
