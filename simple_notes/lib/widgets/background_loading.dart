@@ -79,6 +79,7 @@ class BackgroundLoading {
     int? total,
     bool nested = false,
     bool showImmediately = false,
+    void Function()? onCancel,
   }) {
     final task = BackgroundLoadingTask._(
       _nextId++,
@@ -86,6 +87,7 @@ class BackgroundLoading {
       total,
       nested,
       showImmediately,
+      onCancel,
     );
     if (!nested) tasks.value = [...tasks.value, task];
     return task;
@@ -109,7 +111,12 @@ class BackgroundLoadingTask {
     this.total,
     this.nested,
     this.showImmediately,
+    this.onCancel,
   ) : startedAt = DateTime.now();
+
+  /// Cancelamento da operação (ex.: restauração em fluxo): quando
+  /// presente, a pílula mostra o botão de cancelar.
+  final void Function()? onCancel;
 
   final int _id;
   final bool nested;
@@ -380,6 +387,28 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
                                 ),
                               ),
                             ),
+                            if (task.onCancel != null) ...[
+                              const SizedBox(width: 4),
+                              IgnorePointer(
+                                ignoring: false,
+                                // Sem tooltip: a pílula vive fora do
+                                // Navigator (builder do MaterialApp) e
+                                // Tooltip exige um Overlay ancestral —
+                                // com tooltip a pílula quebrava ao
+                                // nascer. O rótulo vai em Semantics.
+                                child: Semantics(
+                                  button: true,
+                                  label: tr('Cancelar'),
+                                  child: IconButton(
+                                    icon: const Icon(Icons.close),
+                                  visualDensity: VisualDensity.compact,
+                                  color:
+                                      theme.colorScheme.onInverseSurface,
+                                    onPressed: task.onCancel,
+                                  ),
+                                ),
+                              ),
+                            ],
                             if (visible.length > 1) ...[
                               const SizedBox(width: 8),
                               Text(

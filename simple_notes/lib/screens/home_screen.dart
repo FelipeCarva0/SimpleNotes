@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:file_picker/file_picker.dart';
 import 'dart:async';
 import 'dart:io';
 import '../models/conversation.dart';
@@ -13,6 +12,9 @@ import '../widgets/password_change_dialog.dart';
 import '../widgets/password_setup_dialog.dart';
 import '../widgets/unlock_dialog.dart';
 import '../services/backup_service.dart';
+import '../backup/backup_batch_state.dart';
+import '../backup/backup_flow_guard.dart';
+import '../backup/backup_preflight.dart';
 import '../widgets/app_state_view.dart';
 import '../providers/settings_provider.dart';
 import '../repositories/settings_repository.dart';
@@ -64,9 +66,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _backupDialogShown = false;
 
   /// Anti-reentrância do backup: dois toques não podem gerar dois
-  /// backups ao mesmo tempo disputando disco/memória (o segundo
-  /// toque avisa em vez de empilhar diálogo e processo).
-  bool _backupRunning = false;
+  /// backups ao mesmo tempo disputando disco/memória. A trava só
+  /// recusa enquanto há exportação ativa ou diálogo do fluxo na
+  /// tela; fluxo pendurado invisível depois do fim visível não
+  /// prende o próximo backup (ver BackupFlowGuard).
+  final _backupGuard = BackupFlowGuard();
 
   /// Fase de gravação no destino escolhido (salvar no dispositivo):
   /// o mesmo diálogo muda de "Criando backup" para "Salvando
@@ -80,6 +84,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _backupBytesDone = 0;
   int _backupBytesTotal = 0;
   bool _backupFinalizing = false;
+
+  /// Escrita direta no destino (o temporário bateu no limite de
+  /// espaço/cota do aplicativo): o diálogo mostra a fase, a troca
+  /// nunca é silenciosa.
+  bool _backupDirect = false;
+
+  /// Parte atual do backup em lote ("Parte 2 de 5"), quando ele
+  /// está rodando: o diálogo de progresso mostra a parte e o
+  /// andamento dentro dela.
+  String? _backupPartLabel;
 
   /// Anti-reentrância da importação de ZIP: a pílula não bloqueia a
   /// tela, então sem isto dava para abrir o seletor de novo (e
@@ -467,19 +481,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _backupConversation(Conversation conversation) async {
-    if (_backupRunning) {
+    final generation = _backupGuard.tryAcquire();
+    if (generation == null) {
       _showSnack(tr('Já há um backup em andamento.'));
       return;
     }
-    _backupRunning = true;
     try {
-      await _backupConversationInner(conversation);
+      await _backupConversationInner(conversation, generation);
     } finally {
-      _backupRunning = false;
+      // Libera em todo desfecho: sucesso, erro, cancelamento,
+      // lote pausado para retomar depois (pausado não é rodando).
+      _backupGuard.release(generation);
     }
   }
 
-  Future<void> _backupConversationInner(Conversation conversation) async {
+  Future<void> _backupConversationInner(
+    Conversation conversation,
+    int generation,
+  ) async {
+    bool current() => _backupGuard.isCurrent(generation);
+    void touch() {
+      if (current()) _backupGuard.touch();
+    }
     final destination = await showDialog<BackupDestination>(
       context: context,
       builder: (context) => StandardDialog(
@@ -574,158 +597,792 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
     }
 
-    _backupCurrent = 0;
-    _backupTotal = 0;
-    _backupCancelled = false;
-    _backupSaving = false;
-    _backupSaveDone = 0;
-    _backupSaveTotal = 0;
-    _backupBytesDone = 0;
-    _backupBytesTotal = 0;
-    _backupFinalizing = false;
-    _backupDialogShown = true;
-    void Function(VoidCallback)? dialogProgress;
-    // Rebuild do diálogo no máximo a cada 100 ms: progresso de
-    // milhares de itens não pode inundar a thread principal (era
-    // parte do congelamento em nota grande). Transições de fase
-    // forçam o rebuild imediato.
-    var lastDialogRefresh = DateTime.fromMillisecondsSinceEpoch(0);
-    void refreshDialog({bool force = false}) {
-      final now = DateTime.now();
-      if (!force &&
-          now.difference(lastDialogRefresh) <
-              const Duration(milliseconds: 100)) {
-        return;
+    // Uma tentativa de exportação com o diálogo de progresso:
+    // temporário primeiro; salvando, o serviço cai sozinho para a
+    // escrita direta se bater no limite. Compartilhando, o limite
+    // sobe como BackupSpaceLimitException para o aviso abaixo.
+    Future<BackupExportOutcome> runExport(
+      BackupDestination exportDestination,
+      String? exportSaveUri, {
+      bool directOnly = false,
+      BackupBatchPlan? batchPlan,
+      int? batchPartIndex,
+    }) async {
+      _backupCurrent = 0;
+      _backupTotal = 0;
+      _backupCancelled = false;
+      _backupSaving = false;
+      _backupSaveDone = 0;
+      _backupSaveTotal = 0;
+      _backupBytesDone = 0;
+      _backupBytesTotal = 0;
+      _backupFinalizing = false;
+      _backupDirect = directOnly;
+      _backupPartLabel = batchPlan == null || batchPartIndex == null
+          ? null
+          : '${tr('Parte')} $batchPartIndex ${tr('de')} '
+                '${batchPlan.parts.length}';
+      _backupDialogShown = true;
+      if (current()) {
+        _backupGuard.setExportActive(true);
+        _backupGuard.setDialogShown(true);
       }
-      lastDialogRefresh = now;
-      dialogProgress?.call(() {});
+      void Function(VoidCallback)? dialogProgress;
+      // Rebuild do diálogo no máximo a cada 100 ms: progresso de
+      // milhares de itens não pode inundar a thread principal (era
+      // parte do congelamento em nota grande). Transições de fase
+      // forçam o rebuild imediato.
+      var lastDialogRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+      void refreshDialog({bool force = false}) {
+        final now = DateTime.now();
+        if (!force &&
+            now.difference(lastDialogRefresh) <
+                const Duration(milliseconds: 100)) {
+          return;
+        }
+        lastDialogRefresh = now;
+        dialogProgress?.call(() {});
+      }
+
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) {
+            dialogProgress = setDialogState;
+            // PopScope como no diálogo de restauração: sem ele, o
+            // voltar do Android fecha o diálogo sem baixar
+            // _backupDialogShown, e o onPrepared depois desempilha a
+            // rota errada (a Home) ao fechar o "diálogo".
+            return PopScope(
+              canPop: false,
+              child: StandardDialog(
+                icon: Icons.backup_outlined,
+                title: Text(
+                  tr(_backupSaving ? 'Salvando backup...' : 'Criando backup'),
+                ),
+                content: Text(
+                  [
+                    if (_backupPartLabel != null) _backupPartLabel!,
+                    if (_backupDirect)
+                      tr(
+                        'Gravando direto no destino, sem arquivo '
+                        'temporário.',
+                      ),
+                    _backupSaving
+                        ? '${formatBytes(_backupSaveDone)} ${tr('de')} '
+                              '${formatBytes(_backupSaveTotal)}'
+                        : _backupFinalizing
+                            ? tr('Finalizando backup...')
+                            : _backupTotal == 0
+                                ? tr('Preparando...')
+                                : '$_backupCurrent ${tr('de')} '
+                                      '$_backupTotal'
+                                      '${_backupBytesTotal > 0 ? ' • ${formatBytes(_backupBytesDone)} ${tr('de')} ${formatBytes(_backupBytesTotal)}' : ''}',
+                  ].join('\n'),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      _backupCancelled = true;
+                      _backupDialogShown = false;
+                      if (current()) {
+                        _backupGuard.setDialogShown(false);
+                        _backupGuard.touch();
+                      }
+                      // Se já está gravando no destino (cópia ou
+                      // escrita direta), para a gravação nativa; o
+                      // parcial é apagado lá.
+                      unawaited(
+                        ref
+                            .read(backupServiceProvider)
+                            .cancelActiveBackup(),
+                      );
+                      Navigator.pop(dialogContext);
+                    },
+                    child: Text(tr('Cancelar')),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      void closeDialog() {
+        if (current()) {
+          _backupGuard.setExportActive(false);
+          _backupGuard.setDialogShown(false);
+        }
+        if (mounted && _backupDialogShown) {
+          _backupDialogShown = false;
+          Navigator.of(context, rootNavigator: true).pop();
+        }
+      }
+
+      try {
+        final outcome = await ref
+            .read(backupServiceProvider)
+            .exportConversation(
+              conversation.id,
+              onProgress: (current, total) {
+                touch();
+                _backupCurrent = current;
+                _backupTotal = total;
+                // Só o diálogo reconstrói: setState na Home a cada
+                // item (milhares) pesava à toa.
+                refreshDialog();
+              },
+              onByteProgress: (done, total) {
+                touch();
+                _backupBytesDone = done;
+                _backupBytesTotal = total;
+                refreshDialog();
+              },
+              onFinalizing: () {
+                _backupFinalizing = true;
+                refreshDialog(force: true);
+              },
+              onDirectWrite: () {
+                // Caiu para a escrita direta: fase nova no mesmo
+                // diálogo, contador/bytes continuam de onde
+                // estavam (o serviço segura o progresso monotônico).
+                _backupDirect = true;
+                _backupFinalizing = false;
+                refreshDialog(force: true);
+              },
+              isCancelled: () => _backupCancelled,
+              destination: exportDestination,
+              saveUri: exportSaveUri,
+              directOnly: directOnly,
+              batchPlan: batchPlan,
+              batchPartIndex: batchPartIndex,
+              onSaveProgress: (done, total) {
+                _backupSaveDone = done;
+                _backupSaveTotal = total;
+                refreshDialog();
+              },
+              // ZIP pronto: compartilhando, fecha o diálogo antes da
+              // folha do sistema (esperar o usuário nela não é
+              // carregamento); salvando pelo temporário, o mesmo
+              // diálogo vira a fase de gravação com progresso por
+              // bytes. Na escrita direta não há essa virada: gerar
+              // e gravar são a mesma fase.
+              onPrepared: () {
+                if (!mounted || !_backupDialogShown) return;
+                if (exportDestination ==
+                    BackupDestination.saveToDevice) {
+                  _backupSaving = true;
+                  refreshDialog(force: true);
+                } else {
+                  _backupDialogShown = false;
+                  if (current()) _backupGuard.setDialogShown(false);
+                  Navigator.of(context, rootNavigator: true).pop();
+                }
+              },
+            );
+        closeDialog();
+        return outcome;
+      } catch (_) {
+        // Erro/cancelamento no meio: o diálogo de progresso fecha,
+        // senão fica preso na tela com o aviso atrás dele.
+        closeDialog();
+        rethrow;
+      }
     }
 
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          dialogProgress = setDialogState;
-          // PopScope como no diálogo de restauração: sem ele, o
-          // voltar do Android fecha o diálogo sem baixar
-          // _backupDialogShown, e o onPrepared depois desempilha a
-          // rota errada (a Home) ao fechar o "diálogo".
-          return PopScope(
-            canPop: false,
-            child: StandardDialog(
-              icon: Icons.backup_outlined,
+    void showOutcome(BackupExportOutcome outcome) {
+      if (!mounted || !current()) return;
+      touch();
+      // A verdade do que aconteceu: folha fechada sem enviar não
+      // é "Backup criado.".
+      _showSnack(
+        tr(switch (outcome) {
+          BackupExportOutcome.savedToDevice =>
+            'Backup salvo no dispositivo.',
+          BackupExportOutcome.shared => 'Backup criado.',
+          BackupExportOutcome.shareDismissed =>
+            'Compartilhamento cancelado. O backup não foi enviado.',
+        }),
+      );
+    }
+
+
+    // Backup em lote/partes direto e retomável: caminho principal
+    // da nota grande, decidido pelo preflight antes de gravar —
+    // não mais só a adaptação depois do erro. Partes gravadas
+    // direto no destino escolhido, sem temporário, uma por vez
+    // com pausa para mover/compartilhar a parte e liberar a cota
+    // antes da próxima. O estado do lote é persistido antes da
+    // primeira parte e a cada parte conferida: fechar o
+    // aplicativo ou parar entre partes retoma de onde parou, sem
+    // refazer parte pronta; parte interrompida no meio não é
+    // marcada e a retomada refaz só ela.
+    Future<void> runBatch({
+      BackupBatchState? resume,
+      BackupPreflight? preflightInfo,
+    }) async {
+      final service = ref.read(backupServiceProvider);
+      const store = BackupBatchStateStore();
+      BackupBatchState state;
+      if (resume != null) {
+        state = resume;
+        final done = state.completedIndexes.length;
+        final next = state.nextPart;
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (context) => StandardDialog(
+            icon: Icons.layers_outlined,
+            title: Text(tr('Continuar backup em partes')),
+            content: Text(
+              '${tr('Este lote já tem')} $done ${tr('de')} '
+              '${state.parts.length} ${tr('partes prontas')}. '
+              '${tr('A próxima é a parte')} ${next?.index} '
+              '${tr('de')} ${state.parts.length} '
+              '(${tr('aproximadamente')} '
+              '${formatBytes(next?.estimatedBytes ?? 0)}). '
+              '${tr('As partes prontas não serão refeitas.')}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('Agora não')),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(context, true),
+                icon: const Icon(Icons.play_arrow_outlined),
+                label: Text(tr('Continuar')),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      } else {
+        BackupBatchPlan plan;
+        try {
+          plan = await service.planBatchExport(
+            conversation.id,
+            freeBytes: preflightInfo?.freeBytes,
+            allocatableBytes: preflightInfo?.allocatableBytes,
+          );
+        } catch (error) {
+          if (mounted) {
+            _showSnack(tr('Não foi possível criar o backup: $error'));
+          }
+          return;
+        }
+        if (!mounted) return;
+        state = BackupBatchState.fromPlan(
+          conversationId: conversation.id,
+          plan: plan,
+        );
+        final oversized = [
+          for (final part in plan.parts) ...part.oversizedNames,
+        ];
+        final start = await showDialog<bool>(
+          context: context,
+          builder: (context) => StandardDialog(
+            icon: Icons.backup_outlined,
+            title: Text(tr('Backup em partes')),
+            content: Text(
+              '${preflightInfo == null ? '' : '${tr('A nota tem aproximadamente')} ${formatBytes(preflightInfo.estimatedBytes)} ${tr('e o Android libera aproximadamente')} ${formatBytes(preflightInfo.releasedBytes ?? 0)} ${tr('para o aplicativo neste volume, então ela não cabe inteira de uma vez.')}\n\n'}'
+              '${tr('A nota será dividida em')} ${plan.parts.length} '
+              '${tr('partes de até aproximadamente')} '
+              '${formatBytes(plan.budgetBytes)}, '
+              '${tr('o espaço que o Android libera para o aplicativo '
+                  'agora, com margem. Cada parte é um ZIP de backup '
+                  'válido gravado direto no destino; entre uma parte '
+                  'e outra você pode mover ou compartilhar a parte '
+                  'gerada e liberar espaço antes da próxima. Se '
+                  'parar ou fechar o aplicativo, o lote continua de '
+                  'onde parou. Para restaurar, escolha as partes uma '
+                  'por vez, em qualquer ordem: elas recompõem a '
+                  'mesma nota, sem duplicar.')}'
+              '${oversized.isEmpty ? '' : '\n${tr('Atenção: esta anotação é maior que o espaço liberado e forma uma parte sozinha; ela pode não caber neste volume')}: ${oversized.join(', ')}.'}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('Cancelar')),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(context, true),
+                icon: const Icon(Icons.play_arrow_outlined),
+                label: Text(tr('Começar')),
+              ),
+            ],
+          ),
+        );
+        if (start != true || !mounted) return;
+        await store.save(state);
+      }
+
+      final plan = state.toPlan();
+      var generated = state.completedIndexes.length;
+      for (final part in plan.parts) {
+        if (!mounted) return;
+        if (state.completedIndexes.contains(part.index)) continue;
+        final partChoice = await showDialog<bool>(
+          context: context,
+          builder: (context) => StandardDialog(
+            icon: Icons.layers_outlined,
+            title: Text(
+              '${tr('Parte')} ${part.index} ${tr('de')} ${part.total}',
+            ),
+            content: Text(
+              '${tr('Tamanho aproximado desta parte')}: '
+              '${formatBytes(part.estimatedBytes)}.\n'
+              '${tr('Ela será gravada direto no destino que você '
+                  'escolher, sem arquivo temporário.')}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('Parar por aqui')),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(context, true),
+                icon: const Icon(Icons.save_alt_outlined),
+                label: Text(tr('Salvar no dispositivo')),
+              ),
+            ],
+          ),
+        );
+        if (partChoice != true || !mounted) break;
+        String? partUri;
+        try {
+          partUri = await service.pickSaveDestination(
+            fileName: part.fileName,
+          );
+        } catch (error) {
+          if (mounted) {
+            _showSnack(
+              tr(
+                'Não foi possível abrir o gerenciador de arquivos: '
+                '$error',
+              ),
+            );
+          }
+          break;
+        }
+        if (!mounted) return;
+        if (partUri == null) break;
+        try {
+          final outcome = await runExport(
+            BackupDestination.saveToDevice,
+            partUri,
+            directOnly: true,
+            batchPlan: plan,
+            batchPartIndex: part.index,
+          );
+          // Conferência da parte sem reler gigabytes: cada bloco
+          // só é confirmado pelo lado nativo depois de gravado, o
+          // fechamento do fluxo não deu erro e o total confirmado
+          // chegou ao fim. O CRC de cada entrada já vai calculado
+          // pelo escritor do ZIP.
+          if (outcome != BackupExportOutcome.savedToDevice ||
+              _backupSaveDone <= 0) {
+            throw const BackupExportException(
+              'A parte não foi conferida no destino.',
+            );
+          }
+          state = state.copyWith(
+            completedIndexes: {...state.completedIndexes, part.index},
+            destinationKind: 'saveToDevice',
+            lastDestinationUri: partUri,
+          );
+          await store.save(state);
+          generated = state.completedIndexes.length;
+        } on BackupCancelled {
+          if (mounted) _showSnack(tr('Backup cancelado.'));
+          break;
+        } catch (error) {
+          if (mounted) {
+            _showSnack(tr('Não foi possível criar o backup: $error'));
+          }
+          break;
+        }
+        if (!mounted) return;
+        if (state.nextPart != null) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (context) => StandardDialog(
+              icon: Icons.check_circle_outline,
               title: Text(
-                tr(_backupSaving ? 'Salvando backup...' : 'Criando backup'),
+                '${tr('Parte')} ${part.index} ${tr('de')} '
+                '${part.total} ${tr('pronta')}',
               ),
               content: Text(
-                _backupSaving
-                    ? '${formatBytes(_backupSaveDone)} ${tr('de')} '
-                        '${formatBytes(_backupSaveTotal)}'
-                    : _backupFinalizing
-                        ? tr('Finalizando backup...')
-                        : _backupTotal == 0
-                            ? tr('Preparando...')
-                            : '$_backupCurrent ${tr('de')} $_backupTotal'
-                                '${_backupBytesTotal > 0 ? ' • ${formatBytes(_backupBytesDone)} ${tr('de')} ${formatBytes(_backupBytesTotal)}' : ''}',
+                tr(
+                  'Mova ou compartilhe esta parte e apague a cópia '
+                  'deste aparelho, se houver, para liberar espaço '
+                  'antes da próxima. As partes já geradas não se '
+                  'perdem se você parar por aqui: o lote continua '
+                  'de onde parou.',
+                ),
               ),
               actions: [
                 TextButton(
-                  onPressed: () {
-                    _backupCancelled = true;
-                    _backupDialogShown = false;
-                    // Se já está gravando no destino, para a cópia
-                    // nativa; o parcial é apagado lá.
-                    unawaited(
-                      ref
-                          .read(backupServiceProvider)
-                          .cancelSaveToDevice(),
-                    );
-                    Navigator.pop(dialogContext);
-                  },
-                  child: Text(tr('Cancelar')),
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(tr('Parar por aqui')),
+                ),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(context, true),
+                  icon: const Icon(Icons.play_arrow_outlined),
+                  label: Text(tr('Continuar')),
                 ),
               ],
             ),
           );
-        },
-      ),
-    );
-
-    try {
-      final outcome = await ref
-          .read(backupServiceProvider)
-          .exportConversation(
-            conversation.id,
-            onProgress: (current, total) {
-              _backupCurrent = current;
-              _backupTotal = total;
-              // Só o diálogo reconstrói: setState na Home a cada
-              // item (milhares) pesava à toa.
-              refreshDialog();
-            },
-            onByteProgress: (done, total) {
-              _backupBytesDone = done;
-              _backupBytesTotal = total;
-              refreshDialog();
-            },
-            onFinalizing: () {
-              _backupFinalizing = true;
-              refreshDialog(force: true);
-            },
-            isCancelled: () => _backupCancelled,
-            destination: destination,
-            saveUri: saveUri,
-            onSaveProgress: (done, total) {
-              _backupSaveDone = done;
-              _backupSaveTotal = total;
-              refreshDialog();
-            },
-            // ZIP pronto: compartilhando, fecha o diálogo antes da
-            // folha do sistema (esperar o usuário nela não é
-            // carregamento); salvando, o mesmo diálogo vira a fase
-            // de gravação com progresso por bytes.
-            onPrepared: () {
-              if (!mounted || !_backupDialogShown) return;
-              if (destination == BackupDestination.saveToDevice) {
-                _backupSaving = true;
-                refreshDialog(force: true);
-              } else {
-                _backupDialogShown = false;
-                Navigator.of(context, rootNavigator: true).pop();
-              }
-            },
-          );
-      if (mounted && _backupDialogShown) {
-        _backupDialogShown = false;
-        Navigator.of(context, rootNavigator: true).pop();
+          if (proceed != true || !mounted) break;
+        }
       }
-      if (mounted) {
-        // A verdade do que aconteceu: folha fechada sem enviar não
-        // é "Backup criado.".
+      if (state.isComplete) {
+        await store.clear(conversation.id);
+        if (mounted) {
+          _showSnack(
+            '${tr('Backup em partes')}: ${plan.parts.length} '
+            '${tr('de')} ${plan.parts.length} '
+            '${tr('partes geradas')}.',
+          );
+        }
+      } else if (mounted && generated > 0) {
         _showSnack(
-          tr(switch (outcome) {
-            BackupExportOutcome.savedToDevice =>
-              'Backup salvo no dispositivo.',
-            BackupExportOutcome.shared => 'Backup criado.',
-            BackupExportOutcome.shareDismissed =>
-              'Compartilhamento cancelado. O backup não foi enviado.',
-          }),
+          '${tr('Backup em partes')}: $generated ${tr('de')} '
+          '${plan.parts.length} ${tr('partes geradas')}. '
+          '${tr('Ao fazer backup desta nota de novo, dá para '
+              'continuar o lote de onde parou.')}',
         );
       }
-    } on BackupCancelled {
-      if (mounted && _backupDialogShown) {
-        _backupDialogShown = false;
-        Navigator.of(context, rootNavigator: true).pop();
+    }
+
+    Future<void> offerBatch(String reason) async {
+      if (!mounted) return;
+      final batch = await showDialog<bool>(
+        context: context,
+        builder: (context) => StandardDialog(
+          icon: Icons.backup_outlined,
+          title: Text(tr('Backup em partes')),
+          content: Text(
+            '$reason\n\n'
+            '${tr('Dá para fazer o backup em partes: a nota é '
+                'dividida em partes numeradas que cabem no espaço '
+                'liberado, geradas uma por vez, e as partes '
+                'recompõem a mesma nota ao restaurar, em qualquer '
+                'ordem.')}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('Cancelar')),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(context, true),
+              icon: const Icon(Icons.layers_outlined),
+              label: Text(tr('Fazer em partes')),
+            ),
+          ],
+        ),
+      );
+      if (batch == true && mounted) await runBatch();
+    }
+
+    // Lote em andamento desta nota: oferecer continuar de onde
+    // parou ou começar outro, antes de qualquer gravação nova.
+    const batchStore = BackupBatchStateStore();
+    final savedBatch = await batchStore.load(conversation.id);
+    if (!mounted) return;
+    if (savedBatch != null && !savedBatch.isComplete) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (context) => StandardDialog(
+          icon: Icons.layers_outlined,
+          title: Text(tr('Backup em partes em andamento')),
+          content: Text(
+            '${tr('Esta nota tem um backup em partes com')} '
+            '${savedBatch.completedIndexes.length} ${tr('de')} '
+            '${savedBatch.parts.length} ${tr('partes prontas')}. '
+            '${tr('Continuar não refaz as partes prontas; começar '
+                'outro descarta este lote.')}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('Cancelar')),
+            ),
+            TextButton.icon(
+              onPressed: () => Navigator.pop(context, 'new'),
+              icon: const Icon(Icons.restart_alt_outlined),
+              label: Text(tr('Começar outro')),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(context, 'resume'),
+              icon: const Icon(Icons.play_arrow_outlined),
+              label: Text(tr('Continuar o lote')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (choice == 'resume') {
+        if (saveUri != null) {
+          await ref
+              .read(backupServiceProvider)
+              .discardPickedDestination(saveUri);
+        }
+        await runBatch(resume: savedBatch);
+        return;
       }
+      if (choice != 'new') {
+        if (saveUri != null) {
+          await ref
+              .read(backupServiceProvider)
+              .discardPickedDestination(saveUri);
+        }
+        _showSnack(tr('Backup cancelado.'));
+        return;
+      }
+      await batchStore.clear(conversation.id);
+      if (!mounted) return;
+    }
+
+    // Preflight instantâneo: tamanho da nota pelo banco, cota e
+    // alocável pelo Android, decisão de primeira — sem gravar
+    // gigabytes numa tentativa condenada para só então adaptar.
+    final preflight = await ref
+        .read(backupServiceProvider)
+        .preflight(
+          conversation.id,
+          destination: destination,
+          saveUri: saveUri,
+        );
+    if (!mounted) return;
+    var directOnly = false;
+    if (preflight.path == BackupPath.batch) {
+      if (destination == BackupDestination.saveToDevice) {
+        // Não cabe inteira: plano em partes já aberto. O documento
+        // vazio do seletor é descartado; cada parte escolhe o seu.
+        if (saveUri != null) {
+          await ref
+              .read(backupServiceProvider)
+              .discardPickedDestination(saveUri);
+        }
+        if (!mounted) return;
+        await runBatch(preflightInfo: preflight);
+        return;
+      }
+      // Compartilhar acima da cota: aviso imediato, sem gerar
+      // nada antes, com salvar direto (quando cabe no alocável)
+      // ou fazer em partes.
+      final canDirect =
+          preflight.allocatableBytes != null &&
+          preflight.estimatedBytes <= preflight.allocatableBytes!;
+      final shareChoice = await showDialog<String>(
+        context: context,
+        builder: (context) => StandardDialog(
+          icon: Icons.backup_outlined,
+          title: Text(tr('Backup grande demais para compartilhar')),
+          content: Text(
+            '${tr('A nota tem aproximadamente')} '
+            '${formatBytes(preflight.estimatedBytes)} '
+            '${tr('e o Android libera aproximadamente')} '
+            '${formatBytes(preflight.releasedBytes ?? 0)} '
+            '${tr('para o aplicativo neste volume. Para '
+                'compartilhar, o backup precisa ser gerado dentro '
+                'do aplicativo, e ele não cabe inteiro de uma vez.')}'
+            '${canDirect ? ' ${tr('Salvando no dispositivo, ele é gravado direto no destino, sem ocupar esse espaço.')}' : ''}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('Cancelar')),
+            ),
+            TextButton.icon(
+              onPressed: () => Navigator.pop(context, 'batch'),
+              icon: const Icon(Icons.layers_outlined),
+              label: Text(tr('Fazer em partes')),
+            ),
+            if (canDirect)
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(context, 'save'),
+                icon: const Icon(Icons.save_alt_outlined),
+                label: Text(tr('Salvar no dispositivo')),
+              ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (shareChoice == 'batch') {
+        await runBatch(preflightInfo: preflight);
+        return;
+      }
+      if (shareChoice != 'save') {
+        _showSnack(tr('Backup cancelado.'));
+        return;
+      }
+      try {
+        saveUri = await ref
+            .read(backupServiceProvider)
+            .pickSaveDestination();
+      } catch (error) {
+        if (mounted) {
+          _showSnack(
+            tr('Não foi possível abrir o gerenciador de arquivos: $error'),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (saveUri == null) {
+        _showSnack(tr('Backup cancelado.'));
+        return;
+      }
+      directOnly = true;
+    } else if (preflight.path == BackupPath.direct) {
+      // Decisão mostrada com tamanhos antes de gravar: direto no
+      // destino, sem temporário dobrando a cota.
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (context) => StandardDialog(
+          icon: Icons.save_alt_outlined,
+          title: Text(tr('Gravar direto no destino')),
+          content: Text(
+            '${tr('A nota tem aproximadamente')} '
+            '${formatBytes(preflight.estimatedBytes)} '
+            '${tr('e o Android libera aproximadamente')} '
+            '${formatBytes(preflight.releasedBytes ?? 0)} '
+            '${tr('para o aplicativo neste volume. O backup será '
+                'gravado direto no destino escolhido, sem arquivo '
+                'temporário dentro do aplicativo.')}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('Cancelar')),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(context, true),
+              icon: const Icon(Icons.play_arrow_outlined),
+              label: Text(tr('Continuar')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (proceed != true) {
+        if (saveUri != null) {
+          await ref
+              .read(backupServiceProvider)
+              .discardPickedDestination(saveUri);
+        }
+        _showSnack(tr('Backup cancelado.'));
+        return;
+      }
+      directOnly = true;
+    }
+
+    try {
+      showOutcome(
+        await runExport(
+          directOnly ? BackupDestination.saveToDevice : destination,
+          saveUri,
+          directOnly: directOnly,
+        ),
+      );
+    } on BackupDirectWriteException catch (e) {
+      // Escrita direta recusada por espaço/cota mesmo depois do
+      // pedido de alocação: aviso com o caminho em partes.
+      if (e.isSpace) {
+        await offerBatch(tr('Não foi possível criar o backup: $e'));
+      } else if (mounted) {
+        _showSnack(tr('Não foi possível criar o backup: $e'));
+      }
+    } on BackupSpaceLimitException catch (e) {
+      // Compartilhar bateu no limite e escrita direta não existe
+      // para a folha do sistema: aviso claro com o caminho —
+      // salvar direto no dispositivo, se o usuário quiser. Nunca
+      // trocar de destino sem ele saber.
+      if (!mounted) return;
+      final shareChoice = await showDialog<String>(
+        context: context,
+        builder: (context) => StandardDialog(
+          icon: Icons.backup_outlined,
+          title: Text(tr('Backup grande demais para compartilhar')),
+          content: Text(
+            '${tr('Para compartilhar, o backup precisa ser gerado '
+                'dentro do aplicativo, e ele tem aproximadamente')} '
+            '${formatBytes(e.requiredBytes)}'
+            '${e.freeBytes >= 0 ? ', ${tr('e há')} ${formatBytes(e.freeBytes)} ${tr('livres para o aplicativo')}' : ''}. '
+            '${tr('Salvando no dispositivo, ele é gravado direto '
+                'no destino, sem ocupar esse espaço.')}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('Cancelar')),
+            ),
+            TextButton.icon(
+              onPressed: () => Navigator.pop(context, 'batch'),
+              icon: const Icon(Icons.layers_outlined),
+              label: Text(tr('Fazer em partes')),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(context, 'save'),
+              icon: const Icon(Icons.save_alt_outlined),
+              label: Text(tr('Salvar no dispositivo')),
+            ),
+          ],
+        ),
+      );
+      if (shareChoice == 'batch' && mounted) {
+        await runBatch();
+        return;
+      }
+      if (shareChoice != 'save' || !mounted) return;
+      String? directUri;
+      try {
+        directUri = await ref
+            .read(backupServiceProvider)
+            .pickSaveDestination();
+      } catch (error) {
+        if (mounted) {
+          _showSnack(
+            tr('Não foi possível abrir o gerenciador de arquivos: $error'),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (directUri == null) {
+        _showSnack(tr('Backup cancelado.'));
+        return;
+      }
+      try {
+        showOutcome(
+          await runExport(
+            BackupDestination.saveToDevice,
+            directUri,
+            directOnly: true,
+          ),
+        );
+      } on BackupDirectWriteException catch (error) {
+        if (error.isSpace) {
+          await offerBatch(
+            tr('Não foi possível criar o backup: $error'),
+          );
+        } else if (mounted) {
+          _showSnack(tr('Não foi possível criar o backup: $error'));
+        }
+      } on BackupCancelled {
+        if (mounted) _showSnack(tr('Backup cancelado.'));
+      } catch (error) {
+        if (mounted) {
+          _showSnack(tr('Não foi possível criar o backup: $error'));
+        }
+      }
+    } on BackupCancelled {
       if (mounted) _showSnack(tr('Backup cancelado.'));
     } catch (e) {
-      // Erro no meio da geração: o diálogo de progresso precisa
-      // fechar, senão fica preso na tela com o aviso atrás dele.
-      if (mounted && _backupDialogShown) {
-        _backupDialogShown = false;
-        Navigator.of(context, rootNavigator: true).pop();
-      }
       if (mounted) _showSnack(tr('Não foi possível criar o backup: $e'));
     }
   }
@@ -819,13 +1476,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// início ao fim do trabalho:
   ///
   /// - A pílula nasce ANTES de abrir o seletor, imediata (sem o
-  ///   anti-flicker de 300 ms). É o único momento em que dá para
-  ///   cobrir o trecho que ficava sem aviso: ao selecionar, o
-  ///   seletor fecha e o sistema ainda copia o arquivo (que pode
-  ///   ter vários GB) para o cache do app antes de o `pickFiles`
-  ///   devolver o caminho — a tela já voltou, mas nada acontecia
-  ///   aos olhos do usuário. Com a pílula já viva atrás do
-  ///   seletor, ela está na tela assim que ele fecha.
+  ///   anti-flicker de 300 ms), com botão de cancelar. O ZIP é
+  ///   aberto em fluxo pelo documento do sistema (SAF), sem copiar
+  ///   o arquivo inteiro para o cache — era essa cópia do
+  ///   file_picker que batia na cota com ENOSPC. O preflight de
+  ///   espaço decide antes de extrair qualquer byte de mídia.
   /// - Análise/validação do ZIP (estrutura, manifesto) roda sob a
   ///   mesma pílula, só com spinner e rótulo; quando uma fase sabe
   ///   o total, o progresso vira "N de M" monotônico (fases em
@@ -840,10 +1495,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _zipImportBusy = true;
     var creatingNote = false;
     var pickedFile = false;
-    BackgroundLoadingTask? loadingTask = BackgroundLoading.begin(
+    var importCancelled = false;
+    PickedZip? pickedZip;
+    BackgroundLoadingTask? beginLoading() => BackgroundLoading.begin(
       tr('Carregando dados...'),
       showImmediately: true,
+      onCancel: () => importCancelled = true,
     );
+    BackgroundLoadingTask? loadingTask = beginLoading();
 
     // Progresso por fases numa barra só: cada fase com total novo
     // (extrair, depois mover/gravar) entra depois da anterior, em
@@ -897,20 +1556,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     try {
-      final picked = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['zip'],
-        withData: false,
-      );
-      if (picked == null || picked.files.isEmpty || !mounted) return;
-      final path = picked.files.single.path;
-      if (path == null) return;
+      pickedZip = await ref
+          .read(backupServiceProvider)
+          .pickZipForImport(
+            onCopyProgress: (done, total) => onProgress(
+              BackupRestoreProgress(
+                message: 'Carregando dados...',
+                bytesDone: done,
+                bytesTotal: total,
+              ),
+            ),
+          );
+      if (pickedZip == null || !mounted) return;
       pickedFile = true;
 
       final result = await ref
           .read(backupServiceProvider)
           .importZip(
-            File(path),
+            pickedZip.file,
+            zipName: pickedZip.name,
+            isCancelled: () => importCancelled,
             onProgress: onProgress,
             fallbackTitle: tr('Nota do ZIP'),
             confirmCreateNote: (problem) async {
@@ -926,10 +1591,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 segmentTotal = 0;
                 segmentCurrent = 0;
                 segmentMessage = null;
-                loadingTask = BackgroundLoading.begin(
-                  tr('Carregando dados...'),
-                  showImmediately: true,
-                );
+                loadingTask = beginLoading();
               }
               return confirmed;
             },
@@ -946,10 +1608,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           // Cancelar = nada acontece (nenhuma nota foi criada).
           break;
       }
+    } on BackupCancelled {
+      if (mounted) _showSnack(tr('Restauração cancelada.'));
     } catch (e) {
       if (!mounted) return;
       final detail = e.toString().toLowerCase();
-      if (!pickedFile) {
+      if (e is BackupRestoreSpaceException ||
+          e is BackupExportException) {
+        // Erro já nomeado em português, com tamanhos e caminho.
+        _showSnack(tr('$e'));
+      } else if (!pickedFile) {
         _showSnack(tr('Não foi possível abrir o seletor de arquivos.'));
       } else if (detail.contains('password') ||
           detail.contains('encrypt') ||
@@ -974,6 +1642,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } finally {
       loadingTask?.end();
       _zipImportBusy = false;
+      await pickedZip?.close();
     }
   }
 

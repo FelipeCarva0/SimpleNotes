@@ -7,6 +7,45 @@ class ZipWriteCancelled implements Exception {
   const ZipWriteCancelled();
 }
 
+/// Destino dos bytes do ZIP: arquivo temporário ou escrita direta
+/// no documento escolhido (SAF), quando o temporário bate no
+/// limite de espaço/cota do aplicativo. Quem escreve não sabe a
+/// diferença: os bytes saem em fluxo, com memória constante.
+abstract interface class ZipByteSink {
+  Future<void> write(List<int> bytes);
+  Future<void> flush();
+  Future<void> close();
+
+  /// Fecha sem finalizar (erro/cancelamento). O parcial é apagado
+  /// por quem chama, nunca compartilhado/salvo como sucesso.
+  Future<void> abort();
+}
+
+class _FileZipSink implements ZipByteSink {
+  final RandomAccessFile _out;
+
+  _FileZipSink(this._out);
+
+  @override
+  Future<void> write(List<int> bytes) => _out.writeFrom(bytes);
+
+  @override
+  Future<void> flush() => _out.flush();
+
+  @override
+  Future<void> close() async {
+    await _out.flush();
+    await _out.close();
+  }
+
+  @override
+  Future<void> abort() async {
+    try {
+      await _out.close();
+    } catch (_) {}
+  }
+}
+
 /// Escritor ZIP em streaming, método "store" (sem compressão).
 ///
 /// Existe porque o `ZipFileEncoder` do `archive` 4.1.0 (versão
@@ -24,7 +63,7 @@ class ZipWriteCancelled implements Exception {
 /// escrito quando tamanho/offset/quantidade passam do limite
 /// clássico, então não há teto de tamanho nem de entradas.
 class StreamingZipWriter {
-  final RandomAccessFile _out;
+  final ZipByteSink _sink;
 
   /// Limite a partir do qual um campo vira zip64. Parâmetro só para
   /// teste conseguir exercitar o caminho zip64 sem arquivo de 4 GB.
@@ -34,15 +73,22 @@ class StreamingZipWriter {
   final _central = <_CentralEntry>[];
   bool _closed = false;
 
-  StreamingZipWriter._(this._out, this.zip64Threshold);
+  StreamingZipWriter._(this._sink, this.zip64Threshold);
 
   static Future<StreamingZipWriter> create(
     File file, {
     int zip64Threshold = 0xFFFFFFFF,
   }) async {
     final raf = await file.open(mode: FileMode.write);
-    return StreamingZipWriter._(raf, zip64Threshold);
+    return StreamingZipWriter._(_FileZipSink(raf), zip64Threshold);
   }
+
+  /// Escritor sobre um destino qualquer (escrita direta no SAF):
+  /// mesmo formato, mesmos cabeçalhos, sem arquivo temporário.
+  factory StreamingZipWriter.toSink(
+    ZipByteSink sink, {
+    int zip64Threshold = 0xFFFFFFFF,
+  }) => StreamingZipWriter._(sink, zip64Threshold);
 
   /// Acrescenta [source] como [entryName] (caminho POSIX no ZIP).
   ///
@@ -97,36 +143,15 @@ class StreamingZipWriter {
         : 20;
     final (dosTime, dosDate) = _dosDateTime(stat.modified);
 
-    final header = ByteData(30);
-    header.setUint32(0, 0x04034b50, Endian.little);
-    header.setUint16(4, versionNeeded, Endian.little);
-    header.setUint16(6, 0x0800, Endian.little); // nome em UTF-8
-    header.setUint16(8, 0, Endian.little); // store
-    header.setUint16(10, dosTime, Endian.little);
-    header.setUint16(12, dosDate, Endian.little);
-    header.setUint32(14, crc, Endian.little);
-    header.setUint32(
-      18,
-      zip64Sizes ? 0xFFFFFFFF : size,
-      Endian.little,
+    await _writeLocalHeader(
+      nameBytes: nameBytes,
+      size: size,
+      crc: crc,
+      dosTime: dosTime,
+      dosDate: dosDate,
+      versionNeeded: versionNeeded,
+      zip64Sizes: zip64Sizes,
     );
-    header.setUint32(
-      22,
-      zip64Sizes ? 0xFFFFFFFF : size,
-      Endian.little,
-    );
-    header.setUint16(26, nameBytes.length, Endian.little);
-    header.setUint16(28, zip64Sizes ? 20 : 0, Endian.little);
-    await _write(header.buffer.asUint8List());
-    await _write(nameBytes);
-    if (zip64Sizes) {
-      final extra = ByteData(20);
-      extra.setUint16(0, 0x0001, Endian.little);
-      extra.setUint16(2, 16, Endian.little);
-      extra.setUint64(4, size, Endian.little);
-      extra.setUint64(12, size, Endian.little);
-      await _write(extra.buffer.asUint8List());
-    }
 
     // Passada 2: cópia em fluxo.
     var written = 0;
@@ -160,6 +185,80 @@ class StreamingZipWriter {
         versionNeeded: versionNeeded,
       ),
     );
+  }
+
+  /// Acrescenta bytes já em memória como [entryName] (o manifesto
+  /// do backup): sem arquivo temporário só para ele, o que importa
+  /// na escrita direta — nada do ZIP passa pelo armazenamento do
+  /// aplicativo.
+  Future<void> addBytes(
+    List<int> bytes,
+    String entryName, {
+    DateTime? modified,
+  }) async {
+    final size = bytes.length;
+    final crc = crc32Of(bytes);
+    final nameBytes = utf8.encode(entryName);
+    final localOffset = _offset;
+    final zip64Sizes = size >= zip64Threshold;
+    final versionNeeded = (zip64Sizes || localOffset >= zip64Threshold)
+        ? 45
+        : 20;
+    final (dosTime, dosDate) = _dosDateTime(modified ?? DateTime.now());
+    await _writeLocalHeader(
+      nameBytes: nameBytes,
+      size: size,
+      crc: crc,
+      dosTime: dosTime,
+      dosDate: dosDate,
+      versionNeeded: versionNeeded,
+      zip64Sizes: zip64Sizes,
+    );
+    await _write(bytes);
+    _central.add(
+      _CentralEntry(
+        nameBytes: nameBytes,
+        crc: crc,
+        size: size,
+        localOffset: localOffset,
+        dosTime: dosTime,
+        dosDate: dosDate,
+        versionNeeded: versionNeeded,
+      ),
+    );
+  }
+
+  Future<void> _writeLocalHeader({
+    required Uint8List nameBytes,
+    required int size,
+    required int crc,
+    required int dosTime,
+    required int dosDate,
+    required int versionNeeded,
+    required bool zip64Sizes,
+  }) async {
+    final header = ByteData(30);
+    header.setUint32(0, 0x04034b50, Endian.little);
+    header.setUint16(4, versionNeeded, Endian.little);
+    header.setUint16(6, 0x0800, Endian.little); // nome em UTF-8
+    header.setUint16(8, 0, Endian.little); // store
+    header.setUint16(10, dosTime, Endian.little);
+    header.setUint16(12, dosDate, Endian.little);
+    header.setUint32(14, crc, Endian.little);
+    header.setUint32(18, zip64Sizes ? 0xFFFFFFFF : size, Endian.little);
+    header.setUint32(22, zip64Sizes ? 0xFFFFFFFF : size, Endian.little);
+    header.setUint16(26, nameBytes.length, Endian.little);
+    header.setUint16(28, zip64Sizes ? 20 : 0, Endian.little);
+    await _write(header.buffer.asUint8List());
+    await _write(nameBytes);
+    if (zip64Sizes) {
+      final extra = ByteData(20);
+      extra.setUint16(0, 0x0001, Endian.little);
+      extra.setUint16(2, 16, Endian.little);
+      extra.setUint64(4, size, Endian.little);
+      extra.setUint64(12, size, Endian.little);
+      await _write(extra.buffer.asUint8List());
+    }
   }
 
   /// Escreve o diretório central e fecha. Depois disto o ZIP está
@@ -262,8 +361,8 @@ class StreamingZipWriter {
       Endian.little,
     );
     await _write(end.buffer.asUint8List());
-    await _out.flush();
-    await _out.close();
+    await _sink.flush();
+    await _sink.close();
   }
 
   /// Fecha sem finalizar (erro/cancelamento): o parcial é apagado
@@ -271,18 +370,16 @@ class StreamingZipWriter {
   Future<void> abort() async {
     if (_closed) return;
     _closed = true;
-    try {
-      await _out.close();
-    } catch (_) {}
+    await _sink.abort();
   }
 
   Future<void> _write(List<int> bytes) async {
-    await _out.writeFrom(bytes);
+    await _sink.write(bytes);
     _offset += bytes.length;
   }
 
   static (int, int) _dosDateTime(DateTime time) {
-    final year = time.year.clamp(1980, 2107);
+    final year = time.year.clamp(1980, 2107).toInt();
     final dosTime = (time.hour << 11) | (time.minute << 5) | (time.second ~/ 2);
     final dosDate = ((year - 1980) << 9) | (time.month << 5) | time.day;
     return (dosTime, dosDate);

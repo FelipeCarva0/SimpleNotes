@@ -39,7 +39,17 @@ void main() {
     expect(pinTopLeft.dx, lessThan(bubbleTopLeft.dx));
     expect(pinTopLeft.dy, lessThan(bubbleTopLeft.dy));
 
+    final markedTextTopLeft = tester.getTopLeft(
+      find.text('Anotação marcada'),
+    );
+
     await pumpBubble(marked: false);
     expect(find.byIcon(Icons.push_pin_outlined), findsNothing);
+    // Sem calha reservada: o pin é sobreposto e o conteúdo fica
+    // exatamente onde ficaria sem marcação.
+    expect(
+      tester.getTopLeft(find.text('Anotação marcada')),
+      markedTextTopLeft,
+    );
   });
 }

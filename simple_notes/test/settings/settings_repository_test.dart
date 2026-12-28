@@ -66,6 +66,8 @@ void main() {
     // "Mídia em miniatura" nasce ligado: o Padrão continua como
     // sempre foi e o Caderno mostra a prévia grande.
     expect(loaded.mediaThumbnail, isTrue);
+    // Exibição da Home nasce em GRADE.
+    expect(loaded.conversationListMode, ConversationListMode.grid);
     expect(loaded.appStyle, AppStyle.padrao);
     expect(loaded.customPaletteColor, isNull);
   });
@@ -80,5 +82,22 @@ void main() {
     // Quem já escolheu mostrar os nomes mantém a escolha, mesmo com
     // o padrão novo ligado.
     expect((await repository.load()).hideMediaNames, isFalse);
+  });
+
+  test('saved home display choice is kept over the grid default',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+
+    final repository = SettingsRepository();
+    await repository.save(
+      const AppSettings(conversationListMode: ConversationListMode.list),
+    );
+
+    // Quem já escolheu lista mantém lista, mesmo com o padrão
+    // novo em grade.
+    expect(
+      (await repository.load()).conversationListMode,
+      ConversationListMode.list,
+    );
   });
 }

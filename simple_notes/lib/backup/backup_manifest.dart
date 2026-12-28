@@ -113,6 +113,30 @@ Map<String, dynamic> validateBackupManifest(
       (map['calendarMarks'] is! List || map['markReminders'] is! List)) {
     throw const FormatException('Marcações inválidas no manifest.');
   }
+  // Backup em lote/partes: campo opcional; quando presente, parte
+  // i de N do mesmo lote, com a nota de destino da restauração.
+  // Backup comum não tem o campo.
+  final part = map['part'];
+  if (part != null) {
+    if (part is! Map) {
+      throw const FormatException('Parte do backup inválida no manifest.');
+    }
+    final index = part['index'];
+    final total = part['total'];
+    final batchId = part['batchId'];
+    final restoreConversationId = part['restoreConversationId'];
+    if (index is! int ||
+        total is! int ||
+        index < 1 ||
+        total < 1 ||
+        index > total ||
+        batchId is! String ||
+        batchId.isEmpty ||
+        restoreConversationId is! String ||
+        restoreConversationId.isEmpty) {
+      throw const FormatException('Parte do backup inválida no manifest.');
+    }
+  }
   _validateContents(map);
   return map;
 }

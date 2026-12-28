@@ -25,6 +25,32 @@ String tr(String pt) {
 }
 
 const _phrases = <String, String>{
+  'Para compartilhar, o backup precisa ser gerado dentro do aplicativo, e ele tem aproximadamente':
+      'To share it, the backup has to be generated inside the app, and it is approximately',
+  'Salvando no dispositivo, ele é gravado direto no destino, sem ocupar esse espaço.':
+      'Saving to the device writes it directly to the destination, without using that space.',
+  'Espaço insuficiente no armazenamento do aplicativo para gerar o backup temporário: são necessários aproximadamente':
+      'Not enough space in the app storage to generate the temporary backup: approximately',
+  'livres para o aplicativo': 'free for the app',
+  'Não foi possível gravar o backup direto no destino escolhido:':
+      'Could not write the backup directly to the chosen destination:',
+  'O arquivo parcial foi apagado.': 'The partial file was deleted.',
+  'o Android libera aproximadamente': 'Android makes approximately',
+  'para o aplicativo neste volume e o backup precisa de aproximadamente':
+      'available to the app on this volume and the backup needs approximately',
+  'o Android não liberou espaço suficiente para o aplicativo gravar o backup inteiro neste volume, e ele precisa de aproximadamente':
+      'Android did not make enough space available for the app to write the whole backup on this volume, and it needs approximately',
+  'Escolha um destino em outro volume (cartão SD, se houver), libere espaço no aparelho ou faça o backup de uma nota menor':
+      'Choose a destination on another volume (SD card, if there is one), free up space on the device, or back up a smaller note',
+  'Falha ao gerar o backup:': 'Failed to generate the backup:',
+  'Não foi possível salvar o backup no destino escolhido:':
+      'Could not save the backup to the chosen destination:',
+  'Não foi possível criar o backup:': 'Could not create the backup:',
+  'Não foi possível ler o arquivo': 'Could not read the file',
+  'Caminho de mídia inválido na anotação': 'Invalid media path in entry',
+  'O anexo da anotação': 'The attachment of entry',
+  'não é um arquivo legível.': 'is not a readable file.',
+  'da anotação': 'of the entry',
   'Espaço insuficiente para compartilhar: os arquivos somam':
       'Not enough space to share: the files total',
   'Espaço insuficiente no aparelho para guardar a captura:':
@@ -94,6 +120,42 @@ const _phrases = <String, String>{
 };
 
 const _en = <String, String>{
+  'A nota tem aproximadamente': 'The note is approximately',
+  'A próxima é a parte': 'The next one is part',
+  'Agora não': 'Not now',
+  'Ao fazer backup desta nota de novo, dá para continuar o lote de onde parou.': 'When you back up this note again, you can continue the batch where it stopped.',
+  'As partes prontas não serão refeitas.': 'Finished parts will not be redone.',
+  'Backup em partes em andamento': 'Backup in parts in progress',
+  'Começar outro': 'Start another',
+  'Continuar backup em partes': 'Continue backup in parts',
+  'Continuar não refaz as partes prontas; começar outro descarta este lote.': 'Continuing does not redo finished parts; starting another discards this batch.',
+  'Continuar o lote': 'Continue the batch',
+  'Ela será gravada direto no destino que você escolher, sem arquivo temporário.': 'It will be written straight to the destination you pick, with no temporary file.',
+  'Esta nota tem um backup em partes com': 'This note has a backup in parts with',
+  'Este lote já tem': 'This batch already has',
+  'Gravar direto no destino': 'Write straight to the destination',
+  'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui: o lote continua de onde parou.': 'Move or share this part and delete the copy on this device, if any, to free up space before the next one. Parts already generated are not lost if you stop here: the batch continues where it stopped.',
+  'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido gravado direto no destino; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Se parar ou fechar o aplicativo, o lote continua de onde parou. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'the space Android makes available to the app right now, with a margin. Each part is a valid backup ZIP written straight to the destination; between parts you can move or share the generated part and free up space before the next one. If you stop or close the app, the batch continues where it stopped. To restore, pick the parts one at a time, in any order: they rebuild the same note, without duplicates.',
+  'aproximadamente': 'approximately',
+  'e o Android libera aproximadamente': 'and Android makes approximately',
+  'para o aplicativo neste volume, então ela não cabe inteira de uma vez.': 'available to the app on this volume, so it does not fit whole at once.',
+  'para o aplicativo neste volume. O backup será gravado direto no destino escolhido, sem arquivo temporário dentro do aplicativo.': 'available to the app on this volume. The backup will be written straight to the chosen destination, with no temporary file inside the app.',
+  'para o aplicativo neste volume. Para compartilhar, o backup precisa ser gerado dentro do aplicativo, e ele não cabe inteiro de uma vez.': 'available to the app on this volume. To share, the backup has to be generated inside the app, and it does not fit whole at once.',
+  'partes prontas': 'parts ready',
+  'Backup em partes': 'Backup in parts',
+  'Fazer em partes': 'Do it in parts',
+  'Parte': 'Part',
+  'Começar': 'Start',
+  'Parar por aqui': 'Stop here',
+  'pronta': 'ready',
+  'partes geradas': 'parts generated',
+  'A nota será dividida em': 'The note will be split into',
+  'partes de até aproximadamente': 'parts of up to approximately',
+  'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'the space Android makes available to the app right now, with a margin. Each part is a valid backup ZIP; between parts you can move or share the generated part and free up space before the next one. To restore, pick the parts one at a time, in any order: they rebuild the same note, without duplicates.',
+  'Atenção: esta anotação é maior que o espaço liberado e forma uma parte sozinha; ela pode não caber neste volume': 'Warning: this entry is larger than the available space and forms a part on its own; it may not fit on this volume',
+  'Tamanho aproximado desta parte': 'Approximate size of this part',
+  'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui.': 'Move or share this part and delete the copy on this device, if any, to free up space before the next one. Parts already generated are not lost if you stop here.',
+  'Dá para fazer o backup em partes: a nota é dividida em partes numeradas que cabem no espaço liberado, geradas uma por vez, e as partes recompõem a mesma nota ao restaurar, em qualquer ordem.': 'You can back up in parts: the note is split into numbered parts that fit the available space, generated one at a time, and the parts rebuild the same note when restored, in any order.',
   'A mídia será exportada em claro dentro do arquivo ZIP. ':
       'Media will be exported unencrypted inside the ZIP file. ',
   'A senha continuará funcionando para abrir esta nota.':
@@ -141,8 +203,25 @@ const _en = <String, String>{
   'Guarde o backup em um local seguro.':
       'Keep the backup in a safe place.',
   'Backup cancelado.': 'Backup cancelled.',
+  'Restauração cancelada.': 'Restore cancelled.',
   'Backup criado.': 'Backup created.',
   'Backup salvo no dispositivo.': 'Backup saved to the device.',
+  'Gravando direto no destino, sem arquivo temporário.':
+      'Writing directly to the destination, with no temporary file.',
+  'Backup grande demais para compartilhar':
+      'Backup too large to share',
+  'A geração do backup foi interrompida.':
+      'Backup generation was interrupted.',
+  'O backup gerado ficou vazio.': 'The generated backup came out empty.',
+  'A nota não existe mais.': 'The note no longer exists.',
+  'Desbloqueie a nota antes de fazer o backup.':
+      'Unlock the note before making the backup.',
+  'Nenhum destino foi escolhido para salvar.':
+      'No destination was chosen to save to.',
+  'Nenhum aplicativo disponível para receber o backup.':
+      'No app available to receive the backup.',
+  'A escrita direta só existe salvando no dispositivo.':
+      'Direct writing only exists when saving to the device.',
   'Já há um backup em andamento.': 'A backup is already in progress.',
   'Compartilhamento cancelado. O backup não foi enviado.':
       'Sharing cancelled. The backup was not sent.',

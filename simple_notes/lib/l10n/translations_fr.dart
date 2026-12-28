@@ -1,4 +1,40 @@
 const frTranslations = <String, String>{
+  'A nota tem aproximadamente': 'La note fait environ',
+  'A próxima é a parte': 'La suivante est la partie',
+  'Agora não': 'Pas maintenant',
+  'Ao fazer backup desta nota de novo, dá para continuar o lote de onde parou.': 'En sauvegardant cette note à nouveau, vous pourrez continuer le lot où il s’est arrêté.',
+  'As partes prontas não serão refeitas.': 'Les parties terminées ne seront pas refaites.',
+  'Backup em partes em andamento': 'Sauvegarde en parties en cours',
+  'Começar outro': 'En commencer un autre',
+  'Continuar backup em partes': 'Continuer la sauvegarde en parties',
+  'Continuar não refaz as partes prontas; começar outro descarta este lote.': 'Continuer ne refait pas les parties terminées ; en commencer un autre abandonne ce lot.',
+  'Continuar o lote': 'Continuer le lot',
+  'Ela será gravada direto no destino que você escolher, sem arquivo temporário.': 'Elle sera écrite directement dans la destination choisie, sans fichier temporaire.',
+  'Esta nota tem um backup em partes com': 'Cette note a une sauvegarde en parties avec',
+  'Este lote já tem': 'Ce lot a déjà',
+  'Gravar direto no destino': 'Écrire directement dans la destination',
+  'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui: o lote continua de onde parou.': 'Déplacez ou partagez cette partie et supprimez la copie sur cet appareil, s’il y en a une, pour libérer de l’espace avant la suivante. Les parties déjà générées ne sont pas perdues si vous arrêtez ici : le lot continue où il s’est arrêté.',
+  'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido gravado direto no destino; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Se parar ou fechar o aplicativo, o lote continua de onde parou. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'l’espace qu’Android libère pour l’application maintenant, avec une marge. Chaque partie est un ZIP de sauvegarde valide écrit directement dans la destination ; entre les parties, vous pouvez déplacer ou partager la partie générée et libérer de l’espace avant la suivante. Si vous arrêtez ou fermez l’application, le lot continue où il s’est arrêté. Pour restaurer, choisissez les parties une par une, dans n’importe quel ordre : elles recomposent la même note, sans doublons.',
+  'aproximadamente': 'environ',
+  'e o Android libera aproximadamente': 'et Android libère environ',
+  'para o aplicativo neste volume, então ela não cabe inteira de uma vez.': 'pour l’application sur ce volume, elle ne tient donc pas entière en une fois.',
+  'para o aplicativo neste volume. O backup será gravado direto no destino escolhido, sem arquivo temporário dentro do aplicativo.': 'pour l’application sur ce volume. La sauvegarde sera écrite directement dans la destination choisie, sans fichier temporaire dans l’application.',
+  'para o aplicativo neste volume. Para compartilhar, o backup precisa ser gerado dentro do aplicativo, e ele não cabe inteiro de uma vez.': 'pour l’application sur ce volume. Pour partager, la sauvegarde doit être générée dans l’application, et elle ne tient pas entière en une fois.',
+  'partes prontas': 'parties prêtes',
+  'Backup em partes': 'Sauvegarde en parties',
+  'Fazer em partes': 'Faire en parties',
+  'Parte': 'Partie',
+  'Começar': 'Commencer',
+  'Parar por aqui': 'Arrêter ici',
+  'pronta': 'prête',
+  'partes geradas': 'parties générées',
+  'A nota será dividida em': 'La note sera divisée en',
+  'partes de até aproximadamente': 'parties d\'environ',
+  'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'l\'espace qu\'Android libère pour l\'application maintenant, avec une marge. Chaque partie est un ZIP de sauvegarde valide ; entre deux parties, vous pouvez déplacer ou partager la partie générée et libérer de l\'espace avant la suivante. Pour restaurer, choisissez les parties une par une, dans n\'importe quel ordre : elles recomposent la même note, sans doublon.',
+  'Atenção: esta anotação é maior que o espaço liberado e forma uma parte sozinha; ela pode não caber neste volume': 'Attention : cette entrée est plus grande que l\'espace libéré et forme une partie à elle seule ; elle peut ne pas tenir sur ce volume',
+  'Tamanho aproximado desta parte': 'Taille approximative de cette partie',
+  'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui.': 'Déplacez ou partagez cette partie et supprimez la copie sur cet appareil, s\'il y en a une, pour libérer de l\'espace avant la suivante. Les parties déjà générées ne sont pas perdues si vous arrêtez ici.',
+  'Dá para fazer o backup em partes: a nota é dividida em partes numeradas que cabem no espaço liberado, geradas uma por vez, e as partes recompõem a mesma nota ao restaurar, em qualquer ordem.': 'Vous pouvez sauvegarder en parties : la note est divisée en parties numérotées qui tiennent dans l\'espace libéré, générées une par une, et les parties recomposent la même note à la restauration, dans n\'importe quel ordre.',
   'A mídia será exportada em claro dentro do arquivo ZIP. ':
       'Les médias seront exportés en clair dans le fichier ZIP. ',
   'A senha continuará funcionando para abrir esta nota.':
@@ -46,8 +82,25 @@ const frTranslations = <String, String>{
   'Guarde o backup em um local seguro.':
       'Conservez la sauvegarde dans un endroit sûr.',
   'Backup cancelado.': 'Sauvegarde annulée.',
+  'Restauração cancelada.': 'Restauration annulée.',
   'Backup criado.': 'Sauvegarde créée.',
   'Backup salvo no dispositivo.': 'Sauvegarde enregistrée sur l\'appareil.',
+  'Gravando direto no destino, sem arquivo temporário.':
+      'Écriture directe vers la destination, sans fichier temporaire.',
+  'Backup grande demais para compartilhar':
+      'Sauvegarde trop volumineuse pour être partagée',
+  'A geração do backup foi interrompida.':
+      'La génération de la sauvegarde a été interrompue.',
+  'O backup gerado ficou vazio.': 'La sauvegarde générée est vide.',
+  'A nota não existe mais.': "La note n'existe plus.",
+  'Desbloqueie a nota antes de fazer o backup.':
+      'Déverrouillez la note avant de faire la sauvegarde.',
+  'Nenhum destino foi escolhido para salvar.':
+      "Aucune destination n'a été choisie pour enregistrer.",
+  'Nenhum aplicativo disponível para receber o backup.':
+      'Aucune application disponible pour recevoir la sauvegarde.',
+  'A escrita direta só existe salvando no dispositivo.':
+      "L'écriture directe n'existe qu'en enregistrant sur l'appareil.",
   'Já há um backup em andamento.': 'Une sauvegarde est déjà en cours.',
   'Compartilhamento cancelado. O backup não foi enviado.':
       "Partage annulé. La sauvegarde n'a pas été envoyée.",
@@ -760,6 +813,33 @@ const frTranslations = <String, String>{
 };
 
 const frPhrases = <String, String>{
+  'Para compartilhar, o backup precisa ser gerado dentro do aplicativo, e ele tem aproximadamente':
+      "Pour la partager, la sauvegarde doit être générée dans l'application, et elle fait environ",
+  'Salvando no dispositivo, ele é gravado direto no destino, sem ocupar esse espaço.':
+      "En enregistrant sur l'appareil, elle est écrite directement vers la destination, sans occuper cet espace.",
+  'Espaço insuficiente no armazenamento do aplicativo para gerar o backup temporário: são necessários aproximadamente':
+      "Espace insuffisant dans le stockage de l'application pour générer la sauvegarde temporaire : il faut environ",
+  'livres para o aplicativo': "libres pour l'application",
+  'Não foi possível gravar o backup direto no destino escolhido:':
+      "Impossible d'écrire la sauvegarde directement vers la destination choisie :",
+  'O arquivo parcial foi apagado.': 'Le fichier partiel a été supprimé.',
+  'o Android libera aproximadamente': 'Android libère environ',
+  'para o aplicativo neste volume e o backup precisa de aproximadamente':
+      "pour l'application sur ce volume et la sauvegarde demande environ",
+  'o Android não liberou espaço suficiente para o aplicativo gravar o backup inteiro neste volume, e ele precisa de aproximadamente':
+      "Android n'a pas libéré assez d'espace pour que l'application écrive toute la sauvegarde sur ce volume, et elle demande environ",
+  'Escolha um destino em outro volume (cartão SD, se houver), libere espaço no aparelho ou faça o backup de uma nota menor':
+      'Choisissez une destination sur un autre volume (carte SD, si elle existe), libérez de l’espace sur l’appareil ou sauvegardez une note plus petite',
+  'Falha ao gerar o backup:': 'Échec de la génération de la sauvegarde :',
+  'Não foi possível salvar o backup no destino escolhido:':
+      "Impossible d'enregistrer la sauvegarde vers la destination choisie :",
+  'Não foi possível criar o backup:': 'Impossible de créer la sauvegarde :',
+  'Não foi possível ler o arquivo': 'Impossible de lire le fichier',
+  'Caminho de mídia inválido na anotação':
+      "Chemin de média invalide dans l'entrée",
+  'O anexo da anotação': "La pièce jointe de l'entrée",
+  'não é um arquivo legível.': "n'est pas un fichier lisible.",
+  'da anotação': "de l'entrée",
   'Espaço insuficiente para compartilhar: os arquivos somam':
       'Espace insuffisant pour partager : les fichiers totalisent',
   'Espaço insuficiente no aparelho para guardar a captura:':

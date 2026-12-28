@@ -182,24 +182,25 @@ void main() {
       expect(checkedLabel(tester), 'Por título');
     });
 
-    testWidgets('escolher Grade aplica e marca a nova atual', (
+    testWidgets('escolher Lista aplica e marca a nova atual', (
       tester,
     ) async {
+      // O padrão é grade; escolher lista troca e marca lista.
       await pumpHome(tester);
       await openMenu(tester);
       await tester.tap(find.text('Exibir'));
       await _pumpFrames(tester);
 
-      await tester.tap(find.text('Grade'));
+      await tester.tap(find.text('Lista'));
       await _pumpFrames(tester);
 
-      expect(find.text('Grade'), findsNothing);
+      expect(find.text('Lista'), findsNothing);
 
       await openMenu(tester);
       await tester.tap(find.text('Exibir'));
       await _pumpFrames(tester);
       expect(find.byIcon(Icons.check), findsOneWidget);
-      expect(checkedLabel(tester), 'Grade');
+      expect(checkedLabel(tester), 'Lista');
     });
 
     testWidgets('voltar do segundo nível retorna a Ordenar/Exibir', (

@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.app.Activity
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -41,7 +42,24 @@ class MainActivity : FlutterFragmentActivity() {
     private var videoTrimChannel: MethodChannel? = null
     private var saveChannel: MethodChannel? = null
     private var pendingSavePick: MethodChannel.Result? = null
+    private var pendingOpenPick: MethodChannel.Result? = null
+    // Documentos escolhidos para restaurar, abertos por descritor:
+    // o Dart lê o ZIP em fluxo pelo /proc/self/fd/<fd> (seek no
+    // arquivo original), sem copiar o ZIP inteiro para o cache do
+    // aplicativo — era essa cópia do file_picker que batia na cota
+    // com ENOSPC ao escolher um backup gigante.
+    private val pickedDocuments =
+        ConcurrentHashMap<String, android.os.ParcelFileDescriptor>()
     private val saveWriteCancelled = AtomicBoolean(false)
+
+    // Escrita direta do backup no documento escolhido (SAF),
+    // quando o ZIP temporário bate no limite de espaço/cota do
+    // aplicativo: fluxo aberto entre openDirect e
+    // closeDirect/abortDirect, blocos gravados em sequência no
+    // saveExecutor (thread única = ordem garantida).
+    private var directOutput: java.io.OutputStream? = null
+    private var directUri: Uri? = null
+    private var directBytes = 0L
 
     // Pedido de permissão de runtime aguardando o diálogo do
     // sistema: respondido em onRequestPermissionsResult com o mapa
@@ -82,6 +100,112 @@ class MainActivity : FlutterFragmentActivity() {
             // Sem permissão persistente a concessão da sessão basta.
         }
         pending.success(uri.toString())
+    }
+
+    // Seletor de ZIP para restaurar (SAF, ACTION_OPEN_DOCUMENT):
+    // devolve nome, tamanho e o caminho do descritor aberto; o
+    // descritor fica aberto até closePickedZip.
+    private val openPickLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val pending = pendingOpenPick ?: return@registerForActivityResult
+        pendingOpenPick = null
+        val data = result.data
+        val uri = if (result.resultCode == Activity.RESULT_OK) {
+            data?.data
+        } else {
+            null
+        }
+        if (uri == null) {
+            pending.success(null)
+            return@registerForActivityResult
+        }
+        saveExecutor.execute {
+            try {
+                var name: String? = null
+                var size = -1L
+                contentResolver.query(
+                    uri,
+                    arrayOf(
+                        OpenableColumns.DISPLAY_NAME,
+                        OpenableColumns.SIZE,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIndex = cursor.getColumnIndex(
+                            OpenableColumns.DISPLAY_NAME,
+                        )
+                        if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                            name = cursor.getString(nameIndex)
+                        }
+                        val sizeIndex = cursor.getColumnIndex(
+                            OpenableColumns.SIZE,
+                        )
+                        if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                            size = cursor.getLong(sizeIndex)
+                        }
+                    }
+                }
+                val descriptor = contentResolver
+                    .openFileDescriptor(uri, "r")
+                    ?: throw IOException("documento não aceita leitura")
+                val token = UUID.randomUUID().toString()
+                pickedDocuments[token] = descriptor
+                val fd = descriptor.fd
+                runOnUiThread {
+                    pending.success(
+                        mapOf(
+                            "token" to token,
+                            "uri" to uri.toString(),
+                            "name" to (name ?: "backup.zip"),
+                            "size" to size,
+                            "fdPath" to "/proc/self/fd/$fd",
+                        ),
+                    )
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    pending.error(
+                        if (isSpaceError(e)) "no_space" else "io",
+                        e.message ?: "falha ao abrir o documento",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
+    // Pedido de alocação ao Android antes da escrita direta (e da
+    // nova tentativa do temporário ao compartilhar): a cota por
+    // aplicativo também morde a escrita via SAF no volume
+    // interno, então gravar sem pedir morria com ENOSPC mesmo com
+    // dezenas de GB livres no aparelho. Quando o alocável não
+    // basta, a tela do sistema de liberar espaço
+    // (ACTION_MANAGE_STORAGE) é aberta uma vez e o valor é relido
+    // ao voltar — concedido ou recusado, sem loop.
+    private var pendingAllocationResult: MethodChannel.Result? = null
+    private var pendingAllocationBytes = 0L
+    private val manageStorageLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val pending = pendingAllocationResult
+            ?: return@registerForActivityResult
+        pendingAllocationResult = null
+        val bytes = pendingAllocationBytes
+        storageExecutor.execute {
+            val (granted, allocatable) = allocationState(bytes)
+            runOnUiThread {
+                pending.success(
+                    mapOf(
+                        "granted" to granted,
+                        "allocatableBytes" to allocatable,
+                    ),
+                )
+            }
+        }
     }
 
     // Gravação do backup no destino escolhido (SAF) em executor
@@ -350,6 +474,12 @@ class MainActivity : FlutterFragmentActivity() {
         val save = MethodChannel(messenger, "simple_notes/save_document")
         save.setMethodCallHandler { call, result ->
             when (call.method) {
+                "requestAllocation" -> {
+                    val bytes = call.argument<Number>("bytes")?.toLong()
+                        ?: 0L
+                    val uriText = call.argument<String>("uri")
+                    requestAllocation(bytes, uriText, result)
+                }
                 "pick" -> {
                     if (pendingSavePick != null) {
                         result.error("busy", "seletor já aberto", null)
@@ -413,15 +543,189 @@ class MainActivity : FlutterFragmentActivity() {
                                 }
                             } catch (e: Exception) {
                                 runOnUiThread {
+                                    if (isSpaceError(e)) {
+                                        result.error(
+                                            "no_space",
+                                            "sem espaço no destino",
+                                            null,
+                                        )
+                                    } else {
+                                        result.error(
+                                            "io",
+                                            e.message
+                                                ?: "falha ao salvar o backup",
+                                            null,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "openDirect" -> {
+                    val uriText = call.argument<String>("uri")
+                    if (uriText == null) {
+                        result.error("invalid", "destino inválido", null)
+                    } else if (directOutput != null) {
+                        result.error(
+                            "busy",
+                            "escrita direta já aberta",
+                            null,
+                        )
+                    } else {
+                        saveWriteCancelled.set(false)
+                        saveExecutor.execute {
+                            try {
+                                val uri = Uri.parse(uriText)
+                                val output = contentResolver
+                                    .openOutputStream(uri, "wt")
+                                    ?: throw IOException(
+                                        "destino não aceita gravação"
+                                    )
+                                directOutput = output
+                                directUri = uri
+                                directBytes = 0L
+                                runOnUiThread { result.success(null) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    if (isSpaceError(e)) {
+                                        result.error(
+                                            "no_space",
+                                            "sem espaço no destino",
+                                            null,
+                                        )
+                                    } else {
+                                        result.error(
+                                            "io",
+                                            e.message
+                                                ?: "falha ao abrir o destino",
+                                            null,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "writeChunk" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (bytes == null) {
+                        result.error("invalid", "bloco inválido", null)
+                    } else {
+                        saveExecutor.execute {
+                            try {
+                                if (saveWriteCancelled.get()) {
+                                    throw SaveCancelledException()
+                                }
+                                val output = directOutput
+                                    ?: throw IOException(
+                                        "destino direto não aberto"
+                                    )
+                                output.write(bytes)
+                                directBytes += bytes.size
+                                runOnUiThread { result.success(null) }
+                            } catch (e: SaveCancelledException) {
+                                runOnUiThread {
+                                    result.error(
+                                        "cancelled",
+                                        "gravação cancelada",
+                                        null,
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    if (isSpaceError(e)) {
+                                        result.error(
+                                            "no_space",
+                                            "sem espaço no destino",
+                                            null,
+                                        )
+                                    } else {
+                                        result.error(
+                                            "io",
+                                            e.message
+                                                ?: "falha ao gravar no destino",
+                                            null,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "closeDirect" -> {
+                    saveExecutor.execute {
+                        val output = directOutput
+                        val uri = directUri
+                        directOutput = null
+                        directUri = null
+                        try {
+                            if (output == null) {
+                                throw IOException(
+                                    "destino direto não aberto"
+                                )
+                            }
+                            output.flush()
+                            output.close()
+                            runOnUiThread { result.success(null) }
+                        } catch (e: Exception) {
+                            // Fechamento falhou (destino cheio,
+                            // provedor recusou): parcial apagado,
+                            // nada de ZIP truncado fingindo backup.
+                            try {
+                                output?.close()
+                            } catch (_: Exception) {
+                            }
+                            if (uri != null) {
+                                try {
+                                    DocumentsContract.deleteDocument(
+                                        contentResolver,
+                                        uri,
+                                    )
+                                } catch (_: Exception) {
+                                    // Provedor pode recusar apagar.
+                                }
+                            }
+                            runOnUiThread {
+                                if (isSpaceError(e)) {
+                                    result.error(
+                                        "no_space",
+                                        "sem espaço no destino",
+                                        null,
+                                    )
+                                } else {
                                     result.error(
                                         "io",
                                         e.message
-                                            ?: "falha ao salvar o backup",
+                                            ?: "falha ao finalizar o backup",
                                         null,
                                     )
                                 }
                             }
                         }
+                    }
+                }
+                "abortDirect" -> {
+                    saveExecutor.execute {
+                        val output = directOutput
+                        val uri = directUri
+                        directOutput = null
+                        directUri = null
+                        try {
+                            output?.close()
+                        } catch (_: Exception) {
+                        }
+                        if (uri != null) {
+                            try {
+                                DocumentsContract.deleteDocument(
+                                    contentResolver,
+                                    uri,
+                                )
+                            } catch (_: Exception) {
+                                // Best-effort: provedor pode recusar.
+                            }
+                        }
+                        runOnUiThread { result.success(null) }
                     }
                 }
                 "cancelWrite" -> {
@@ -446,6 +750,127 @@ class MainActivity : FlutterFragmentActivity() {
                                 // Best-effort: o erro original vale.
                             }
                             runOnUiThread { result.success(null) }
+                        }
+                    }
+                }
+                "pickZip" -> {
+                    if (pendingOpenPick != null) {
+                        result.error("busy", "seletor já aberto", null)
+                    } else {
+                        pendingOpenPick = result
+                        val intent = Intent(
+                            Intent.ACTION_OPEN_DOCUMENT,
+                        ).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/zip"
+                            putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf(
+                                    "application/zip",
+                                    "application/x-zip-compressed",
+                                    "application/octet-stream",
+                                ),
+                            )
+                        }
+                        try {
+                            openPickLauncher.launch(intent)
+                        } catch (e: Exception) {
+                            pendingOpenPick = null
+                            result.error(
+                                "no_picker",
+                                e.message
+                                    ?: "sem gerenciador de arquivos",
+                                null,
+                            )
+                        }
+                    }
+                }
+                "closePickedZip" -> {
+                    val token = call.argument<String>("token")
+                    val descriptor = token?.let {
+                        pickedDocuments.remove(it)
+                    }
+                    try {
+                        descriptor?.close()
+                    } catch (_: Exception) {
+                    }
+                    result.success(null)
+                }
+                "copyPickedZip" -> {
+                    // Reserva quando ler pelo descritor não funciona
+                    // no aparelho: cópia em fluxo, com progresso,
+                    // para o caminho que o Dart escolheu depois do
+                    // preflight de espaço — nunca a cópia opaca do
+                    // file_picker para o cache.
+                    val token = call.argument<String>("token")
+                    val path = call.argument<String>("path")
+                    val descriptor = token?.let { pickedDocuments[it] }
+                    if (descriptor == null || path == null) {
+                        result.error(
+                            "invalid",
+                            "documento escolhido não está aberto",
+                            null,
+                        )
+                    } else {
+                        saveExecutor.execute {
+                            val target = File(path)
+                            try {
+                                val input = java.io.FileInputStream(
+                                    descriptor.fileDescriptor,
+                                )
+                                // Volta ao início: o descritor pode
+                                // ter sido lido na tentativa direta.
+                                try {
+                                    input.channel.position(0)
+                                } catch (_: Exception) {
+                                }
+                                val total = try {
+                                    target.parentFile?.mkdirs()
+                                    descriptor.statSize
+                                } catch (_: Exception) {
+                                    -1L
+                                }
+                                var done = 0L
+                                input.use { stream ->
+                                    target.outputStream().use { output ->
+                                        val buffer = ByteArray(256 * 1024)
+                                        while (true) {
+                                            val read = stream.read(buffer)
+                                            if (read < 0) break
+                                            output.write(buffer, 0, read)
+                                            done += read
+                                            val doneNow = done
+                                            runOnUiThread {
+                                                saveChannel?.invokeMethod(
+                                                    "onCopyProgress",
+                                                    mapOf(
+                                                        "bytesDone" to doneNow,
+                                                        "bytesTotal" to total,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                runOnUiThread { result.success(done) }
+                            } catch (e: Exception) {
+                                try {
+                                    target.delete()
+                                } catch (_: Exception) {
+                                }
+                                runOnUiThread {
+                                    result.error(
+                                        if (isSpaceError(e)) {
+                                            "no_space"
+                                        } else {
+                                            "io"
+                                        },
+                                        e.message
+                                            ?: "falha ao copiar o ZIP",
+                                        null,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -638,6 +1063,151 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private class SaveCancelledException : Exception()
+
+    /// Verdadeiro quando o erro de escrita é falta de espaço/cota
+    /// no destino: o canal devolve o código nomeado `no_space` e
+    /// o Dart monta o aviso com tamanhos — o "write failed:
+    /// ENOSPC" cru do sistema nunca chega ao usuário.
+    private fun isSpaceError(e: Throwable): Boolean {
+        var current: Throwable? = e
+        while (current != null) {
+            val text = (current.message ?: "").lowercase()
+            if (text.contains("enospc") ||
+                text.contains("no space left") ||
+                text.contains("write failed")
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
+
+    /// Estado da alocação para [bytes] no volume interno:
+    /// (concedido, alocável). Lê `getAllocatableBytes` do volume
+    /// do armazenamento do app e, cabendo, chama `allocateBytes`
+    /// (o sistema pode apagar cache de outros aplicativos para
+    /// abrir o espaço). API 26+; abaixo disso, ou com qualquer
+    /// falha da consulta, devolve concedido sem número e a
+    /// escrita tenta como antes. [bytes] zero = só consultar
+    /// quanto o sistema libera (plano do backup em partes), sem
+    /// alocar nem abrir tela.
+    private fun allocationState(bytes: Long): Pair<Boolean, Long> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return Pair(true, -1L)
+        }
+        return try {
+            val manager = getSystemService(StorageManager::class.java)
+                ?: return Pair(true, -1L)
+            val uuid = manager.getUuidForPath(filesDir)
+            val allocatable = manager.getAllocatableBytes(uuid)
+            if (bytes <= 0L) {
+                Pair(true, allocatable)
+            } else if (allocatable >= bytes) {
+                try {
+                    manager.allocateBytes(uuid, bytes)
+                } catch (_: Exception) {
+                    // Alocável bastava mas alocar falhou: a escrita
+                    // tenta mesmo assim; ENOSPC vira aviso nomeado.
+                }
+                Pair(true, allocatable)
+            } else {
+                Pair(false, allocatable)
+            }
+        } catch (_: Exception) {
+            Pair(true, -1L)
+        }
+    }
+
+    /// Pedido de alocação vindo do Dart, uma vez por tentativa:
+    /// destino em outro volume (cartão SD) não passa pela cota
+    /// interna e volta concedido; cabendo no alocável, aloca e
+    /// concede; não cabendo, abre uma vez a tela do sistema de
+    /// liberar espaço e responde com o valor relido ao voltar.
+    private fun requestAllocation(
+        bytes: Long,
+        uriText: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (uriText != null && isOtherVolumeDocument(uriText)) {
+            result.success(
+                mapOf("granted" to true, "allocatableBytes" to -1L),
+            )
+            return
+        }
+        if (pendingAllocationResult != null) {
+            result.error("busy", "pedido de alocação já aberto", null)
+            return
+        }
+        storageExecutor.execute {
+            val (granted, allocatable) = allocationState(bytes)
+            if (granted || bytes <= 0L ||
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+            ) {
+                runOnUiThread {
+                    result.success(
+                        mapOf(
+                            "granted" to granted,
+                            "allocatableBytes" to allocatable,
+                        ),
+                    )
+                }
+                return@execute
+            }
+            runOnUiThread {
+                try {
+                    val manager =
+                        getSystemService(StorageManager::class.java)
+                    val intent = Intent(
+                        StorageManager.ACTION_MANAGE_STORAGE,
+                    ).apply {
+                        if (manager != null) {
+                            putExtra(
+                                StorageManager.EXTRA_UUID,
+                                manager.getUuidForPath(filesDir),
+                            )
+                        }
+                        putExtra(
+                            StorageManager.EXTRA_REQUESTED_BYTES,
+                            bytes,
+                        )
+                    }
+                    pendingAllocationResult = result
+                    pendingAllocationBytes = bytes
+                    manageStorageLauncher.launch(intent)
+                } catch (_: Exception) {
+                    // Sem a tela do sistema neste aparelho: recusado
+                    // com o número, o Dart avisa e oferece partes.
+                    pendingAllocationResult = null
+                    result.success(
+                        mapOf(
+                            "granted" to false,
+                            "allocatableBytes" to allocatable,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /// Documento SAF em outro volume (cartão SD): autoridade do
+    /// armazenamento externo com volume diferente de `primary`.
+    /// A cota interna do aplicativo não se aplica a ele.
+    private fun isOtherVolumeDocument(uriText: String): Boolean {
+        return try {
+            val uri = Uri.parse(uriText)
+            if (uri.authority !=
+                "com.android.externalstorage.documents"
+            ) {
+                return false
+            }
+            val documentId = DocumentsContract.getDocumentId(uri)
+            val volume = documentId.substringBefore(':')
+            volume.isNotEmpty() && volume != "primary"
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     /// Copia [source] para o documento [uri] em streaming, com
     /// progresso por bytes. Erro ou cancelamento apaga o documento

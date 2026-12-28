@@ -322,6 +322,13 @@ class ConversationRepository {
   ///
   /// Gera novos ids, remapeia tags e anotações, copia os arquivos extraídos
   /// e grava notas, tags e anotações numa única transação.
+  ///
+  /// Com [mergePart] (parte de backup em lote), os ids já vêm
+  /// estáveis do lote e a nota de destino é a mesma em todas as
+  /// partes: a primeira parte cria a nota, as seguintes entram
+  /// nela pulando anotações/tags/marcações que já existem —
+  /// qualquer ordem, uma por vez, e repetir uma parte não
+  /// duplica nada (nem move a mídia de novo).
   Future<String> restoreBackup({
     required Map<String, dynamic> conversation,
     required List<Map<String, dynamic>> tags,
@@ -335,11 +342,96 @@ class ConversationRepository {
     Map<String, String> calendarMarkIds = const {},
     Map<String, String> markReminderIds = const {},
     required Map<String, File> extractedMedia,
+    bool mergePart = false,
     required void Function(int current, int total)? onProgress,
     void Function(int bytesDone, int bytesTotal)? onByteProgress,
   }) async {
     final oldConversationId = conversation['id'] as String;
     final newConversationId = conversationIds[oldConversationId] ?? _uuid.v4();
+
+    // Parte de lote: o que já foi restaurado de outra parte (ou
+    // desta mesma, repetida) é pulado por id estável.
+    var conversationExists = false;
+    var existingMessageIds = <String>{};
+    var existingTagIds = <String>{};
+    var existingMarkIds = <String>{};
+    var existingReminderIds = <String>{};
+    if (mergePart) {
+      conversationExists =
+          await (db.select(db.conversations)
+                ..where((c) => c.id.equals(newConversationId)))
+              .getSingleOrNull() !=
+          null;
+      if (conversationExists) {
+        existingMessageIds = {
+          for (final row
+              in await (db.select(db.messages)
+                    ..where(
+                      (m) => m.conversationId.equals(newConversationId),
+                    ))
+                  .get())
+            row.id,
+        };
+        existingTagIds = {
+          for (final row
+              in await (db.select(db.tags)
+                    ..where(
+                      (t) => t.conversationId.equals(newConversationId),
+                    ))
+                  .get())
+            row.id,
+        };
+        existingMarkIds = {
+          for (final row
+              in await (db.select(db.calendarMarks)
+                    ..where(
+                      (m) => m.conversationId.equals(newConversationId),
+                    ))
+                  .get())
+            row.id,
+        };
+        if (existingMarkIds.isNotEmpty) {
+          existingReminderIds = {
+            for (final row
+                in await (db.select(db.markReminders)
+                      ..where((r) => r.markId.isIn(existingMarkIds)))
+                    .get())
+              row.id,
+          };
+        }
+      }
+    }
+    bool isNewMessage(Map<String, dynamic> raw) =>
+        !existingMessageIds.contains(messageIds[raw['id'] as String]);
+    final newMessages = mergePart
+        ? messages.where(isNewMessage).toList()
+        : messages;
+    final newTags = mergePart
+        ? tags
+              .where(
+                (raw) =>
+                    !existingTagIds.contains(tagIds[raw['id'] as String]),
+              )
+              .toList()
+        : tags;
+    final newMarks = mergePart
+        ? calendarMarks
+              .where(
+                (raw) => !existingMarkIds.contains(
+                  calendarMarkIds[raw['id'] as String],
+                ),
+              )
+              .toList()
+        : calendarMarks;
+    final newReminders = mergePart
+        ? markReminders
+              .where(
+                (raw) => !existingReminderIds.contains(
+                  markReminderIds[raw['id'] as String],
+                ),
+              )
+              .toList()
+        : markReminders;
 
     // Nota de título automático não tem nome do usuário: a
     // restaurada nasce com o "Sem título" do idioma atual. O
@@ -364,7 +456,7 @@ class ConversationRepository {
     final copiedPaths = <String>[];
     final messageFiles = <String, StoredMedia>{};
     try {
-      final fileCount = messages
+      final fileCount = newMessages
           .where((raw) => raw['arquivoZipName'] is String)
           .length;
       var copiedCount = 0;
@@ -374,14 +466,14 @@ class ConversationRepository {
       // contagem.
       var movedBytes = 0;
       var totalMoveBytes = 0;
-      for (final raw in messages) {
+      for (final raw in newMessages) {
         final zipName = raw['arquivoZipName'] as String?;
         final source = zipName == null ? null : extractedMedia[zipName];
         if (source != null && await source.exists()) {
           totalMoveBytes += await source.length();
         }
       }
-      for (final raw in messages) {
+      for (final raw in newMessages) {
         final messageId = raw['id'] as String;
         final zipName = raw['arquivoZipName'] as String?;
         if (zipName == null) continue;
@@ -407,9 +499,18 @@ class ConversationRepository {
         onProgress?.call(++copiedCount, fileCount);
       }
 
+      final newMessageOldIds = {
+        for (final raw in newMessages) raw['id'] as String,
+      };
       final byParent = <String?, List<Map<String, dynamic>>>{};
-      for (final raw in messages) {
-        final parentId = raw['envelopeId'] as String?;
+      for (final raw in newMessages) {
+        var parentId = raw['envelopeId'] as String?;
+        // Pai em outra parte (já restaurado ou ainda por vir):
+        // entra como raiz nesta parte; o envelopeId gravado
+        // continua apontando para o pai estável.
+        if (parentId != null && !newMessageOldIds.contains(parentId)) {
+          parentId = null;
+        }
         (byParent[parentId] ??= []).add(raw);
       }
       final insertionOrder = <Map<String, dynamic>>[];
@@ -421,14 +522,17 @@ class ConversationRepository {
           pending.add(raw['id'] as String);
         }
       }
-      if (insertionOrder.length != messages.length) {
+      if (insertionOrder.length != newMessages.length) {
         throw const FormatException('O backup contém uma hierarquia inválida.');
       }
 
       await db.transaction(() async {
-        await db
-            .into(db.conversations)
-            .insert(
+        // Parte seguinte do lote: a nota já existe, só entram as
+        // anotações novas nela.
+        if (!conversationExists) {
+          await db
+              .into(db.conversations)
+              .insert(
               ConversationsCompanion.insert(
                 id: newConversationId,
                 titulo: title,
@@ -454,13 +558,14 @@ class ConversationRepository {
                 ),
                 tituloAutomatico: const Value(false),
               ),
-            );
+              );
+        }
 
         // Inserts em lote: restaurar nota grande eram milhares de
         // round-trips à isolate do banco, um por linha.
         await db.batch((batch) {
           batch.insertAll(db.tags, [
-            for (final raw in tags)
+            for (final raw in newTags)
               TagsCompanion.insert(
                 id: tagIds[raw['id'] as String]!,
                 conversationId: newConversationId,
@@ -520,7 +625,7 @@ class ConversationRepository {
         };
         await db.batch((batch) {
           batch.insertAll(db.calendarMarks, [
-            for (final raw in calendarMarks)
+            for (final raw in newMarks)
               () {
                 final oldId = raw['id'] as String;
                 final oldMessageId = raw['messageId'] as String?;
@@ -551,7 +656,7 @@ class ConversationRepository {
               }(),
           ]);
           batch.insertAll(db.markReminders, [
-            for (final raw in markReminders)
+            for (final raw in newReminders)
               if (newMarkIds[raw['markId'] as String] != null)
                 MarkRemindersCompanion.insert(
                   id: markReminderIds[raw['id'] as String] ?? _uuid.v4(),

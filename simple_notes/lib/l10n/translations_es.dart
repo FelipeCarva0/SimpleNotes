@@ -1,4 +1,40 @@
 const esTranslations = <String, String>{
+  'A nota tem aproximadamente': 'La nota tiene aproximadamente',
+  'A próxima é a parte': 'La siguiente es la parte',
+  'Agora não': 'Ahora no',
+  'Ao fazer backup desta nota de novo, dá para continuar o lote de onde parou.': 'Al hacer la copia de esta nota de nuevo, puedes continuar el lote donde paró.',
+  'As partes prontas não serão refeitas.': 'Las partes listas no se rehacen.',
+  'Backup em partes em andamento': 'Copia en partes en curso',
+  'Começar outro': 'Empezar otro',
+  'Continuar backup em partes': 'Continuar la copia en partes',
+  'Continuar não refaz as partes prontas; começar outro descarta este lote.': 'Continuar no rehace las partes listas; empezar otro descarta este lote.',
+  'Continuar o lote': 'Continuar el lote',
+  'Ela será gravada direto no destino que você escolher, sem arquivo temporário.': 'Se grabará directo en el destino que elijas, sin archivo temporal.',
+  'Esta nota tem um backup em partes com': 'Esta nota tiene una copia en partes con',
+  'Este lote já tem': 'Este lote ya tiene',
+  'Gravar direto no destino': 'Grabar directo en el destino',
+  'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui: o lote continua de onde parou.': 'Mueve o comparte esta parte y borra la copia de este aparato, si la hay, para liberar espacio antes de la siguiente. Las partes ya generadas no se pierden si paras aquí: el lote continúa donde paró.',
+  'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido gravado direto no destino; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Se parar ou fechar o aplicativo, o lote continua de onde parou. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'el espacio que Android libera para la aplicación ahora, con margen. Cada parte es un ZIP de copia válido grabado directo en el destino; entre una parte y otra puedes mover o compartir la parte generada y liberar espacio antes de la siguiente. Si paras o cierras la aplicación, el lote continúa donde paró. Para restaurar, elige las partes una por vez, en cualquier orden: recomponen la misma nota, sin duplicar.',
+  'aproximadamente': 'aproximadamente',
+  'e o Android libera aproximadamente': 'y Android libera aproximadamente',
+  'para o aplicativo neste volume, então ela não cabe inteira de uma vez.': 'para la aplicación en este volumen, así que no cabe entera de una vez.',
+  'para o aplicativo neste volume. O backup será gravado direto no destino escolhido, sem arquivo temporário dentro do aplicativo.': 'para la aplicación en este volumen. La copia se grabará directo en el destino elegido, sin archivo temporal dentro de la aplicación.',
+  'para o aplicativo neste volume. Para compartilhar, o backup precisa ser gerado dentro do aplicativo, e ele não cabe inteiro de uma vez.': 'para la aplicación en este volumen. Para compartir, la copia debe generarse dentro de la aplicación, y no cabe entera de una vez.',
+  'partes prontas': 'partes listas',
+  'Backup em partes': 'Copia en partes',
+  'Fazer em partes': 'Hacer en partes',
+  'Parte': 'Parte',
+  'Começar': 'Empezar',
+  'Parar por aqui': 'Parar aquí',
+  'pronta': 'lista',
+  'partes geradas': 'partes generadas',
+  'A nota será dividida em': 'La nota se dividirá en',
+  'partes de até aproximadamente': 'partes de hasta aproximadamente',
+  'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'el espacio que Android libera para la aplicación ahora, con margen. Cada parte es un ZIP de copia válido; entre una parte y otra puedes mover o compartir la parte generada y liberar espacio antes de la siguiente. Para restaurar, elige las partes una por vez, en cualquier orden: recomponen la misma nota, sin duplicar.',
+  'Atenção: esta anotação é maior que o espaço liberado e forma uma parte sozinha; ela pode não caber neste volume': 'Atención: esta anotación es mayor que el espacio liberado y forma una parte sola; puede no caber en este volumen',
+  'Tamanho aproximado desta parte': 'Tamaño aproximado de esta parte',
+  'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui.': 'Mueve o comparte esta parte y borra la copia de este dispositivo, si la hay, para liberar espacio antes de la siguiente. Las partes ya generadas no se pierden si paras aquí.',
+  'Dá para fazer o backup em partes: a nota é dividida em partes numeradas que cabem no espaço liberado, geradas uma por vez, e as partes recompõem a mesma nota ao restaurar, em qualquer ordem.': 'Se puede hacer la copia en partes: la nota se divide en partes numeradas que caben en el espacio liberado, generadas una por vez, y las partes recomponen la misma nota al restaurar, en cualquier orden.',
   'A mídia será exportada em claro dentro do arquivo ZIP. ': 'Los archivos multimedia se exportarán sin cifrar dentro del archivo ZIP. ',
   'A senha continuará funcionando para abrir esta nota.': 'La contraseña seguirá funcionando para abrir esta nota.',
   'Abrir': 'Abrir',
@@ -44,9 +80,26 @@ const esTranslations = <String, String>{
   'Guarde o backup em um local seguro.':
       'Guarda la copia de seguridad en un lugar seguro.',
   'Backup cancelado.': 'Copia de seguridad cancelada.',
+  'Restauração cancelada.': 'Restauración cancelada.',
   'Backup criado.': 'Copia de seguridad creada.',
   'Backup salvo no dispositivo.':
       'Copia de seguridad guardada en el dispositivo.',
+  'Gravando direto no destino, sem arquivo temporário.':
+      'Grabando directo en el destino, sin archivo temporal.',
+  'Backup grande demais para compartilhar':
+      'Copia demasiado grande para compartir',
+  'A geração do backup foi interrompida.':
+      'La generación de la copia fue interrumpida.',
+  'O backup gerado ficou vazio.': 'La copia generada quedó vacía.',
+  'A nota não existe mais.': 'La nota ya no existe.',
+  'Desbloqueie a nota antes de fazer o backup.':
+      'Desbloquea la nota antes de hacer la copia.',
+  'Nenhum destino foi escolhido para salvar.':
+      'No se eligió ningún destino para guardar.',
+  'Nenhum aplicativo disponível para receber o backup.':
+      'Ninguna aplicación disponible para recibir la copia.',
+  'A escrita direta só existe salvando no dispositivo.':
+      'La escritura directa solo existe guardando en el dispositivo.',
   'Já há um backup em andamento.':
       'Ya hay una copia de seguridad en curso.',
   'Compartilhamento cancelado. O backup não foi enviado.':
@@ -734,6 +787,33 @@ const esTranslations = <String, String>{
 };
 
 const esPhrases = <String, String>{
+  'Para compartilhar, o backup precisa ser gerado dentro do aplicativo, e ele tem aproximadamente':
+      'Para compartirla, la copia tiene que generarse dentro de la aplicación, y tiene aproximadamente',
+  'Salvando no dispositivo, ele é gravado direto no destino, sem ocupar esse espaço.':
+      'Guardando en el dispositivo se graba directo en el destino, sin ocupar ese espacio.',
+  'Espaço insuficiente no armazenamento do aplicativo para gerar o backup temporário: são necessários aproximadamente':
+      'Espacio insuficiente en el almacenamiento de la aplicación para generar la copia temporal: se necesitan aproximadamente',
+  'livres para o aplicativo': 'libres para la aplicación',
+  'Não foi possível gravar o backup direto no destino escolhido:':
+      'No se pudo grabar la copia directo en el destino elegido:',
+  'O arquivo parcial foi apagado.': 'El archivo parcial fue borrado.',
+  'o Android libera aproximadamente': 'Android libera aproximadamente',
+  'para o aplicativo neste volume e o backup precisa de aproximadamente':
+      'para la aplicación en este volumen y la copia necesita aproximadamente',
+  'o Android não liberou espaço suficiente para o aplicativo gravar o backup inteiro neste volume, e ele precisa de aproximadamente':
+      'Android no liberó espacio suficiente para que la aplicación grabe la copia entera en este volumen, y necesita aproximadamente',
+  'Escolha um destino em outro volume (cartão SD, se houver), libere espaço no aparelho ou faça o backup de uma nota menor':
+      'Elige un destino en otro volumen (tarjeta SD, si hay), libera espacio en el dispositivo o haz la copia de una nota menor',
+  'Falha ao gerar o backup:': 'Fallo al generar la copia:',
+  'Não foi possível salvar o backup no destino escolhido:':
+      'No se pudo guardar la copia en el destino elegido:',
+  'Não foi possível criar o backup:': 'No se pudo crear la copia:',
+  'Não foi possível ler o arquivo': 'No se pudo leer el archivo',
+  'Caminho de mídia inválido na anotação':
+      'Ruta de medio no válida en la anotación',
+  'O anexo da anotação': 'El adjunto de la anotación',
+  'não é um arquivo legível.': 'no es un archivo legible.',
+  'da anotação': 'de la anotación',
   'Espaço insuficiente para compartilhar: os arquivos somam':
       'Espacio insuficiente para compartir: los archivos suman',
   'Espaço insuficiente no aparelho para guardar a captura:':

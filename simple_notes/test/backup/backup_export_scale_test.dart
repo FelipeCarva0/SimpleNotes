@@ -160,7 +160,7 @@ void main() {
         onProgress: (_, _) {},
         isCancelled: () => false,
       ),
-      throwsA(isA<StateError>()),
+      throwsA(isA<BackupExportException>()),
     );
   });
 }

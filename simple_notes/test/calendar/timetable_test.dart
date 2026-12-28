@@ -15,23 +15,24 @@ void main() {
   );
 
   group('configuração padrão e linhas', () {
-    test('padrão é 06:00–22:00 de 2 em 2 horas', () {
+    test('padrão: linhas 06:00–20:00 de 2 em 2 horas, última até 24:00', () {
       const config = TimetableConfig();
       expect(config.startMinutes, 360);
       expect(config.endMinutes, 1320);
       expect(config.stepMinutes, 120);
       expect(config.rowStarts, [360, 480, 600, 720, 840, 960, 1080, 1200]);
-      expect(config.rowEnd(1200), 1320);
+      expect(config.rowEnd(1200), 1440);
     });
 
-    test('última linha pode ser parcial', () {
+    test('grade antiga com fim abre igual, última linha até 24:00', () {
       const config = TimetableConfig(
         startMinutes: 360,
         endMinutes: 1300,
         stepMinutes: 120,
       );
-      expect(config.rowStarts.last, 1200);
-      expect(config.rowEnd(1200), 1300);
+      expect(config.rowStarts, [360, 480, 600, 720, 840, 960, 1080, 1200]);
+      expect(config.rowEnd(1200), 1440);
+      expect(config.normalized.endMinutes, 1440);
     });
 
     test('rowIndexFor separa dentro e fora da faixa', () {
@@ -41,7 +42,9 @@ void main() {
       expect(config.rowIndexFor(479), 0);
       expect(config.rowIndexFor(480), 1);
       expect(config.rowIndexFor(1319), 7);
-      expect(config.rowIndexFor(1320), isNull);
+      // Depois do antigo fim (22:00) cai na última linha, não some.
+      expect(config.rowIndexFor(1320), 7);
+      expect(config.rowIndexFor(1439), 7);
     });
 
     test('configuração inválida é normalizada sem travar a grade', () {
@@ -51,9 +54,65 @@ void main() {
         stepMinutes: 0,
       );
       final normalized = config.normalized;
-      expect(normalized.endMinutes, greaterThan(normalized.startMinutes));
+      expect(normalized.endMinutes, 1440);
       expect(normalized.stepMinutes, 120);
       expect(normalized.rowStarts, isNotEmpty);
+    });
+  });
+
+  group('linhas individuais', () {
+    test('linha com horário quebrado; última linha até 24:00', () {
+      const config = TimetableConfig(
+        endMinutes: 1320,
+        customRows: [360, 450, 720],
+      );
+      expect(config.rowStarts, [360, 450, 720]);
+      expect(config.rowEnd(360), 450);
+      expect(config.rowEnd(450), 720);
+      expect(config.rowEnd(720), 1440);
+      expect(config.rowIndexFor(449), 0);
+      expect(config.rowIndexFor(450), 1);
+      expect(config.rowIndexFor(1319), 2);
+      expect(config.rowIndexFor(1439), 2);
+      expect(config.rowIndexFor(359), isNull);
+    });
+
+    test('remover linha não apaga: cai na anterior ou fora da faixa', () {
+      // Item/marcação às 08:00 com a linha das 08:00 removida cai
+      // na linha das 06:00; antes da primeira linha, fora da faixa.
+      const config = TimetableConfig(
+        endMinutes: 1320,
+        customRows: [360, 600],
+      );
+      expect(config.rowIndexFor(480), 0);
+      const semPrimeira = TimetableConfig(
+        endMinutes: 1320,
+        customRows: [600],
+      );
+      expect(semPrimeira.rowIndexFor(360), isNull);
+    });
+
+    test('duplicata e fora do dia são saneadas', () {
+      const config = TimetableConfig(
+        endMinutes: 400,
+        customRows: [720, 360, 360, -5, 1440],
+      );
+      final normalized = config.normalized;
+      expect(normalized.rowStarts, [360, 720]);
+      expect(normalized.endMinutes, 1440);
+    });
+
+    test('JSON com linhas faz round-trip e antigo gera da faixa', () {
+      const config = TimetableConfig(
+        startMinutes: 360,
+        endMinutes: 1320,
+        customRows: [360, 450, 720],
+      );
+      expect(TimetableConfig.fromJson(config.toJson()), config.normalized);
+      const antigo = '{"startMinutes":360,"endMinutes":1320,'
+          '"stepMinutes":120}';
+      final loaded = TimetableStore.decodeConfig(antigo);
+      expect(loaded.rowStarts, [360, 480, 600, 720, 840, 960, 1080, 1200]);
     });
   });
 
@@ -72,6 +131,30 @@ void main() {
         TimetableConfig.fromJson(config.toJson()),
         config,
       );
+    });
+
+    test('detalhes persistem e item antigo sem detalhes abre vazio', () {
+      const comDetalhes = TimetableItem(
+        id: 'escola',
+        title: 'Escola',
+        details: 'Levar o caderno\nSala 3',
+        weekday: 1,
+        startMinutes: 360,
+        endMinutes: 480,
+        colorIndex: 2,
+      );
+      expect(
+        TimetableStore.decodeItems(TimetableStore.encodeItems([comDetalhes])),
+        [comDetalhes],
+      );
+      // JSON gravado antes do campo detalhes existir.
+      const antigo =
+          '[{"id":"gg","title":"GG GG","weekday":2,'
+          '"startMinutes":360,"endMinutes":480,"colorIndex":4}]';
+      final items = TimetableStore.decodeItems(antigo);
+      expect(items, hasLength(1));
+      expect(items.single.title, 'GG GG');
+      expect(items.single.details, '');
     });
 
     test('JSON inválido volta ao vazio/padrão sem crash', () {
