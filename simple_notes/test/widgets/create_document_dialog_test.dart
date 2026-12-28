@@ -23,6 +23,14 @@ void main() {
 
     await tester.tap(find.text('Criar'));
     await tester.pumpAndSettle();
+    // Extensão nasce vazia, sem padrão imposto.
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('document-extension')))
+          .controller
+          ?.text,
+      isEmpty,
+    );
     await tester.enterText(
       find.byKey(const ValueKey('document-name')),
       'notas da reunião',

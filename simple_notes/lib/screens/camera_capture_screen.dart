@@ -48,6 +48,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
   bool _videoMode = false;
   bool _busy = false;
   bool _recording = false;
+  bool _paused = false;
   FlashMode _flashMode = FlashMode.off;
   String? _error;
   Timer? _recordTimer;
@@ -299,9 +300,15 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
         await controller.startVideoRecording(enablePersistentRecording: true);
         _recordSeconds = 0;
         _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (mounted) setState(() => _recordSeconds++);
+          // Pausado, o relógio congela junto com o vídeo.
+          if (mounted && !_paused) setState(() => _recordSeconds++);
         });
-        if (mounted) setState(() => _recording = true);
+        if (mounted) {
+          setState(() {
+            _recording = true;
+            _paused = false;
+          });
+        }
       } on CameraException catch (e) {
         _showError(e);
       }
@@ -318,9 +325,37 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
           setState(() {
             _busy = false;
             _recording = false;
+            _paused = false;
           });
         }
       }
+    }
+  }
+
+  /// Pausa/retoma o vídeo no mesmo arquivo: o trecho pausado não
+  /// entra na gravação e a retomada continua de onde parou.
+  Future<void> _togglePauseRecording() async {
+    final controller = _controller;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        !_recording ||
+        _busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      if (_paused) {
+        await controller.resumeVideoRecording();
+      } else {
+        await controller.pauseVideoRecording();
+      }
+      if (mounted) setState(() => _paused = !_paused);
+    } on CameraException catch (e) {
+      // Aparelho sem suporte à pausa: segue gravando como estava,
+      // sem derrubar a tela nem fingir que pausou.
+      debugPrint('Pausa de vídeo recusada: ${e.code}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -582,8 +617,10 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(
-                              Icons.fiber_manual_record,
+                            Icon(
+                              _paused
+                                  ? Icons.pause
+                                  : Icons.fiber_manual_record,
                               color: Colors.red,
                               size: 12,
                             ),
@@ -657,7 +694,20 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                    const SizedBox(width: 48),
+                    if (_recording)
+                      IconButton(
+                        onPressed: _busy ? null : _togglePauseRecording,
+                        icon: Icon(
+                          _paused ? Icons.play_arrow : Icons.pause,
+                          color: Colors.white,
+                          size: 32,
+                        ),
+                        tooltip: tr(
+                          _paused ? 'Retomar gravação' : 'Pausar gravação',
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 48),
                     GestureDetector(
                       onTap: ready && !_busy ? _capture : null,
                       child: Container(

@@ -456,4 +456,62 @@ void main() {
       );
     },
   );
+
+  test(
+    'decifragem do legado em isolate: varredura, cópia e no lugar',
+    () async {
+      final dek = List<int>.generate(32, (i) => i + 3);
+      final plain = List<int>.generate(1500000, (i) => i % 251);
+      final encrypted = File('${tempDir.path}/legado.bin');
+      await encrypted.writeAsBytes(
+        await legacyEncryptedBytes(plain, dek),
+        flush: true,
+      );
+      final clear = File('${tempDir.path}/claro.bin');
+      await clear.writeAsBytes(plain, flush: true);
+
+      final flags = await MediaCrypto.scanEncryptedInBackground([
+        encrypted.path,
+        clear.path,
+        '${tempDir.path}/inexistente.bin',
+      ]);
+      expect(flags, [true, false, false]);
+
+      final destination = File('${tempDir.path}/decifrado.bin');
+      var progressCalls = 0;
+      final errors = await MediaCrypto.decryptFilesInBackground(
+        jobs: [
+          (
+            source: encrypted.path,
+            destination: destination.path,
+            inPlace: false,
+          ),
+          (
+            source: clear.path,
+            destination: '${tempDir.path}/nunca.bin',
+            inPlace: false,
+          ),
+        ],
+        key: dek,
+        onFileProgress: (done, total) => progressCalls++,
+      );
+      expect(errors.first, isNull);
+      expect(errors.last, isNotNull);
+      expect(progressCalls, 2);
+      expect(await destination.readAsBytes(), plain);
+
+      final inPlaceErrors = await MediaCrypto.decryptFilesInBackground(
+        jobs: [
+          (
+            source: encrypted.path,
+            destination: encrypted.path,
+            inPlace: true,
+          ),
+        ],
+        key: dek,
+      );
+      expect(inPlaceErrors, [null]);
+      expect(await encrypted.readAsBytes(), plain);
+    },
+  );
 }

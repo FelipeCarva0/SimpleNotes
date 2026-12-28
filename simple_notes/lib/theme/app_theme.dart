@@ -313,15 +313,22 @@ abstract final class AppTheme {
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
+      // Recorte no formato arredondado em todo balão: sem ele,
+      // campo rolado até a borda vazava para fora do diálogo/
+      // folha (rótulo e corpo aparecendo além do balão). Vale
+      // para os diálogos do app, seletores de data/hora e todas
+      // as folhas inferiores, sem depender de cada chamada.
       dialogTheme: DialogThemeData(
         insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        clipBehavior: Clip.antiAlias,
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: scheme.surface,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
+        clipBehavior: Clip.antiAlias,
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: scheme.primaryContainer,

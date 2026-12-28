@@ -697,7 +697,11 @@ ligadas, com ids remapeados na restauração.
   continua restaurando: reconhece o cabeçalho, pede a senha da
   nota de origem antes de extrair mídia, senha errada não extrai
   nada, decifra tags/marcações/mídia e a nota nasce protegida
-  com a mesma senha e mídia em claro, sem DEK.
+  com a mesma senha e mídia em claro, sem DEK. Varredura e
+  decifragem do legado (em disco, no formato 5 e no cache de
+  exibição) rodam em isolate: o AES-GCM em Dart puro na thread
+  principal causou ANR no backup de nota média protegida
+  (2026-12-28); progresso e Cancelar respondem durante.
 - O **formato 4** (nota comum; restauração aceita 1–5) registra o schema de
   origem (`appSchema`, hoje 7), marcações e lembretes vinculados, e o
   modo de visualização/ocultar nome de mídia da nota (opcionais).
@@ -729,9 +733,12 @@ ligadas, com ids remapeados na restauração.
   português, nunca PlatformException/ENOSPC cru.
 - **Trava do fluxo de backup** (2026-12-28): finalizar um backup
   (sucesso, erro, cancelamento ou lote pausado para retomar
-  depois) sempre libera o próximo; a trava só recusa com
-  exportação ativa ou diálogo do fluxo na tela, e fluxo pendurado
-  invisível depois do fim visível é recuperado pela próxima
+  depois) sempre libera o próximo na hora; cancelar libera no
+  toque, sem esperar a exportação encerrar. A trava só recusa com
+  diálogo do fluxo na tela ou atividade recente; espera sem
+  diálogo depois do fim visível (resultado da folha de
+  compartilhar, limpeza do temporário — que roda fora do caminho
+  do retorno) pendurada sem atividade é recuperada pela próxima
   tentativa (`BackupFlowGuard`).
 - **Backup legítimo recompactado continua reconhecido**: entradas de
   pasta vazia segura (ex.: `media/` acrescentada pelo gerenciador de

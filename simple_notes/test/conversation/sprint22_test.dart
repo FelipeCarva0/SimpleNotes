@@ -103,6 +103,50 @@ void main() {
       expect(find.textContaining('Última linha do texto'), findsOneWidget);
     });
 
+    testWidgets('lista: marcar o checkbox atualiza a lista na hora', (
+      tester,
+    ) async {
+      // Como no diálogo do calendário: a anotação chega como foto
+      // fixa, sem stream. Marcar tem que refletir na tela e gravar.
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = ConversationRepository(db, storage);
+      final conversation = await repo.create(titulo: 'Compras');
+      final messageId = (await repo.appendMessages(conversation.id, [
+        const NewMessage.texto('- [ ] leite\n- [x] pão'),
+      ])).single;
+      final message = (await repo.getMessagesByIds([messageId])).single;
+
+      await tester.pumpWidget(
+        view(
+          message,
+          overrides: [conversationRepositoryProvider.overrideWithValue(repo)],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Checkbox box(int i) =>
+          tester.widgetList<Checkbox>(find.byType(Checkbox)).elementAt(i);
+      expect(box(0).value, isFalse);
+      expect(box(1).value, isTrue);
+
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      expect(box(0).value, isTrue);
+      expect(
+        (await repo.getMessagesByIds([messageId])).single.conteudoTexto,
+        '- [x] leite\n- [x] pão',
+      );
+
+      await tester.tap(find.byType(Checkbox).last);
+      await tester.pumpAndSettle();
+      expect(box(1).value, isFalse);
+      expect(
+        (await repo.getMessagesByIds([messageId])).single.conteudoTexto,
+        '- [x] leite\n- [ ] pão',
+      );
+    });
+
     testWidgets('imagem: mostra com zoom', (tester) async {
       await writeMedia(
         'media/c1/foto.png',

@@ -133,7 +133,20 @@ void main() {
       expect(tester.getSize(find.text('27/12/2026')).width, greaterThan(80));
       expect(
         tester.getSize(find.byType(TagRibbon)).height,
-        greaterThanOrEqualTo(TagRibbon.baseHeight * 2.5),
+        TagRibbon.heightForScale(2.5),
+      );
+      // A ponta direita recua para não vazar atrás do balão
+      // (a caixa pintada é 12 px mais curta que a linha).
+      expect(
+        tester
+            .getSize(
+              find.descendant(
+                of: find.byType(TagRibbon),
+                matching: find.byType(DecoratedBox),
+              ),
+            )
+            .width,
+        320 - TagRibbon.rightInset,
       );
     });
 

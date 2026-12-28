@@ -37,6 +37,11 @@ class Conversation {
 class ConversationSummary {
   final Conversation conversation;
   final int messageCount;
+
+  /// Tamanho total atual da nota, em bytes: soma de todas as
+  /// anotações (inclusive dentro de envelopes) — arquivo pelo
+  /// tamanho gravado, texto/envelope pelo texto em UTF-8.
+  final int totalBytes;
   final String? lastPreview;
 
   /// Última anotação (pra prévia visual da grade). `null` em nota
@@ -46,6 +51,7 @@ class ConversationSummary {
   const ConversationSummary({
     required this.conversation,
     required this.messageCount,
+    this.totalBytes = 0,
     this.lastPreview,
     this.lastMessage,
   });

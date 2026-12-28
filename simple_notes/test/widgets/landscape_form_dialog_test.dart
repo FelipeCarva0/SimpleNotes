@@ -5,6 +5,85 @@ import 'package:simple_notes/widgets/landscape_form_dialog.dart';
 import 'package:simple_notes/widgets/text_input_dialog.dart';
 
 void main() {
+  testWidgets('diálogos recortam o conteúdo rolado no balão', (tester) async {
+    // Campo rolado até a borda de baixo vazava para fora do
+    // diálogo (foto do "New mark" com o campo Repeat escapando).
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: LandscapeFormDialog(
+          title: Text('Nova marcação'),
+          icon: Icons.event_note_outlined,
+          content: Text('campo'),
+          actions: [],
+        ),
+      ),
+    );
+    final form = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(form.clipBehavior, Clip.antiAlias);
+    // Pontas quadradas em cima, arredondado embaixo.
+    expect(
+      (form.shape! as RoundedRectangleBorder).borderRadius,
+      const BorderRadius.vertical(bottom: Radius.circular(24)),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: StandardDialog(
+          title: Text('Confirmar'),
+          icon: Icons.help_outline,
+          content: Text('campo'),
+        ),
+      ),
+    );
+    final standard = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(standard.clipBehavior, Clip.antiAlias);
+    expect(
+      (standard.shape! as RoundedRectangleBorder).borderRadius,
+      const BorderRadius.vertical(bottom: Radius.circular(24)),
+    );
+  });
+
+  testWidgets('cabeçalho fica estático ao rolar o formulário', (tester) async {
+    tester.view.physicalSize = const Size(400, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LandscapeFormDialog(
+            title: const Text('Nova marcação'),
+            icon: Icons.event_note_outlined,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < 20; i++)
+                  TextField(decoration: InputDecoration(labelText: 'Campo $i')),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () {}, child: const Text('Cancelar')),
+              FilledButton(onPressed: () {}, child: const Text('Salvar')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final headerTop = tester.getTopLeft(find.text('Nova marcação')).dy;
+    // Rola o conteúdo até o fim: título, Cancelar e Salvar
+    // continuam no mesmo lugar, visíveis.
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -800));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(find.text('Nova marcação')).dy, headerTop);
+    expect(find.text('Cancelar'), findsOneWidget);
+    expect(find.text('Salvar'), findsOneWidget);
+    expect(tester.getRect(find.text('Salvar')).bottom, lessThan(640));
+  });
+
   testWidgets('horizontal com teclado: campo visível e sem estouro',
       (tester) async {
     tester.view.physicalSize = const Size(800, 360);

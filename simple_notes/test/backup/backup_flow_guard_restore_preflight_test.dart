@@ -63,23 +63,61 @@ void main() {
       expect(guard.isCurrent(next!), isTrue);
     });
 
-    test('exportando ou com diálogo, o próximo é recusado', () {
+    test('com diálogo na tela, o próximo é recusado', () {
       final guard = BackupFlowGuard(
         staleAfter: const Duration(seconds: 20),
       );
       final t0 = DateTime(2026, 12, 28);
       guard.tryAcquire(now: t0);
+      guard.setExportActive(true, now: t0);
       guard.setDialogShown(true, now: t0);
       expect(
         guard.tryAcquire(now: t0.add(const Duration(minutes: 5))),
         isNull,
       );
-      guard.setDialogShown(false, now: t0);
-      guard.setExportActive(true, now: t0);
-      expect(
-        guard.tryAcquire(now: t0.add(const Duration(minutes: 5))),
-        isNull,
-      );
+    });
+
+    test(
+      'espera sem diálogo pendurada não prende: folha de '
+      'compartilhar sem resultado libera o próximo',
+      () {
+        // Regressão 2026-12-28: backup terminado, mas a espera
+        // depois do fim visível (resultado da folha, limpeza)
+        // pendurou com exportActive ainda verdadeiro e a
+        // recuperação exigia !exportActive — trava para sempre.
+        final guard = BackupFlowGuard(
+          staleAfter: const Duration(seconds: 20),
+        );
+        final t0 = DateTime(2026, 12, 28);
+        final hung = guard.tryAcquire(now: t0)!;
+        guard.setExportActive(true, now: t0);
+        guard.setDialogShown(true, now: t0);
+        // ZIP pronto: diálogo fecha, folha abre, resultado nunca
+        // volta e nenhuma atividade acontece.
+        guard.setDialogShown(false, now: t0);
+        final next = guard.tryAcquire(
+          now: t0.add(const Duration(seconds: 21)),
+        );
+        expect(next, isNotNull);
+        expect(guard.isCurrent(hung), isFalse);
+        guard.release(hung);
+        expect(guard.isCurrent(next!), isTrue);
+      },
+    );
+
+    test('cancelar libera na hora e o próximo abre', () {
+      final guard = BackupFlowGuard();
+      final cancelled = guard.tryAcquire()!;
+      guard.setExportActive(true);
+      guard.setDialogShown(true);
+      // Toque em Cancelar: desfecho visível, release imediato sem
+      // esperar a exportação encerrar nem prazo.
+      guard.release(cancelled);
+      final next = guard.tryAcquire();
+      expect(next, isNotNull);
+      // O finally da tentativa cancelada não libera o novo.
+      guard.release(cancelled);
+      expect(guard.isCurrent(next!), isTrue);
     });
   });
 

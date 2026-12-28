@@ -41,9 +41,10 @@ import 'structured_text.dart';
 /// - tipo desconhecido: cai em "Abrir arquivo".
 ///
 /// Não desbloqueia nada por conta própria: quem exibe este widget já
-/// deve ter garantido o desbloqueio (invariante 58). Não altera anotação,
-/// arquivo, data nem `atualizadoEm` (o conteúdo é somente leitura).
-class MessageContentView extends ConsumerWidget {
+/// deve ter garantido o desbloqueio (invariante 58). Lista e tabela
+/// são editáveis aqui (checkbox e toque abrem o editor), salvando na
+/// anotação como na nota; o resto é somente leitura.
+class MessageContentView extends ConsumerStatefulWidget {
   final Message message;
 
   /// Ação de "abrir" (vídeo, documento, tipo desconhecido). Quando
@@ -56,18 +57,59 @@ class MessageContentView extends ConsumerWidget {
     this.onOpenFile,
   });
 
+  @override
+  ConsumerState<MessageContentView> createState() =>
+      _MessageContentViewState();
+}
+
+class _MessageContentViewState extends ConsumerState<MessageContentView> {
+  /// Texto depois de marcar/desmarcar item (ou editar lista/
+  /// tabela) aqui mesmo: a anotação chega como foto fixa de quem
+  /// abriu (diálogo do calendário), sem stream para trazer o
+  /// texto novo — sem guardar a edição, o checkbox salvava no
+  /// banco mas a lista continuava mostrando o estado antigo.
+  String? _editedText;
+
+  @override
+  void didUpdateWidget(covariant MessageContentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message.id != widget.message.id) _editedText = null;
+  }
+
+  Future<void> _onTextChanged(String newText) async {
+    final previous = _editedText;
+    setState(() => _editedText = newText);
+    try {
+      await ref
+          .read(conversationRepositoryProvider)
+          .updateMessageContent(widget.message.id, newText);
+    } catch (_) {
+      if (!mounted) return;
+      // Não salvou: volta ao estado anterior em vez de mostrar
+      // marcado o que não gravou.
+      if (_editedText == newText) {
+        setState(() => _editedText = previous);
+      }
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(tr('Não foi possível salvar a anotação.'))),
+        );
+    }
+  }
+
   void _openFile(BuildContext context) {
-    if (onOpenFile != null) {
-      onOpenFile!();
+    if (widget.onOpenFile != null) {
+      widget.onOpenFile!();
       return;
     }
-    openFileViewer(context, message);
+    openFileViewer(context, widget.message);
   }
 
   /// "Abrir em outro app", igual ao do `FileViewerScreen`: resolve via
   /// `MediaStorage` e roda dentro do escudo (invariante 35).
-  Future<void> _openExternal(BuildContext context, WidgetRef ref) async {
-    final path = message.arquivoPath;
+  Future<void> _openExternal(BuildContext context) async {
+    final path = widget.message.arquivoPath;
     if (path == null) return;
     final messenger = ScaffoldMessenger.of(context);
     final shield = ref.read(appLockShieldProvider);
@@ -93,13 +135,13 @@ class MessageContentView extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final message = this.message;
-    void onOpenExternal() => _openExternal(context, ref);
+  Widget build(BuildContext context) {
+    final message = widget.message;
+    void onOpenExternal() => _openExternal(context);
     void openFile() => _openFile(context);
 
     if (message.tipo == MessageType.texto) {
-      final text = message.conteudoTexto ?? '';
+      final text = _editedText ?? message.conteudoTexto ?? '';
       if (text.isEmpty) {
         return Text(tr('Anotação sem texto.'));
       }
@@ -118,9 +160,7 @@ class MessageContentView extends ConsumerWidget {
                   text: text,
                   style: Theme.of(context).textTheme.bodyLarge ??
                       const TextStyle(),
-                  onChanged: (newText) => ref
-                      .read(conversationRepositoryProvider)
-                      .updateMessageContent(message.id, newText),
+                  onChanged: _onTextChanged,
                 )
               : highlightedText(
                   text,

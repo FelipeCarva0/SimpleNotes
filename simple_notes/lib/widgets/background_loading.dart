@@ -230,11 +230,13 @@ class BackgroundLoadingTask {
 
 /// Overlay não-bloqueante montado no `builder` do MaterialApp.
 ///
-/// Pílula discreta na parte inferior (acima da navegação/composer,
-/// respeitando teclado e SafeArea), com spinner, rótulo e barra de
-/// progresso fina quando há total. Sem botão de cancelar, é
-/// [IgnorePointer] e nunca rouba toque; com cancelar, só a área da
-/// pílula recebe toque (o resto da tela continua livre).
+/// Pílula discreta na parte superior, seguindo o padrão dos avisos
+/// (top_notices.dart): na vertical, margens de 16 logo abaixo da
+/// barra do app; na horizontal, centrada na metade direita com
+/// 27,5% da largura segura. Spinner, rótulo e barra de progresso
+/// fina quando há total. Sem botão de cancelar, é [IgnorePointer]
+/// e nunca rouba toque; com cancelar, só a área da pílula recebe
+/// toque (o resto da tela continua livre).
 class BackgroundLoadingOverlay extends StatefulWidget {
   final Widget child;
   const BackgroundLoadingOverlay({super.key, required this.child});
@@ -311,42 +313,26 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
     // spinner honesto.
     final hasProgress = fraction != null || (total != null && total > 1);
     final label = task.progressText != null
-        ? '${task.label} ${task.progressText}'
+        ? '${tr(task.label)} ${task.progressText}'
         : hasProgress && total != null && total > 1
-        ? '${task.label} ${task.current} ${tr('de')} $total'
-        : task.label;
+        ? '${tr(task.label)} ${task.current} ${tr('de')} $total'
+        : tr(task.label);
     final media = MediaQuery.of(context);
-
-    // Em fonte grande o composer cresce e a pílula sobe junto;
-    // com teclado aberto na horizontal, o teto impede a pílula de
-    // sair pelo topo da tela (ela sobrepõe o teclado, mas aparece).
-    final scale = MediaQuery.textScalerOf(context).scale(1);
-    final desiredBottom = media.viewInsets.bottom +
-        media.padding.bottom +
-        88 +
-        (scale > 1 ? (scale - 1) * 32 : 0);
-    // Altura estimada da pílula (rótulo em até 3 linhas) para o
-    // teto garantir o cartão inteiro dentro da tela.
-    final pillWidth =
-        (media.size.width - 32).clamp(0.0, 420.0) - 32 - 30;
-    final charsPerLine =
-        (pillWidth > 60 ? pillWidth : 60) / (7 * scale.clamp(1.0, 2.5));
-    final labelLines =
-        (label.length / charsPerLine).ceil().clamp(1, 3);
-    final pillHeight = labelLines * 20 * scale + 20 + (hasProgress ? 11 : 0);
-    final maxBottom = (media.size.height -
-            media.padding.top -
-            pillHeight -
-            8)
-        .clamp(16.0, media.size.height);
+    // Mesma geometria dos avisos (top_notices.dart): a largura
+    // segura desconta os botões de navegação do Android na
+    // horizontal, e o topo fica logo abaixo da barra do app, sem
+    // cobrir título nem ações.
+    final safeWidth =
+        media.size.width - media.padding.left - media.padding.right;
+    final isLandscape =
+        media.size.width > media.size.height && media.size.width >= 560;
     return Stack(
       children: [
         widget.child,
         Positioned(
-          left: 16,
-          right: 16,
-          // Acima da navegação inferior/composer e do teclado.
-          bottom: desiredBottom > maxBottom ? maxBottom : desiredBottom,
+          left: isLandscape ? safeWidth * 0.6125 : 16,
+          right: isLandscape ? safeWidth * 0.1125 : 16,
+          top: media.padding.top + (isLandscape ? 8 : 64),
           // IgnorePointer ancestral bloqueia a subárvore inteira:
           // um IgnorePointer(ignoring: false) interno NÃO reativa o
           // botão. Com cancelar, a pílula recebe toque; sem, ignora.

@@ -1431,7 +1431,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// qualquer ou com entradas inseguras pergunta antes de criar uma
   /// nota com os arquivos dele (pastas viram envelopes).
   Future<void> _showZipImportSheet() async {
-    if (_zipImportBusy) return;
+    if (_zipImportBusy) {
+      _showSnack(tr('Importação em andamento. Aguarde terminar.'));
+      return;
+    }
     _dismissKeyboard();
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -1530,7 +1533,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ///   na confirmação, cobrindo a extração/importação. Recusar,
   ///   cancelar o seletor, erro e sucesso liberam o token.
   Future<void> _importZip() async {
-    if (_zipImportBusy) return;
+    if (_zipImportBusy) {
+      _showSnack(tr('Importação em andamento. Aguarde terminar.'));
+      return;
+    }
     _zipImportBusy = true;
     var creatingNote = false;
     var pickedFile = false;
@@ -2309,12 +2315,16 @@ class _ConversationTile extends StatelessWidget {
     final protected = conversation.protegidoPorSenha;
     // Bug 3: se há anotações mas a prévia está vazia, não dizer
     // "Sem anotações" — mostrar só a contagem.
+    // Detalhes mostra também o tamanho total atual da nota.
+    final sizeLabel = formatBytes(summary.totalBytes);
     final subtitle = protected
-        ? tr('Conteúdo protegido')
+        ? detailsMode
+              ? '${tr('Conteúdo protegido')} · $sizeLabel'
+              : tr('Conteúdo protegido')
         : detailsMode
         ? summary.messageCount == 0
-              ? tr('Sem anotações')
-              : '${summary.messageCount} ${summary.messageCount == 1 ? tr('anotação') : tr('anotações')}'
+              ? '${tr('Sem anotações')} · $sizeLabel'
+              : '${summary.messageCount} ${summary.messageCount == 1 ? tr('anotação') : tr('anotações')} · $sizeLabel'
         : formatDate(conversation.atualizadoEm);
     // Detalhes: ícone + formato da última anotação, pra todos os
     // tipos (texto, lista, tabela e arquivos).

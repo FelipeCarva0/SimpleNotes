@@ -132,12 +132,7 @@ class AttachmentService {
       loadingTask.end();
     }
   }
-  /// Áudios do dispositivo: só itens de tipo áudio passam (ver
-  /// [onlyTypes] — o seletor pode cair no gerenciador de arquivos).
-  Future<List<PickedAttachment>> pickMultipleAudioFiles() async => onlyTypes(
-    await pickMultipleFiles(FileType.audio),
-    {MessageType.audio},
-  );
+
   Future<List<PickedAttachment>> pickMultipleDocuments() =>
       pickMultipleFiles(FileType.any);
 
@@ -215,6 +210,7 @@ class AttachmentService {
   }
 
   bool _recording = false;
+  bool _paused = false;
 
   /// Inicia a gravação. Lança [AttachmentPermissionException] se o
   /// microfone for negado.
@@ -238,6 +234,22 @@ class AttachmentService {
     );
     _currentRecordingPath = path;
     _recording = true;
+    _paused = false;
+  }
+
+  /// Pausa a gravação em andamento; o trecho pausado não entra no
+  /// arquivo e [resumeRecording] continua do mesmo ponto.
+  Future<void> pauseRecording() async {
+    if (!_recording || _paused) return;
+    await _recorder.pause();
+    _paused = true;
+  }
+
+  /// Retoma a gravação pausada, no mesmo arquivo.
+  Future<void> resumeRecording() async {
+    if (!_recording || !_paused) return;
+    await _recorder.resume();
+    _paused = false;
   }
 
   /// Para a gravação e devolve o anexo (ou null se algo deu errado).
@@ -245,6 +257,7 @@ class AttachmentService {
     if (!_recording) return null;
     final path = await _recorder.stop();
     _recording = false;
+    _paused = false;
     final finalPath = path ?? _currentRecordingPath;
     _currentRecordingPath = null;
     if (finalPath == null) return null;
@@ -271,6 +284,7 @@ class AttachmentService {
     if (!_recording) return;
     await _recorder.cancel();
     _recording = false;
+    _paused = false;
     _currentRecordingPath = null;
   }
 

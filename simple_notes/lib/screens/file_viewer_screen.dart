@@ -423,8 +423,7 @@ class _FileViewerScreenState extends ConsumerState<FileViewerScreen>
             icon: Icons.share_outlined,
             title: Text(tr('Compartilhar de nota protegida?')),
             content: Text(
-              '${tr('Os textos e nomes dos arquivos serão enviados para outro ')}'
-              'aplicativo, fora da criptografia desta nota.',
+              tr('Os textos e nomes dos arquivos serão enviados para outro aplicativo, fora da criptografia desta nota.'),
             ),
             actions: [
               TextButton(

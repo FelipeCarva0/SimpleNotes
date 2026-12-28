@@ -48,6 +48,7 @@ const frTranslations = <String, String>{
   'Ainda não há notas': 'Aucune note pour le moment',
   'Ajustar filtros': 'Ajuster les filtres',
   'Alarmes exatos': 'Alarmes exactes',
+  'alarmes agendados': 'alarmes programmées',
   'Alterações não salvas': 'Modifications non enregistrées',
   'Anexar': 'Joindre',
   'Anotação movida': 'Entrée déplacée',
@@ -116,6 +117,8 @@ const frTranslations = <String, String>{
   'A escrita direta só existe salvando no dispositivo.':
       "L'écriture directe n'existe qu'en enregistrant sur l'appareil.",
   'Já há um backup em andamento.': 'Une sauvegarde est déjà en cours.',
+  'Já há um envio de documento em andamento. Aguarde terminar.': 'Un envoi de document est déjà en cours. Attendez qu’il se termine.',
+  'Importação em andamento. Aguarde terminar.': 'Importation en cours. Attendez qu’elle se termine.',
   'Compartilhamento cancelado. O backup não foi enviado.':
       "Partage annulé. La sauvegarde n'a pas été envoyée.",
   'Salvando backup...': 'Enregistrement de la sauvegarde...',
@@ -150,6 +153,7 @@ const frTranslations = <String, String>{
   'Definir senha': 'Définir un mot de passe',
   'Definir tag': 'Définir une étiquette',
   'Desativar': 'Désactiver',
+  'Desativadas': 'Désactivées',
   'Desativar biometria?': 'Désactiver la biométrie ?',
   'Desbloquear': 'Déverrouiller',
   'Desbloquear com biometria': 'Déverrouiller avec la biométrie',
@@ -220,6 +224,9 @@ const frTranslations = <String, String>{
   'Gerenciar tags': 'Gérer les étiquettes',
   'Grade': 'Grille',
   'Gravando áudio': 'Enregistrement audio',
+  'Gravação pausada': 'Enregistrement en pause',
+  'Pausar gravação': 'Mettre l’enregistrement en pause',
+  'Retomar gravação': 'Reprendre l’enregistrement',
   'Horário': 'Heure',
   'Horário padrão': 'Heure par défaut',
   'Há uma edição não salva deste arquivo. O arquivo original ':
@@ -239,6 +246,7 @@ const frTranslations = <String, String>{
   'Limpar': 'Effacer',
   'Limpar busca': 'Effacer la recherche',
   'Limpar datas': 'Effacer les dates',
+  'limite': 'limite',
   'Limpar filtros': 'Effacer les filtres',
   'Lista': 'Liste',
   'Manter data original': 'Conserver la date d’origine',
@@ -304,8 +312,8 @@ const frTranslations = <String, String>{
       'Les rappels sont programmés pour les 90 prochains jours. Ouvrez l’',
   'Os nomes e textos ficarão sem criptografia na ':
       'Les noms et textes seront sans chiffrement dans la ',
-  'Os textos e nomes dos arquivos serão enviados para outro ':
-      'Les textes et noms de fichiers seront envoyés vers une autre ',
+  'Os textos e nomes dos arquivos serão enviados para outro aplicativo, fora da criptografia desta nota.':
+      'Les textes et noms de fichiers seront envoyés vers une autre application, en dehors du chiffrement de cette note.',
   'P/ frente': 'Premier plan',
   'P/ trás': 'Arrière-plan',
   'Padrão': 'Standard',
@@ -560,7 +568,6 @@ const frTranslations = <String, String>{
   'suas notas não são apagadas': 'vos notes ne sont pas supprimées',
   'válidos; removida(s).': 'valides ; supprimée(s).',
   'Áudio': 'Audio',
-  'Áudio do dispositivo': 'Audio de l’appareil',
   'Nota': 'Note',
   'Foto': 'Photo',
   'Arquivo': 'Fichier',
@@ -821,6 +828,7 @@ const frTranslations = <String, String>{
   'Reagendar os lembretes depois que o aparelho reinicia.': 'Reprogrammer les rappels après le redémarrage de l’appareil.',
   'Vibrar quando um lembrete chega.': 'Vibrer quand un rappel arrive.',
   'Ativa': 'Active',
+  'Ativadas': 'Activées',
   'Negada': 'Refusée',
   'Não se aplica neste aparelho': 'Sans objet sur cet appareil',
   'Não foi possível verificar': 'Impossible de vérifier',

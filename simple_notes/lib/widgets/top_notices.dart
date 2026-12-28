@@ -119,6 +119,11 @@ class _TopScaffoldMessengerState extends ScaffoldMessengerState {
         duration: snackBar.duration > const Duration(seconds: 4)
             ? const Duration(seconds: 4)
             : snackBar.duration,
+        // Aviso com ação (ex.: "Itens movidos para o envelope." +
+        // Desfazer) não vence sozinho no Flutter atual: sem isto
+        // ele fica na tela até ser dispensado, ignorando a duração
+        // e o teto acima. Aqui todo aviso vence no timer.
+        persist: false,
         // Na horizontal o cartão visível é desenhado dentro do
         // conteúdo (fundo transparente aqui) para poder entrar da
         // direita para a esquerda; o SnackBar continua cuidando de

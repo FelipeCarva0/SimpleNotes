@@ -32,7 +32,9 @@ class _CreateDocumentDialog extends StatefulWidget {
 
 class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
   final _nameController = TextEditingController();
-  final _extensionController = TextEditingController(text: 'md');
+  // Extensão nasce vazia: quem cria escolhe a do documento,
+  // sem um padrão imposto para apagar antes.
+  final _extensionController = TextEditingController();
   final _contentController = TextEditingController();
   String? _nameError;
   String? _extensionError;

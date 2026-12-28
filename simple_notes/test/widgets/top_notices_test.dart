@@ -65,6 +65,38 @@ void main() {
     expect(find.text('aviso dois'), findsOneWidget);
   });
 
+  testWidgets('aviso com ação também vence no timer', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            TopScaffoldMessenger(child: child ?? const SizedBox.shrink()),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: const Text('Itens movidos para o envelope.'),
+                  duration: const Duration(seconds: 5),
+                  action: SnackBarAction(label: 'Desfazer', onPressed: () {}),
+                ),
+              ),
+              child: const Text('mostrar'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('mostrar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Itens movidos para o envelope.'), findsOneWidget);
+
+    // Teto de 4s: mesmo com ação, o aviso sai sozinho.
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Itens movidos para o envelope.'), findsNothing);
+  });
+
   testWidgets('trocar de tela mata o aviso e a fila', (tester) async {
     await tester.pumpWidget(_app());
     await tester.tap(find.text('mostrar'));

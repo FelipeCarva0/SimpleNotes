@@ -312,6 +312,14 @@ class ConversationRepository {
           'c.protegido_por_senha, c.rascunho, c.fixada_em, '
           'c.modo_visualizacao, c.ocultar_nomes_midia, c.titulo_automatico, '
           'COUNT(m.id) AS message_count, '
+          // Tamanho total: todas as anotações da nota, inclusive
+          // dentro de envelopes (a contagem acima é só da raiz).
+          '(SELECT COALESCE(SUM(CASE '
+          ' WHEN a.arquivo_tamanho_bytes IS NOT NULL '
+          ' THEN a.arquivo_tamanho_bytes '
+          ' ELSE LENGTH(CAST(COALESCE(a.conteudo_texto, \'\') AS BLOB)) '
+          ' END), 0) FROM messages a '
+          ' WHERE a.conversation_id = c.id) AS total_bytes, '
           '(SELECT CASE p.tipo '
           ' WHEN 0 THEN p.conteudo_texto '
           ' WHEN 5 THEN COALESCE(\'Envelope: \' || p.conteudo_texto, \'Envelope\') '
@@ -379,6 +387,7 @@ class ConversationRepository {
             return ConversationSummary(
               conversation: conversation,
               messageCount: count,
+              totalBytes: row.read<int>('total_bytes'),
               lastPreview: preview,
               lastMessage: lastId == null
                   ? null

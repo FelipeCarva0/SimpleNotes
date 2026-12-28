@@ -14,6 +14,7 @@ import '../services/attachment_service.dart';
 import '../widgets/attachment_picker_sheet.dart';
 import '../widgets/structured_text.dart';
 import '../widgets/create_document_dialog.dart';
+import '../widgets/create_envelope_dialog.dart';
 import '../widgets/audio_recorder_dialog.dart';
 import '../database/tables.dart' show MessageType;
 import '../widgets/tag_picker_sheet.dart';
@@ -165,10 +166,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// indicador, sem reabrir sozinho no meio da leitura.
   String? _autoResumeDraftId;
   bool _draftLoaded = false;
-  bool _sendingAttachment = false;
+  /// Envios de anexo em andamento (podem ser mais de um: só o
+  /// envio de documento é travado contra outro documento, os
+  /// demais anexos seguem livres).
+  int _attachmentSends = 0;
+  bool get _sendingAttachment => _attachmentSends > 0;
+
+  /// Envio de texto em andamento: sem esta trava, tocar rápido no
+  /// enviar (com o banco ocupado por importação/carregamento em
+  /// segundo plano) disparava o mesmo texto duas vezes, porque o
+  /// campo só limpava depois dos `await`.
+  bool _sendingText = false;
+
+  /// Envio de documento em andamento, da escolha ao fim do envio
+  /// (inclui a cópia do seletor): só outro documento é barrado
+  /// com aviso; os demais anexos continuam livres.
+  bool _documentBusy = false;
+
+  /// Folha de anexos aberta: o segundo toque rápido não empilha
+  /// outra folha por cima.
+  bool _attachSheetOpen = false;
   int _batchTotal = 0;
   int _batchSent = 0;
-  bool _batchCancelled = false;
+  /// Geração de cancelamento dos lotes: Cancelar avança a
+  /// geração e todo lote rodando para; lote que começa depois
+  /// captura a geração nova e não nasce cancelado.
+  int _batchCancelEpoch = 0;
   static const int _pageSize = 100;
   final List<Message> _ordered = [];
   final Set<String> _ids = {};
@@ -507,6 +530,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// RF02.1 — autosave com debounce a cada pausa de digitação.
   void _onDraftChanged(String value) {
     if (_protected) return;
+    // Durante o envio, o rascunho no banco é o texto sendo
+    // enviado: salvar o que foi digitado por cima faria o
+    // sendDraft mandar o texto novo no lugar do capturado.
+    // O rascunho novo é salvo ao fim do envio (ver _send).
+    if (_sendingText) return;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 400), () {
       ref
@@ -517,31 +545,74 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// RF02.2 — confirmação de envio (botão de enviar).
   Future<void> _send() async {
-    if (_controller.text.trim().isEmpty) return;
-
+    // Trava de reentrância + campo limpo já no toque: com outro
+    // processo em segundo plano (importando documento, carregando
+    // mídia) o banco demora, e o segundo toque rápido reenviava o
+    // mesmo texto, duplicando a anotação.
+    if (_sendingText || _controller.text.trim().isEmpty) return;
+    _sendingText = true;
+    final text = _controller.text;
     _debounce?.cancel();
+    _controller.clear();
+    _composerUndo.value = UndoHistoryValue.empty;
     try {
       final repo = ref.read(conversationRepositoryProvider);
-      await repo.saveDraft(widget.conversationId, _controller.text);
+      await repo.saveDraft(widget.conversationId, text);
       await repo.sendDraft(
         widget.conversationId,
         envelopeId: widget.envelopeId,
       );
-    } on StateError catch (e) {
-      _showSnack(e.message);
-      return; // mantém o texto no campo
+    } catch (e) {
+      // Devolve o texto ao campo, se nada novo foi digitado:
+      // limpar no toque não pode custar o texto se o envio falhar.
+      if (_controller.text.isEmpty) _controller.text = text;
+      if (e is StateError) {
+        _showSnack(e.message);
+        return;
+      }
+      rethrow;
+    } finally {
+      _sendingText = false;
     }
-    _controller.clear();
-    _composerUndo.value = UndoHistoryValue.empty;
+    // Texto digitado durante o envio vira rascunho agora.
+    if (_controller.text.isNotEmpty) _onDraftChanged(_controller.text);
     _scrollToBottomOnNextFrame();
   }
 
   Future<void> _onAttachPressed() async {
-    if (_sendingAttachment) return;
+    if (_attachSheetOpen) return;
     _dismissKeyboard();
-
-    final action = await showAttachmentPickerSheet(context);
+    _attachSheetOpen = true;
+    final AttachmentAction? action;
+    try {
+      action = await showAttachmentPickerSheet(context);
+    } finally {
+      _attachSheetOpen = false;
+    }
     if (action == null || !mounted) return;
+
+    // Só documento trava contra documento: com um documento
+    // carregando, os demais anexos (câmera, galeria, áudio,
+    // folha...) continuam podendo ser enviados.
+    if (action == AttachmentAction.document) {
+      if (_documentBusy) {
+        _showSnack(
+          tr('Já há um envio de documento em andamento. Aguarde terminar.'),
+        );
+        return;
+      }
+      _documentBusy = true;
+      try {
+        await _attachFlow(action);
+      } finally {
+        _documentBusy = false;
+      }
+      return;
+    }
+    await _attachFlow(action);
+  }
+
+  Future<void> _attachFlow(AttachmentAction action) async {
 
     final service = ref.read(attachmentServiceProvider);
     final shield = ref.read(appLockShieldProvider);
@@ -612,10 +683,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         final picked = await _recordAudio(service);
         if (picked == null || !mounted) return;
         await _sendPicked(picked);
-      } else if (action == AttachmentAction.audioFile) {
-        final picked = await shield.run(service.pickMultipleAudioFiles);
-        if (picked.isEmpty || !mounted) return;
-        await _sendPickedMany(picked);
       } else if (action == AttachmentAction.document) {
         final picked = await shield.run(service.pickMultipleDocuments);
         if (picked.isEmpty || !mounted) return;
@@ -682,7 +749,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       await service.cancelRecording();
       return null;
     }
-    final send = await showAudioRecorderDialog(context);
+    final send = await showAudioRecorderDialog(
+      context,
+      onPause: service.pauseRecording,
+      onResume: service.resumeRecording,
+    );
     if (send == true) {
       return service.stopRecording();
     }
@@ -720,7 +791,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _sendPicked(PickedAttachment picked) async {
-    if (mounted) setState(() => _sendingAttachment = true);
+    if (mounted) setState(() => _attachmentSends++);
     var sent = false;
     try {
       await ref
@@ -750,7 +821,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (sent && picked.isTemporary && await picked.file.exists()) {
         await picked.file.delete();
       }
-      if (mounted) setState(() => _sendingAttachment = false);
+      if (mounted) setState(() => _attachmentSends--);
     }
   }
 
@@ -773,7 +844,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// seleção").
   Future<void> _sendPickedMany(List<PickedAttachment> picked) async {
     if (picked.isEmpty) return;
-    if (_sendingAttachment) return;
+    // Sem trava geral: documento contra documento é barrado na
+    // escolha do anexo; lotes de tipos diferentes podem rodar
+    // juntos, com a barra somando os dois.
+    final cancelEpoch = _batchCancelEpoch;
+    bool cancelled() => cancelEpoch != _batchCancelEpoch;
 
     final repo = ref.read(conversationRepositoryProvider);
     const batchSize = 10;
@@ -783,10 +858,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     var failed = false;
 
     setState(() {
-      _sendingAttachment = true;
-      _batchCancelled = false;
-      _batchTotal = total;
-      _batchSent = 0;
+      _attachmentSends++;
+      _batchTotal += total;
     });
 
     final loadingTask = BackgroundLoading.begin(
@@ -795,7 +868,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
     try {
       for (var start = 0; start < total; start += batchSize) {
-        if (_batchCancelled) break;
+        if (cancelled()) break;
         final end = (start + batchSize) > total ? total : start + batchSize;
         final chunk = picked.sublist(start, end);
 
@@ -814,7 +887,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           final created = await repo.appendMessages(
             widget.conversationId,
             items,
-            isCancelled: () => _batchCancelled,
+            isCancelled: cancelled,
             envelopeId: widget.envelopeId,
             nestedLoading: true,
             onProgress: (done) =>
@@ -834,7 +907,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           sent += created.length;
           loadingTask.update(current: sent, total: total);
           if (mounted) {
-            setState(() => _batchSent = sent);
+            setState(() => _batchSent += created.length);
           }
         } catch (e) {
           debugPrint('Erro ao enviar lote: $e');
@@ -855,11 +928,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       }
       if (mounted) {
         setState(() {
-          _sendingAttachment = false;
-          _batchTotal = 0;
-          _batchSent = 0;
-          // não zera `_batchCancelled` aqui: o feedback final ainda lê o
-          // valor; zera no próximo envio (setState acima).
+          _attachmentSends--;
+          _batchTotal -= total;
+          _batchSent -= sent;
         });
       }
     }
@@ -868,7 +939,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     if (sent == total) {
       _scrollToBottomOnNextFrame();
-    } else if (_batchCancelled) {
+    } else if (cancelled()) {
       _showSnack('${tr('Cancelado.')} $sent ${tr('de')} $total ${tr('enviados.')}');
     } else if (failed) {
       _showSnack('${tr('Falha no envio.')} $sent ${tr('de')} $total ${tr('enviados.')}');
@@ -1581,30 +1652,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _createEnvelope() async {
-    var enteredName = '';
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => LandscapeFormDialog(
-        icon: Icons.create_new_folder_outlined,
-        title: Text(tr('Novo envelope')),
-        content: TextField(
-          autofocus: true,
-          onChanged: (value) => enteredName = value,
-          decoration: InputDecoration(labelText: tr('Nome')),
-          textCapitalization: TextCapitalization.sentences,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr('Cancelar')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, enteredName.trim()),
-            child: Text(tr('Criar')),
-          ),
-        ],
-      ),
-    );
+    final name = await showCreateEnvelopeDialog(context);
     if (name == null || name.trim().isEmpty || !mounted) return;
     try {
       await _repo.appendMessages(widget.conversationId, [
@@ -2316,8 +2364,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   void _cancelBatch() {
-    // Setar um flag que o loop de `_sendPickedMany` consulta.
-    _batchCancelled = true;
+    // Avança a geração: todo lote em andamento para no próximo
+    // lote; quem começar depois não nasce cancelado.
+    _batchCancelEpoch++;
   }
 
   /// Sprint 7 (7.5) — compartilha as anotações selecionadas via share
@@ -2362,8 +2411,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           icon: Icons.share_outlined,
           title: Text(tr('Compartilhar de nota protegida?')),
           content: Text(
-            '${tr('Os textos e nomes dos arquivos serão enviados para outro ')}'
-            'aplicativo, fora da criptografia desta nota.',
+            tr('Os textos e nomes dos arquivos serão enviados para outro aplicativo, fora da criptografia desta nota.'),
           ),
           actions: [
             TextButton(
@@ -4119,9 +4167,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       enabled: _draftLoaded,
                       onChanged: _onDraftChanged,
                       onSend: _send,
-                      onAttach: _sendingAttachment
-                          ? null
-                          : _onAttachPressed,
+                      onAttach: _onAttachPressed,
                     ),
                 ),
               ),

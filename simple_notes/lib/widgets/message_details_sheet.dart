@@ -149,6 +149,7 @@ class _MessageDetailsSheet extends ConsumerWidget {
         _InfoRow(tr('Caracteres'), Text('${text.length}')),
         _InfoRow(tr('Palavras'), Text('$words')),
       ] else if (isEnvelope) ...[
+        _InfoRow(tr('Nome'), Text(message.conteudoTexto ?? '—')),
         _InfoRow(
           tr('Itens'),
           Text(

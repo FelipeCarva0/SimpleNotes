@@ -87,13 +87,14 @@ void main() {
         'Abrir câmera',
         'Galeria (fotos e vídeos)',
         'Gravar áudio',
-        'Áudio do dispositivo',
         'Documentos',
         'Criar documento',
         'Criar folha',
       ]) {
         _expectTileWithIcon(tester, label);
       }
+      // "Áudio do dispositivo" foi removido das opções de anexo.
+      expect(find.text('Áudio do dispositivo'), findsNothing);
     });
 
     testWidgets('bottom sheet "Marcar no calendário": 3 opções com ícone',

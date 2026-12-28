@@ -20,4 +20,18 @@ void main() {
     expect(scaler.scale(16), 24);
     expect(theme.brightness, Brightness.dark);
   });
+
+  test('diálogos e folhas recortam o conteúdo no balão', () {
+    // Campo rolado até a borda não pode vazar para fora do
+    // balão arredondado, em nenhum estilo/tema.
+    for (final theme in [
+      AppTheme.light,
+      AppTheme.dark(),
+      AppTheme.carvoakLight(),
+      AppTheme.carvoakDark(),
+    ]) {
+      expect(theme.dialogTheme.clipBehavior, Clip.antiAlias);
+      expect(theme.bottomSheetTheme.clipBehavior, Clip.antiAlias);
+    }
+  });
 }

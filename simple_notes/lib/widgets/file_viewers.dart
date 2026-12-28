@@ -214,7 +214,17 @@ bool _pptxEntry(String name, int size) =>
     name == 'ppt/_rels/presentation.xml.rels' ||
     (name.startsWith('ppt/slides/') && name.endsWith('.xml')) ||
     (name.startsWith('ppt/slides/_rels/') && name.endsWith('.rels')) ||
-    name.startsWith('ppt/media/');
+    name.startsWith('ppt/media/') ||
+    // SmartArt e gráficos: o texto deles mora fora do slide.
+    (name.startsWith('ppt/diagrams/') && name.endsWith('.xml')) ||
+    (name.startsWith('ppt/charts/') && name.endsWith('.xml')) ||
+    // Fundo, cores e detalhes do desenho vêm do layout, do
+    // mestre e do tema.
+    (name.startsWith('ppt/slideLayouts/') && name.endsWith('.xml')) ||
+    (name.startsWith('ppt/slideLayouts/_rels/') && name.endsWith('.rels')) ||
+    (name.startsWith('ppt/slideMasters/') && name.endsWith('.xml')) ||
+    (name.startsWith('ppt/slideMasters/_rels/') && name.endsWith('.rels')) ||
+    (name.startsWith('ppt/theme/') && name.endsWith('.xml'));
 
 bool _pptxImage(String name, int size) => name.startsWith('ppt/media/');
 
@@ -1763,6 +1773,23 @@ class _HighlightedCode extends StatelessWidget {
   }
 }
 
+/// JSON formatado com quebras de linha e indentação de 2 espaços,
+/// para visualização: JSON minificado (uma linha gigante) vira
+/// texto legível sem rolar na horizontal. Só a exibição muda — o
+/// arquivo não é tocado, e a pesquisa anda sobre o texto
+/// formatado. Devolve null se não for JSON válido de objeto/lista
+/// (escalar solto não precisa de quebra; inválido mostra o bruto).
+String? prettyPrintJson(String text) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+  if (decoded is! Map && decoded is! List) return null;
+  return const JsonEncoder.withIndent('  ').convert(decoded);
+}
+
 // ---------------------------------------------------------------------
 // Texto puro e código (somente leitura)
 // ---------------------------------------------------------------------
@@ -1792,6 +1819,27 @@ class _TextFileViewerState extends State<TextFileViewer>
     with FileSearchState {
   final _scroll = ItemScrollController();
 
+  // JSON formatado calculado uma vez por texto: decodificar de
+  // novo a cada rebuild (digitar na pesquisa) pesava à toa.
+  String? _prettySource;
+  _TextData? _prettyData;
+
+  _TextData _displayData(_TextData raw) {
+    if (widget.language != 'json' || raw.truncated) return raw;
+    if (!identical(_prettySource, raw.text)) {
+      _prettySource = raw.text;
+      final pretty = prettyPrintJson(raw.text);
+      _prettyData = pretty == null
+          ? null
+          : _TextData(
+              text: pretty,
+              lines: const LineSplitter().convert(pretty),
+              bytes: raw.bytes,
+            );
+    }
+    return _prettyData ?? raw;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1809,7 +1857,8 @@ class _TextFileViewerState extends State<TextFileViewer>
     return _TextLoader(
       file: widget.file,
       onOpenExternal: widget.onOpenExternal,
-      builder: (context, data) {
+      builder: (context, rawData) {
+        final data = _displayData(rawData);
         final matches = textMatches(data.lines, query);
         final lang = widget.language;
         final highlight = lang != null &&
@@ -3748,14 +3797,177 @@ class _EpubFileViewerState extends State<EpubFileViewer>
 // PPTX (apresentação, slide por slide)
 // ---------------------------------------------------------------------
 
+class PptxRun {
+  const PptxRun(
+    this.text, {
+    this.sizePt = 18,
+    this.color,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.strike = false,
+    this.baseline = 0,
+    this.letterSpacingPt = 0,
+  });
+  final String text;
+  final double sizePt;
+  final int? color;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+  final bool strike;
+  final double baseline; // fração, + sobe
+  final double letterSpacingPt;
+}
+
+class PptxPara {
+  const PptxPara(
+    this.runs, {
+    this.align = 0,
+    this.bullet = false,
+    this.level = 0,
+    this.bulletChar = '•',
+    this.bulletColor,
+    this.spaceBeforePt = 0,
+    this.spaceAfterPt = 0,
+    this.lineSpacing = 1.15,
+  });
+  final List<PptxRun> runs;
+  final int align; // 0 esquerda, 1 centro, 2 direita, 3 justificado
+  final bool bullet;
+  final int level;
+  final String bulletChar;
+  final int? bulletColor;
+  final double spaceBeforePt;
+  final double spaceAfterPt;
+  final double lineSpacing;
+  String get plainText => runs.map((r) => r.text).join();
+}
+
+/// Elemento desenhado do slide, em frações do tamanho do slide.
+class PptxElement {
+  const PptxElement({
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    this.fill,
+    this.line,
+    this.ellipse = false,
+    this.rounded = false,
+    this.image,
+    this.paras = const [],
+    this.table,
+    this.anchorMiddle = false,
+    this.connector = false,
+    this.flipH = false,
+    this.flipV = false,
+    this.gradient = const [],
+    this.gradientAngle = 0,
+    this.rotation = 0,
+    this.preset = 'rect',
+    this.lineWidthPt = 1,
+    this.dashed = false,
+    this.shadow = false,
+    this.anchorBottom = false,
+    this.fontScale = 1,
+    this.crop = (0, 0, 0, 0),
+    this.tableFills,
+    this.verticalText = false,
+    this.customPath = const [],
+    this.insetsPt = (7.2, 3.6, 7.2, 3.6),
+    this.cornerAdj,
+    this.arrowHead = false,
+    this.arrowTail = false,
+    this.chartType,
+    this.chartSeries = const [],
+    this.chartCategories = const [],
+    this.chartColors = const [],
+    this.chartTitle,
+  });
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final int? fill;
+  final int? line;
+  final bool ellipse;
+  final bool rounded;
+  final List<int>? image;
+  final List<PptxPara> paras;
+  final List<List<String>>? table;
+  final bool anchorMiddle;
+  final bool connector;
+  final bool flipH;
+  final bool flipV;
+  final List<int> gradient;
+  final double gradientAngle;
+  final double rotation; // graus
+  final String preset;
+  final double lineWidthPt;
+  final bool dashed;
+  final bool shadow;
+  final bool anchorBottom;
+  final double fontScale;
+  final (double, double, double, double) crop; // l,t,r,b frações
+  final List<List<int?>>? tableFills;
+  final bool verticalText;
+  // Comandos do custGeom: (tipo, pontos normalizados)
+  final List<(String, List<double>)> customPath;
+  final (double, double, double, double) insetsPt;
+  final double? cornerAdj;
+  final bool arrowHead;
+  final bool arrowTail;
+  final String? chartType; // bar, line, pie, area
+  final List<List<double>> chartSeries;
+  final List<String> chartCategories;
+  final List<int> chartColors;
+  final String? chartTitle;
+}
+
 class PptxSlide {
-  const PptxSlide(this.blocks);
+  const PptxSlide(
+    this.blocks, {
+    this.aspect = 16 / 9,
+    this.widthPt = 960,
+    this.background,
+    this.backgroundImage,
+    this.elements = const [],
+  });
   final List<DocxBlock> blocks;
+  final double aspect;
+  final double widthPt;
+  final int? background;
+  final List<int>? backgroundImage;
+  final List<PptxElement> elements;
   String get plainText => blocks.map((b) => b.plainText).join('\n');
+}
+
+/// Normaliza um alvo de relacionamento do PPTX para o caminho
+/// dentro do zip: aceita relativo (`slides/slide1.xml`,
+/// `../media/image1.png`), absoluto (`/ppt/slides/slide1.xml`) e
+/// com `./`. Sem isso, apresentações geradas por outras
+/// ferramentas (alvo absoluto) abriam slides vazios.
+String _pptTarget(String baseDir, String target) {
+  var t = target.replaceAll('\\', '/');
+  if (t.startsWith('/')) return t.substring(1);
+  final parts = <String>[...baseDir.split('/').where((e) => e.isNotEmpty)];
+  for (final part in t.split('/')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') {
+      if (parts.isNotEmpty) parts.removeLast();
+    } else {
+      parts.add(part);
+    }
+  }
+  return parts.join('/');
 }
 
 /// Lê um PPTX (zip de XML) sem pacote novo: slides na ordem da
 /// apresentação, textos (título maior) e imagens de cada slide.
+/// Cobre formas, conectores, formas agrupadas, tabelas, campos
+/// (data/número), quebras de linha, SmartArt e gráficos — o
+/// texto fora de `<p:sp>` antes simplesmente não aparecia.
 List<PptxSlide> parsePptx(Map<String, List<int>> files) {
   String? read(String path) {
     final bytes = files[path];
@@ -3764,19 +3976,26 @@ List<PptxSlide> parsePptx(Map<String, List<int>> files) {
         : utf8.decode(bytes, allowMalformed: true);
   }
 
+  Map<String, String> relTargets(String relsXml, String baseDir) {
+    final targets = <String, String>{};
+    for (final m in RegExp(r'<Relationship [^>]*?/?>').allMatches(relsXml)) {
+      final tag = m.group(0)!;
+      if (tag.contains('TargetMode="External"')) continue;
+      targets[_attr(tag, 'Id')] = _pptTarget(baseDir, _attr(tag, 'Target'));
+    }
+    return targets;
+  }
+
   // Ordem dos slides pela apresentação; sem ela, ordem numérica.
   final slidePaths = <String>[];
   final presentation = read('ppt/presentation.xml') ?? '';
-  final rels = read('ppt/_rels/presentation.xml.rels') ?? '';
-  final targets = <String, String>{};
-  for (final m in RegExp(r'<Relationship [^>]*/>').allMatches(rels)) {
-    targets[_attr(m.group(0)!, 'Id')] = _attr(m.group(0)!, 'Target');
-  }
-  for (final m in RegExp(r'<p:sldId [^>]*/>').allMatches(presentation)) {
+  final targets = relTargets(
+    read('ppt/_rels/presentation.xml.rels') ?? '',
+    'ppt',
+  );
+  for (final m in RegExp(r'<p:sldId [^>]*?/?>').allMatches(presentation)) {
     final target = targets[_attr(m.group(0)!, 'r:id')];
-    if (target != null) {
-      slidePaths.add(target.startsWith('ppt/') ? target : 'ppt/$target');
-    }
+    if (target != null && target.isNotEmpty) slidePaths.add(target);
   }
   if (slidePaths.isEmpty) {
     slidePaths.addAll(
@@ -3787,70 +4006,1447 @@ List<PptxSlide> parsePptx(Map<String, List<int>> files) {
     );
   }
 
+  // ---- Desenho do slide: tema, cores, geometria ----
+  final masterPath = files.keys.firstWhere(
+    (k) => RegExp(r'^ppt/slideMasters/slideMaster\d+\.xml$').hasMatch(k),
+    orElse: () => '',
+  );
+  final masterXml = masterPath.isEmpty ? '' : (read(masterPath) ?? '');
+  final masterDir =
+      masterPath.isEmpty ? 'ppt' : masterPath.substring(0, masterPath.lastIndexOf('/'));
+  final masterTargets = relTargets(
+    masterPath.isEmpty
+        ? ''
+        : (read('$masterDir/_rels/${masterPath.split('/').last}.rels') ?? ''),
+    masterDir,
+  );
+  final themePath = masterTargets.values.firstWhere(
+    (t) => t.contains('theme/'),
+    orElse: () => 'ppt/theme/theme1.xml',
+  );
+  final themeXml = read(themePath) ?? '';
+  final scheme = <String, int>{};
+  final clrScheme =
+      RegExp(r'<a:clrScheme.*?</a:clrScheme>', dotAll: true)
+          .firstMatch(themeXml)
+          ?.group(0);
+  if (clrScheme != null) {
+    for (final m in RegExp(
+      r'<a:(dk1|lt1|dk2|lt2|accent\d|hlink|folHlink)>(.*?)</a:\1>',
+      dotAll: true,
+    ).allMatches(clrScheme)) {
+      final inner = m.group(2)!;
+      final hex = RegExp(r'(?:val|lastClr)="([0-9A-Fa-f]{6})"')
+          .firstMatch(inner)
+          ?.group(1);
+      if (hex != null) scheme[m.group(1)!] = int.parse(hex, radix: 16);
+    }
+  }
+  final clrMap = <String, String>{
+    'bg1': 'lt1',
+    'tx1': 'dk1',
+    'bg2': 'lt2',
+    'tx2': 'dk2',
+  };
+  final clrMapTag =
+      RegExp(r'<p:clrMap[^>]*/>').firstMatch(masterXml)?.group(0);
+  if (clrMapTag != null) {
+    for (final name in ['bg1', 'tx1', 'bg2', 'tx2']) {
+      final v = _attr(clrMapTag, name);
+      if (v.isNotEmpty) clrMap[name] = v;
+    }
+  }
+
+  int applyTransforms(int rgb, String xml) {
+    var r = (rgb >> 16) & 0xFF;
+    var g = (rgb >> 8) & 0xFF;
+    var b = rgb & 0xFF;
+    double? pct(String name) {
+      final m = RegExp('<a:$name val="(\\d+)"').firstMatch(xml);
+      return m == null ? null : int.parse(m.group(1)!) / 100000;
+    }
+
+    final tint = pct('tint');
+    if (tint != null) {
+      r = (r + (255 - r) * tint).round();
+      g = (g + (255 - g) * tint).round();
+      b = (b + (255 - b) * tint).round();
+    }
+    final shade = pct('shade');
+    if (shade != null) {
+      r = (r * (1 - shade)).round();
+      g = (g * (1 - shade)).round();
+      b = (b * (1 - shade)).round();
+    }
+    final lumMod = pct('lumMod');
+    final lumOff = pct('lumOff');
+    if (lumMod != null || lumOff != null) {
+      // Aproximação pela luminância: escala em torno da média.
+      final avg = (r + g + b) / 3;
+      double adj(int c) {
+        var v = avg + (c - avg) * (lumMod ?? 1);
+        v = v * (lumMod ?? 1) + 255 * (lumOff ?? 0);
+        return v.clamp(0, 255);
+      }
+
+      r = adj(r).round();
+      g = adj(g).round();
+      b = adj(b).round();
+    }
+    // Saturação/matiz via HSL aproximado.
+    final satMod = pct('satMod');
+    final hueMod = pct('hueMod');
+    if (satMod != null || hueMod != null) {
+      final maxc = [r, g, b].reduce((a, b) => a > b ? a : b) / 255;
+      final minc = [r, g, b].reduce((a, b) => a < b ? a : b) / 255;
+      final lum = (maxc + minc) / 2;
+      var sat = maxc == minc
+          ? 0.0
+          : (lum < 0.5
+                ? (maxc - minc) / (maxc + minc)
+                : (maxc - minc) / (2 - maxc - minc));
+      sat = (sat * (satMod ?? 1)).clamp(0, 1);
+      final c = (1 - (2 * lum - 1).abs()) * sat;
+      final avg = (r + g + b) / 3;
+      r = (avg + (r - avg) * (satMod ?? 1)).round().clamp(0, 255);
+      g = (avg + (g - avg) * (satMod ?? 1)).round().clamp(0, 255);
+      b = (avg + (b - avg) * (satMod ?? 1)).round().clamp(0, 255);
+      if (c == 0) {
+        r = g = b = (lum * 255).round();
+      }
+    }
+    if (xml.contains('<a:gray')) {
+      final avg = ((r + g + b) / 3).round();
+      r = g = b = avg;
+    }
+    if (xml.contains('<a:inv')) {
+      r = 255 - r;
+      g = 255 - g;
+      b = 255 - b;
+    }
+    if (xml.contains('<a:comp')) {
+      r = 255 - r;
+      g = 255 - g;
+      b = 255 - b;
+    }
+    final gamma = pct('gamma');
+    if (gamma != null && gamma > 0) {
+      int adj(int v) =>
+          (255 * math.pow(v / 255, 1 / gamma)).round().clamp(0, 255);
+      r = adj(r);
+      g = adj(g);
+      b = adj(b);
+    }
+    final alpha = pct('alpha') ?? pct('alphaModFix') ?? 1;
+    return ((alpha * 255).round() << 24) | (r << 16) | (g << 8) | b;
+  }
+
+  /// Cor de um trecho com srgbClr/schemeClr/sysClr, ou null.
+  var clrOverride = <String, String>{};
+
+  int? colorOf(String xml) {
+    final srgb = RegExp(r'<a:srgbClr val="([0-9A-Fa-f]{6})"[^>]*>(.*?)</a:srgbClr>|<a:srgbClr val="([0-9A-Fa-f]{6})"\s*/>', dotAll: true)
+        .firstMatch(xml);
+    if (srgb != null) {
+      final hex = srgb.group(1) ?? srgb.group(3)!;
+      return applyTransforms(int.parse(hex, radix: 16), srgb.group(2) ?? '');
+    }
+    final sch = RegExp(r'<a:schemeClr val="([^"]+)"[^>]*>(.*?)</a:schemeClr>|<a:schemeClr val="([^"]+)"\s*/>', dotAll: true)
+        .firstMatch(xml);
+    if (sch != null) {
+      final name = sch.group(1) ?? sch.group(3)!;
+      final rgb = scheme[clrOverride[name] ?? clrMap[name] ?? name];
+      if (rgb != null) return applyTransforms(rgb, sch.group(2) ?? '');
+    }
+    final prst = RegExp(r'<a:prstClr val="([^"]+)"[^>]*>(.*?)</a:prstClr>|<a:prstClr val="([^"]+)"\s*/>', dotAll: true)
+        .firstMatch(xml);
+    if (prst != null) {
+      const named = <String, int>{
+        'black': 0x000000, 'white': 0xFFFFFF, 'red': 0xFF0000,
+        'green': 0x008000, 'blue': 0x0000FF, 'yellow': 0xFFFF00,
+        'cyan': 0x00FFFF, 'magenta': 0xFF00FF, 'gray': 0x808080,
+        'grey': 0x808080, 'orange': 0xFFA500, 'purple': 0x800080,
+        'brown': 0xA52A2A, 'pink': 0xFFC0CB, 'lime': 0x00FF00,
+        'navy': 0x000080, 'teal': 0x008080, 'silver': 0xC0C0C0,
+        'maroon': 0x800000, 'olive': 0x808000, 'aqua': 0x00FFFF,
+        'fuchsia': 0xFF00FF, 'gold': 0xFFD700, 'darkBlue': 0x00008B,
+        'darkGray': 0xA9A9A9, 'lightGray': 0xD3D3D3,
+        'lightBlue': 0xADD8E6, 'darkGreen': 0x006400,
+        'darkRed': 0x8B0000, 'skyBlue': 0x87CEEB,
+      };
+      final rgb = named[prst.group(1) ?? prst.group(3)];
+      if (rgb != null) return applyTransforms(rgb, prst.group(2) ?? '');
+    }
+    final hsl = RegExp(r'<a:hslClr hue="(\d+)" sat="(\d+)" lum="(\d+)"')
+        .firstMatch(xml);
+    if (hsl != null) {
+      final h = int.parse(hsl.group(1)!) / 60000 / 360;
+      final sat = int.parse(hsl.group(2)!) / 100000;
+      final lum = int.parse(hsl.group(3)!) / 100000;
+      final c = (1 - (2 * lum - 1).abs()) * sat;
+      final x = c * (1 - ((h * 6) % 2 - 1).abs());
+      final m = lum - c / 2;
+      final (r, g, b) = switch ((h * 6).floor() % 6) {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+      };
+      return applyTransforms(
+        (((r + m) * 255).round() << 16) |
+            (((g + m) * 255).round() << 8) |
+            ((b + m) * 255).round(),
+        xml,
+      );
+    }
+    final sys = RegExp(r'lastClr="([0-9A-Fa-f]{6})"').firstMatch(xml);
+    if (sys != null) {
+      return applyTransforms(int.parse(sys.group(1)!, radix: 16), xml);
+    }
+    return null;
+  }
+
+  (List<int>, double) gradientOf(String shape) {
+    final grad = RegExp(r'<a:gradFill[^>]*>(.*?)</a:gradFill>', dotAll: true)
+        .firstMatch(shape);
+    if (grad == null) return (const [], 0);
+    final stops = <int>[];
+    for (final gs in RegExp(r'<a:gs[^>]*>(.*?)</a:gs>', dotAll: true)
+        .allMatches(grad.group(1)!)) {
+      final c = colorOf(gs.group(1)!);
+      if (c != null) stops.add(c);
+    }
+    final lin = RegExp(r'<a:lin ang="(\d+)"').firstMatch(grad.group(1)!);
+    final angle = lin == null ? 0.0 : int.parse(lin.group(1)!) / 60000;
+    return (stops, angle);
+  }
+
+  // Matriz de estilos do tema (fmtScheme): fillRef/lnRef/
+  // effectRef apontam para cá com uma cor phClr de parâmetro.
+  List<String> styleList(String name, List<String> childTags) {
+    final list = RegExp('<a:$name>(.*?)</a:$name>', dotAll: true)
+        .firstMatch(themeXml)
+        ?.group(1);
+    if (list == null) return const [];
+    final out = <String>[];
+    final token = RegExp(
+      '<a:(${childTags.join('|')})(?:\\s[^>]*)?(?:/>|>(.*?)</a:\\1>)',
+      dotAll: true,
+    );
+    for (final m in token.allMatches(list)) {
+      out.add(m.group(0)!);
+    }
+    return out;
+  }
+
+  final fillStyles = styleList(
+    'fillStyleLst',
+    ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'],
+  );
+  final bgFillStyles = styleList(
+    'bgFillStyleLst',
+    ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'],
+  );
+  final lineStyles = styleList('lnStyleLst', ['ln']);
+  final effectStyles = styleList('effectStyleLst', ['effectStyle']);
+
+  /// Cor de uma referência de estilo (fillRef/lnRef/fontRef),
+  /// resolvendo o phClr do estilo do tema com a cor dada.
+  int? styleRefColor(String shape, String refName) {
+    final ref = RegExp('<a:$refName idx="(\\d+)"[^>]*>(.*?)</a:$refName>',
+            dotAll: true)
+        .firstMatch(shape);
+    if (ref == null) return null;
+    final idx = int.parse(ref.group(1)!);
+    if (idx == 0) return null;
+    final phColor = colorOf(ref.group(2)!);
+    if (refName == 'fontRef') return phColor;
+    final styles = refName == 'lnRef'
+        ? lineStyles
+        : (idx >= 1001 ? bgFillStyles : fillStyles);
+    final pos = idx >= 1001 ? idx - 1001 : idx - 1;
+    if (pos < 0 || pos >= styles.length) return phColor;
+    final style = styles[pos];
+    if (style.contains('<a:noFill')) return null;
+    final solid = RegExp(r'<a:solidFill>(.*?)</a:solidFill>', dotAll: true)
+        .firstMatch(style);
+    if (solid == null) return phColor;
+    if (solid.group(1)!.contains('phClr')) {
+      if (phColor == null) return null;
+      return applyTransforms(phColor & 0xFFFFFF, solid.group(1)!);
+    }
+    return colorOf(solid.group(1)!);
+  }
+
+  int? fillOf(String shape) {
+    final spPr = RegExp(r'<p:spPr>(.*?)</p:spPr>', dotAll: true)
+        .firstMatch(shape)
+        ?.group(1);
+    if (spPr != null) {
+      if (spPr.contains('<a:noFill/>')) return null;
+      final solid = RegExp(r'<a:solidFill>(.*?)</a:solidFill>', dotAll: true)
+          .firstMatch(spPr);
+      if (solid != null) return colorOf(solid.group(1)!);
+      final grad = RegExp(r'<a:gradFill.*?</a:gradFill>', dotAll: true)
+          .firstMatch(spPr);
+      if (grad != null) return colorOf(grad.group(0)!);
+      final patt = RegExp(r'<a:pattFill[^>]*>(.*?)</a:pattFill>', dotAll: true)
+          .firstMatch(spPr);
+      if (patt != null) {
+        final fg = RegExp(r'<a:fgClr>(.*?)</a:fgClr>', dotAll: true)
+            .firstMatch(patt.group(1)!);
+        if (fg != null) return colorOf(fg.group(1)!);
+      }
+    }
+    return styleRefColor(shape, 'fillRef');
+  }
+
+  (double, double, double, double)? geometryOf(String shape) {
+    final m = RegExp(
+      r'<a:xfrm[^>]*>\s*<a:off x="(-?\d+)" y="(-?\d+)"/>\s*<a:ext cx="(\d+)" cy="(\d+)"',
+    ).firstMatch(shape);
+    if (m == null) return null;
+    return (
+      int.parse(m.group(1)!).toDouble(),
+      int.parse(m.group(2)!).toDouble(),
+      int.parse(m.group(3)!).toDouble(),
+      int.parse(m.group(4)!).toDouble(),
+    );
+  }
+
+  final defaultTextStyle =
+      RegExp(r'<p:defaultTextStyle>(.*?)</p:defaultTextStyle>', dotAll: true)
+          .firstMatch(presentation)
+          ?.group(1) ??
+      '';
+
+  String txStyleOf(String name) =>
+      RegExp('<p:$name>(.*?)</p:$name>', dotAll: true)
+          .firstMatch(masterXml)
+          ?.group(1) ??
+      '';
+  final titleStyle = txStyleOf('titleStyle');
+  final bodyStyle = txStyleOf('bodyStyle');
+  final otherStyle = txStyleOf('otherStyle');
+
+  final sldSz = RegExp(r'<p:sldSz cx="(\d+)" cy="(\d+)"')
+      .firstMatch(presentation);
+  final slideW = sldSz == null ? 12192000.0 : double.parse(sldSz.group(1)!);
+  final slideH = sldSz == null ? 6858000.0 : double.parse(sldSz.group(2)!);
+
+  /// Cor/tamanho/alinhamento padrão de um estilo (lstStyle da
+  /// forma/layout ou txStyles do mestre).
+  (int?, double?, int?) styleDefaults(String? xml, {int level = 0}) {
+    if (xml == null || xml.isEmpty) return (null, null, null);
+    final lvl = RegExp('<a:lvl${level + 1}pPr[^>]*?(?:/>|>(.*?)</a:lvl${level + 1}pPr>)', dotAll: true)
+        .firstMatch(xml);
+    final scope = lvl?.group(0) ?? xml;
+    final defRPr = RegExp(r'<a:defRPr[^>]*?(?:/>|>(.*?)</a:defRPr>)', dotAll: true)
+        .firstMatch(scope);
+    final solid = RegExp(r'<a:solidFill>(.*?)</a:solidFill>', dotAll: true)
+        .firstMatch(defRPr?.group(0) ?? '');
+    final sz = int.tryParse(_attr(defRPr?.group(0) ?? '', 'sz'));
+    final algn = _attr(scope, 'algn');
+    return (
+      solid == null ? null : colorOf(solid.group(1)!),
+      sz == null ? null : sz / 100,
+      algn == 'ctr' ? 1 : (algn == 'r' ? 2 : (algn == 'l' ? 0 : null)),
+    );
+  }
+
+  List<PptxPara> styledParas(
+    String shape, {
+    required bool isTitle,
+    List<(int?, double?, int?)> levelDefaults = const [],
+  }) {
+    final out = <PptxPara>[];
+    final autoNum = <int, int>{};
+    for (final p in RegExp(r'<a:p(?:\s[^>]*)?>(.*?)</a:p>', dotAll: true)
+        .allMatches(shape)) {
+      final inner = p.group(1)!;
+      final pPr = RegExp(r'<a:pPr[^>]*?(?:/>|>(.*?)</a:pPr>)', dotAll: true)
+          .firstMatch(inner);
+      final pPrTag = pPr?.group(0) ?? '';
+      final algn = _attr(pPrTag, 'algn');
+      final lvl = int.tryParse(_attr(pPrTag, 'lvl')) ?? 0;
+      final (defaultColor, defaultSize, defaultAlign) =
+          lvl < levelDefaults.length
+              ? levelDefaults[lvl]
+              : (null, null, null);
+      final defRPr = RegExp(r'<a:defRPr[^>]*?(?:/>|>(.*?)</a:defRPr>)', dotAll: true)
+          .firstMatch(inner);
+      final runs = <PptxRun>[];
+      final token = RegExp(
+        r'<a:(r|fld)(?:\s[^>]*)?>(.*?)</a:\1>|<a:br(?:\s[^>]*)?(?:/>|>.*?</a:br>)',
+        dotAll: true,
+      );
+      for (final r in token.allMatches(inner)) {
+        if (r.group(1) == null) {
+          runs.add(PptxRun('\n', sizePt: isTitle ? 32 : 18));
+          continue;
+        }
+        final runInner = r.group(2)!;
+        final text = RegExp(r'<a:t>(.*?)</a:t>', dotAll: true)
+            .allMatches(runInner)
+            .map((t) => _xmlDecode(t.group(1)!))
+            .join();
+        if (text.isEmpty) continue;
+        final rPr = RegExp(r'<a:rPr[^>]*?(?:/>|>(.*?)</a:rPr>)', dotAll: true)
+            .firstMatch(runInner);
+        final rPrTag = rPr?.group(0) ?? '';
+        final sz = int.tryParse(_attr(rPrTag, 'sz')) ??
+            int.tryParse(_attr(defRPr?.group(0) ?? '', 'sz'));
+        // Ferramentas geradoras guardam cor/negrito no defRPr
+        // do parágrafo e deixam o trecho sem rPr nenhum.
+        final defTag = defRPr?.group(0) ?? '';
+        final solid = RegExp(r'<a:solidFill>(.*?)</a:solidFill>', dotAll: true)
+                .firstMatch(runInner) ??
+            RegExp(r'<a:solidFill>(.*?)</a:solidFill>', dotAll: true)
+                .firstMatch(defTag);
+        runs.add(PptxRun(
+          (rPrTag.contains('cap="all"') ||
+                  (rPrTag.isEmpty && defTag.contains('cap="all"')))
+              ? text.toUpperCase()
+              : text,
+          sizePt: sz == null ? (defaultSize ?? (isTitle ? 32 : 18)) : sz / 100,
+          color: solid == null ? defaultColor : colorOf(solid.group(1)!),
+          bold: rPrTag.contains('b="1"') ||
+              (rPrTag.isEmpty && defTag.contains('b="1"')),
+          italic: rPrTag.contains('i="1"') ||
+              (rPrTag.isEmpty && defTag.contains('i="1"')),
+          underline: rPrTag.contains('u="sng"') ||
+              (rPrTag.isEmpty && defTag.contains('u="sng"')),
+          strike: rPrTag.contains('strike="sngStrike"') ||
+              (rPrTag.isEmpty && defTag.contains('strike="sngStrike"')),
+          baseline:
+              (int.tryParse(_attr(rPrTag, 'baseline')) ??
+                      int.tryParse(_attr(defTag, 'baseline')) ??
+                      0) /
+                  100000,
+          letterSpacingPt:
+              (int.tryParse(_attr(rPrTag, 'spc')) ??
+                      int.tryParse(_attr(defTag, 'spc')) ??
+                      0) /
+                  100,
+        ));
+      }
+      if (runs.map((r) => r.text).join().trim().isEmpty) continue;
+      double spacingOf(String name) {
+        final m = RegExp('<a:$name><a:spcPts val="([0-9]+)"')
+            .firstMatch(inner);
+        return m == null ? 0 : int.parse(m.group(1)!) / 100;
+      }
+
+      final lnSpc = RegExp(r'<a:lnSpc><a:spcPct val="(\d+)"')
+          .firstMatch(inner);
+      final buChar = RegExp(r'<a:buChar char="([^"]*)"').firstMatch(inner);
+      final isAutoNum = inner.contains('<a:buAutoNum');
+      if (isAutoNum) autoNum[lvl] = (autoNum[lvl] ?? 0) + 1;
+      final buClr = RegExp(r'<a:buClr>(.*?)</a:buClr>', dotAll: true)
+          .firstMatch(inner);
+      out.add(PptxPara(
+        runs,
+        align: algn == 'ctr'
+            ? 1
+            : algn == 'r'
+            ? 2
+            : algn == 'just' || algn == 'dist'
+            ? 3
+            : (algn == 'l' ? 0 : (defaultAlign ?? 0)),
+        bulletChar: isAutoNum
+            ? '${autoNum[lvl]}.'
+            : (buChar?.group(1) ?? '•'),
+        bulletColor: buClr == null ? null : colorOf(buClr.group(1)!),
+        spaceBeforePt: spacingOf('spcBef'),
+        spaceAfterPt: spacingOf('spcAft'),
+        lineSpacing: lnSpc == null
+            ? 1.15
+            : int.parse(lnSpc.group(1)!) / 100000 * 1.15,
+        bullet: !isTitle &&
+            !inner.contains('<a:buNone/>') &&
+            (inner.contains('<a:buChar') ||
+                isAutoNum ||
+                inner.contains('<a:buBlip')),
+        level: lvl,
+      ));
+    }
+    return out;
+  }
+
+  // Parágrafos de um trecho de XML (forma, célula, diagrama).
+  List<DocxParagraph> paragraphsOf(String xml, {required bool isTitle}) {
+    final out = <DocxParagraph>[];
+    for (final p in RegExp(r'<a:p(?:\s[^>]*)?>(.*?)</a:p>', dotAll: true)
+        .allMatches(xml)) {
+      final inner = p.group(1)!;
+      final runs = <DocxRun>[];
+      final token = RegExp(
+        r'<a:(r|fld)(?:\s[^>]*)?>(.*?)</a:\1>|<a:br(?:\s[^>]*)?(?:/>|>.*?</a:br>)',
+        dotAll: true,
+      );
+      for (final r in token.allMatches(inner)) {
+        if (r.group(1) == null) {
+          runs.add(const DocxRun('\n'));
+          continue;
+        }
+        final runInner = r.group(2)!;
+        final text = RegExp(r'<a:t>(.*?)</a:t>', dotAll: true)
+            .allMatches(runInner)
+            .map((t) => _xmlDecode(t.group(1)!))
+            .join();
+        if (text.isEmpty) continue;
+        runs.add(
+          DocxRun(
+            text,
+            bold: runInner.contains('b="1"'),
+            italic: runInner.contains('i="1"'),
+          ),
+        );
+      }
+      final text = runs.map((r) => r.text).join().trim();
+      if (text.isNotEmpty) {
+        out.add(
+          DocxParagraph(runs, heading: isTitle ? 1 : 0, listItem: !isTitle),
+        );
+      }
+    }
+    return out;
+  }
+
   final slides = <PptxSlide>[];
   for (final path in slidePaths) {
     final xml = read(path);
     if (xml == null) continue;
-
-    // Imagens deste slide.
+    // O fallback de compatibilidade é o desenho pronto do
+    // SmartArt/gráfico: ele desenha, e o texto do diagrama não
+    // entra duplicado (ver graphicFrame abaixo).
+    final hasFallback = xml.contains('<mc:Fallback>');
+    final slideDir = path.substring(0, path.lastIndexOf('/'));
     final relPath =
-        '${path.replaceFirst('ppt/slides/', 'ppt/slides/_rels/')}.rels';
-    final slideRels = read(relPath) ?? '';
-    final imagePaths = <String, String>{};
-    for (final m in RegExp(r'<Relationship [^>]*/>').allMatches(slideRels)) {
-      final target = _attr(m.group(0)!, 'Target');
-      if (target.contains('media/')) {
-        imagePaths[_attr(m.group(0)!, 'Id')] =
-            'ppt/${target.replaceAll('../', '')}';
+        '$slideDir/_rels/${path.substring(path.lastIndexOf('/') + 1)}.rels';
+    final slideTargets = relTargets(read(relPath) ?? '', slideDir);
+    clrOverride = {};
+    final ovr = RegExp(r'<a:overrideClrMapping[^>]*/>').firstMatch(xml);
+    if (ovr != null) {
+      for (final name in [
+        'bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3',
+        'accent4', 'accent5', 'accent6', 'hlink', 'folHlink',
+      ]) {
+        final v = _attr(ovr.group(0)!, name);
+        if (v.isNotEmpty) clrOverride[name] = v;
       }
+    }
+
+    // Layout deste slide: fundo e detalhes decorativos dele e
+    // do mestre fazem parte do desenho.
+    final layoutPath = slideTargets.values.firstWhere(
+      (t) => t.contains('slideLayouts/'),
+      orElse: () => '',
+    );
+    final layoutXml = layoutPath.isEmpty ? '' : (read(layoutPath) ?? '');
+    final layoutDir = layoutPath.isEmpty
+        ? 'ppt'
+        : layoutPath.substring(0, layoutPath.lastIndexOf('/'));
+    final layoutTargets = relTargets(
+      layoutPath.isEmpty
+          ? ''
+          : (read('$layoutDir/_rels/${layoutPath.split('/').last}.rels') ??
+              ''),
+      layoutDir,
+    );
+
+    (int?, List<int>?) backgroundOf(
+      String partXml,
+      Map<String, String> partTargets,
+    ) {
+      final bg = RegExp(r'<p:bg>(.*?)</p:bg>', dotAll: true)
+          .firstMatch(partXml)
+          ?.group(1);
+      if (bg == null) return (null, null);
+      final blip = RegExp(r'<a:blip[^>]*r:embed="([^"]*)"').firstMatch(bg);
+      if (blip != null) {
+        final imgPath = partTargets[blip.group(1)];
+        final f = imgPath == null ? null : files[imgPath];
+        if (f != null && f.isNotEmpty) return (null, f);
+      }
+      final solid = RegExp(r'<a:solidFill>(.*?)</a:solidFill>', dotAll: true)
+          .firstMatch(bg);
+      if (solid != null) return (colorOf(solid.group(1)!), null);
+      final bgRef = RegExp(r'<p:bgRef[^>]*>(.*?)</p:bgRef>', dotAll: true)
+          .firstMatch(bg);
+      if (bgRef != null) return (colorOf(bgRef.group(1)!), null);
+      return (null, null);
+    }
+
+    var (bgColor, bgImage) = backgroundOf(xml, slideTargets);
+    if (bgColor == null && bgImage == null) {
+      (bgColor, bgImage) = backgroundOf(layoutXml, layoutTargets);
+    }
+    if (bgColor == null && bgImage == null) {
+      (bgColor, bgImage) = backgroundOf(masterXml, masterTargets);
+    }
+    bgColor ??= 0xFFFFFFFF;
+
+    final elements = <PptxElement>[];
+
+    /// Forma correspondente no layout (mesmo placeholder): dela
+    /// vêm posição, preenchimento e estilo de texto herdados.
+    String? layoutShapeFor(String shape) {
+      final ph = RegExp(r'<p:ph[^>]*/>').firstMatch(shape)?.group(0);
+      if (ph == null) return null;
+      final type = _attr(ph, 'type');
+      final idx = _attr(ph, 'idx');
+      for (final lm in RegExp(r'<p:sp>(.*?)</p:sp>', dotAll: true)
+          .allMatches(layoutXml)) {
+        final lph =
+            RegExp(r'<p:ph[^>]*/>').firstMatch(lm.group(1)!)?.group(0);
+        if (lph == null) continue;
+        if ((idx.isNotEmpty && _attr(lph, 'idx') == idx) ||
+            (idx.isEmpty && _attr(lph, 'type') == type)) {
+          return lm.group(1);
+        }
+      }
+      return null;
+    }
+
+    String bodyPrTag(String shape) =>
+        RegExp(r'<a:bodyPr[^>]*>').firstMatch(shape)?.group(0) ?? '';
+
+    PptxElement? elementOf(
+      String shape, {
+      List<PptxPara> paras = const [],
+      List<List<String>>? table,
+      List<int>? image,
+      bool decorOnly = false,
+      bool connector = false,
+      List<List<int?>>? tableFills,
+      String? chartType,
+      List<List<double>> chartSeries = const [],
+      List<String> chartCategories = const [],
+      List<int> chartColors = const [],
+      String? chartTitle,
+      (double, double, double, double) Function(
+        (double, double, double, double),
+      )? geoTransform,
+    }) {
+      var geo = geometryOf(shape);
+      final layoutShape = decorOnly ? null : layoutShapeFor(shape);
+      if (geo == null && layoutShape != null) {
+        geo = geometryOf(layoutShape);
+      }
+      if (geo == null || geo.$3 <= 0 || geo.$4 <= 0) return null;
+      if (geoTransform != null) geo = geoTransform(geo);
+      final geom = RegExp(r'prstGeom prst="([^"]*)"').firstMatch(shape);
+      final ln = RegExp(r'<a:ln[^>]*>(.*?)</a:ln>', dotAll: true)
+          .firstMatch(shape);
+      final lnSolid = ln == null
+          ? null
+          : RegExp(r'<a:solidFill>(.*?)</a:solidFill>', dotAll: true)
+              .firstMatch(ln.group(1)!);
+      // Geometria personalizada: comandos do caminho normalizados.
+      final customPath = <(String, List<double>)>[];
+      final custGeom = RegExp(r'<a:custGeom>(.*?)</a:custGeom>', dotAll: true)
+          .firstMatch(shape);
+      if (custGeom != null) {
+        for (final pathM in RegExp(
+          r'<a:path w="(\d+)" h="(\d+)"[^>]*>(.*?)</a:path>',
+          dotAll: true,
+        ).allMatches(custGeom.group(1)!)) {
+          final pw = double.parse(pathM.group(1)!);
+          final ph = double.parse(pathM.group(2)!);
+          for (final cmd in RegExp(
+            r'<a:(moveTo|lnTo|cubicBezTo|quadBezTo|close)\s*/>|'
+            r'<a:(moveTo|lnTo|cubicBezTo|quadBezTo)>(.*?)</a:\2>',
+            dotAll: true,
+          ).allMatches(pathM.group(3)!)) {
+            final kind = cmd.group(1) ?? cmd.group(2)!;
+            final pts = <double>[];
+            for (final pt in RegExp(r'<a:pt x="(-?[0-9.]+)" y="(-?[0-9.]+)"')
+                .allMatches(cmd.group(3) ?? '')) {
+              pts.add(double.parse(pt.group(1)!) / pw);
+              pts.add(double.parse(pt.group(2)!) / ph);
+            }
+            customPath.add((kind, pts));
+          }
+        }
+      }
+      final adj = RegExp(r'<a:gd name="adj" fmla="val (\d+)"')
+          .firstMatch(shape);
+      double insetOf(String name, double fallback) {
+        final v = int.tryParse(_attr(bodyPrTag(shape), name));
+        return v == null ? fallback : v / 12700;
+      }
+      final (gradient, gradientAngle) = gradientOf(shape);
+      final xfrm = RegExp(r'<a:xfrm([^>]*)>').firstMatch(shape);
+      final rot = int.tryParse(_attr(xfrm?.group(0) ?? '', 'rot')) ?? 0;
+      final lnTag = RegExp(r'<a:ln([^>]*)>').firstMatch(shape);
+      final lnW = int.tryParse(_attr(lnTag?.group(0) ?? '', 'w'));
+      final bodyPr = RegExp(r'<a:bodyPr([^>]*)>').firstMatch(shape);
+      final autofit = RegExp(r'<a:normAutofit fontScale="(\d+)"')
+          .firstMatch(shape);
+      final srcRect = RegExp(r'<a:srcRect([^>]*)/>').firstMatch(shape);
+      double cropOf(String name) =>
+          (int.tryParse(_attr(srcRect?.group(0) ?? '', name)) ?? 0) / 100000;
+      return PptxElement(
+        x: geo.$1 / slideW,
+        y: geo.$2 / slideH,
+        w: geo.$3 / slideW,
+        h: geo.$4 / slideH,
+        gradient: gradient,
+        gradientAngle: gradientAngle,
+        rotation: rot / 60000,
+        preset: geom?.group(1) ?? 'rect',
+        lineWidthPt: lnW == null ? 1 : lnW / 12700,
+        dashed: shape.contains('<a:prstDash'),
+        shadow: shape.contains('<a:outerShdw') ||
+            () {
+              final ref = RegExp(r'<a:effectRef idx="(\d+)"')
+                  .firstMatch(shape);
+              final idx = int.tryParse(ref?.group(1) ?? '') ?? 0;
+              return idx >= 1 &&
+                  idx <= effectStyles.length &&
+                  effectStyles[idx - 1].contains('outerShdw');
+            }(),
+        anchorBottom: (bodyPr?.group(1) ?? '').contains('anchor="b"'),
+        fontScale: autofit == null
+            ? 1
+            : int.parse(autofit.group(1)!) / 100000,
+        crop: (cropOf('l'), cropOf('t'), cropOf('r'), cropOf('b')),
+        verticalText: (bodyPr?.group(1) ?? '').contains('vert="eaVert"') ||
+            (bodyPr?.group(1) ?? '').contains('vert="wordArtVert"'),
+        customPath: customPath,
+        insetsPt: (
+          insetOf('lIns', 7.2),
+          insetOf('tIns', 3.6),
+          insetOf('rIns', 7.2),
+          insetOf('bIns', 3.6),
+        ),
+        cornerAdj: adj == null ? null : int.parse(adj.group(1)!) / 100000,
+        arrowHead: shape.contains('<a:headEnd') &&
+            !shape.contains('<a:headEnd type="none"'),
+        arrowTail: shape.contains('<a:tailEnd') &&
+            !shape.contains('<a:tailEnd type="none"'),
+        fill: image == null
+            ? (fillOf(shape) ??
+                (layoutShape == null ? null : fillOf(layoutShape)))
+            : null,
+        line: lnSolid == null
+            ? styleRefColor(shape, 'lnRef')
+            : colorOf(lnSolid.group(1)!),
+        ellipse: geom?.group(1) == 'ellipse',
+        rounded: (geom?.group(1) ?? '').startsWith('round'),
+        image: image,
+        paras: paras,
+        table: table,
+        tableFills: tableFills,
+        chartType: chartType,
+        chartSeries: chartSeries,
+        chartCategories: chartCategories,
+        chartColors: chartColors,
+        chartTitle: chartTitle,
+        anchorMiddle: shape.contains('anchor="ctr"'),
+        connector: connector,
+        flipH: shape.contains('flipH="1"'),
+        flipV: shape.contains('flipV="1"'),
+      );
+    }
+
+    // Detalhes decorativos do mestre e do layout (formas sem
+    // placeholder), nessa ordem, atrás do conteúdo.
+    for (final lm in RegExp(r'<p:sp>(.*?)</p:sp>', dotAll: true)
+        .allMatches(masterXml)) {
+      final shape = lm.group(1)!;
+      if (shape.contains('<p:ph')) continue;
+      final el = elementOf(shape, decorOnly: true);
+      if (el != null && el.fill != null) elements.add(el);
+    }
+    // Detalhes decorativos do layout (formas sem placeholder):
+    // retângulos e faixas do desenho, atrás do conteúdo.
+    for (final lm in RegExp(r'<p:sp>(.*?)</p:sp>', dotAll: true)
+        .allMatches(layoutXml)) {
+      final shape = lm.group(1)!;
+      if (shape.contains('<p:ph')) continue;
+      final el = elementOf(shape, decorOnly: true);
+      if (el != null && el.fill != null) elements.add(el);
+    }
+    // Grupos: filhos usam espaço de coordenadas próprio
+    // (chOff/chExt) que mapeia para off/ext do grupo.
+    final groups = <(int, int, double, double, double, double, double,
+        double, double, double)>[];
+    {
+      final stack = <int>[];
+      for (final m in RegExp(r'<p:grpSp>|</p:grpSp>').allMatches(xml)) {
+        if (m.group(0) == '<p:grpSp>') {
+          stack.add(m.start);
+        } else if (stack.isNotEmpty) {
+          final start = stack.removeLast();
+          final inner = xml.substring(start, m.end);
+          final xfrm = RegExp(
+            r'<a:xfrm[^>]*>\s*<a:off x="(-?\d+)" y="(-?\d+)"/>\s*'
+            r'<a:ext cx="(\d+)" cy="(\d+)"/>\s*'
+            r'<a:chOff x="(-?\d+)" y="(-?\d+)"/>\s*'
+            r'<a:chExt cx="(\d+)" cy="(\d+)"',
+          ).firstMatch(inner);
+          if (xfrm != null) {
+            double v(int i) => double.parse(xfrm.group(i)!);
+            groups.add((
+              start,
+              m.end,
+              v(1), v(2), v(3), v(4), v(5), v(6), v(7), v(8),
+            ));
+          }
+        }
+      }
+    }
+    (double, double, double, double) groupTransform(
+      (double, double, double, double) geo,
+      int at,
+    ) {
+      var (x, y, w, h) = geo;
+      // Do grupo mais interno para o mais externo.
+      final containing = groups
+          .where((g) => at > g.$1 && at < g.$2)
+          .toList()
+        ..sort((a, b) => b.$1.compareTo(a.$1));
+      for (final g in containing) {
+        final sx = g.$9 == 0 ? 1.0 : g.$5 / g.$9;
+        final sy = g.$10 == 0 ? 1.0 : g.$6 / g.$10;
+        x = g.$3 + (x - g.$7) * sx;
+        y = g.$4 + (y - g.$8) * sy;
+        w *= sx;
+        h *= sy;
+      }
+      return (x, y, w, h);
     }
 
     final blocks = <DocxBlock>[];
+    // Formas (inclusive dentro de grupos), conectores, quadros
+    // gráficos (tabela/SmartArt/gráfico) e imagens, na ordem do
+    // slide. Imagem dentro de forma também é capturada: o token
+    // da forma vem primeiro e a imagem é extraída dela abaixo.
     final token = RegExp(
-      r'<p:sp>(.*?)</p:sp>|<a:blip r:embed="([^"]*)"',
+      r'<p:(sp|cxnSp|graphicFrame|pic)(?:\s[^>]*)?>(.*?)</p:\1>'
+      r'|<a:blip[^>]*r:embed="([^"]*)"',
       dotAll: true,
     );
+    void addImage(String? rid) {
+      final imgPath = rid == null ? null : slideTargets[rid];
+      final f = imgPath == null ? null : files[imgPath];
+      if (f != null) {
+        blocks.add(f.isEmpty ? _oversizedImageBlock() : DocxImage(f));
+      }
+    }
+
     for (final m in token.allMatches(xml)) {
-      if (m.group(2) != null) {
-        final imgPath = imagePaths[m.group(2)];
-        final f = imgPath == null ? null : files[imgPath];
-        if (f != null) {
-          blocks.add(f.isEmpty ? _oversizedImageBlock() : DocxImage(f));
+      if (m.group(3) != null) {
+        addImage(m.group(3));
+        continue;
+      }
+      final kind = m.group(1)!;
+      final shape = m.group(2)!;
+      if (shape.contains('hidden="1"')) continue;
+      if (kind == 'graphicFrame') {
+        if (shape.contains('<a:tbl>')) {
+          final rows = <List<String>>[];
+          final tableFills = <List<int?>>[];
+          for (final tr in RegExp(r'<a:tr(?:\s[^>]*)?>(.*?)</a:tr>',
+                  dotAll: true)
+              .allMatches(shape)) {
+            final cells = <String>[];
+            for (final tc in RegExp(r'<a:tc(?:\s[^>]*)?>(.*?)</a:tc>',
+                    dotAll: true)
+                .allMatches(tr.group(1)!)) {
+              cells.add(
+                paragraphsOf(tc.group(1)!, isTitle: false)
+                    .map((p) => p.plainText.trim())
+                    .join('\n'),
+              );
+            }
+            if (cells.any((c) => c.isNotEmpty)) {
+              rows.add(cells);
+              tableFills.add([
+                for (final tc in RegExp(r'<a:tc(?:\s[^>]*)?>(.*?)</a:tc>',
+                        dotAll: true)
+                    .allMatches(tr.group(1)!))
+                  () {
+                    final tcPr = RegExp(r'<a:tcPr[^>]*>(.*?)</a:tcPr>',
+                            dotAll: true)
+                        .firstMatch(tc.group(1)!);
+                    final solid = tcPr == null
+                        ? null
+                        : RegExp(r'<a:solidFill>(.*?)</a:solidFill>',
+                                dotAll: true)
+                            .firstMatch(tcPr.group(1)!);
+                    return solid == null ? null : colorOf(solid.group(1)!);
+                  }(),
+              ]);
+            }
+          }
+          if (rows.isNotEmpty) {
+            blocks.add(DocxTable(rows));
+            final el = elementOf(shape, table: rows, tableFills: tableFills, geoTransform: (g) => groupTransform(g, m.start));
+            if (el != null) elements.add(el);
+          }
+          continue;
+        }
+        // SmartArt (r:dm) e gráfico (r:id): texto no arquivo
+        // referenciado.
+        final rid = RegExp(r'r:(?:dm|id)="([^"]*)"').firstMatch(shape);
+        final refPath = rid == null ? null : slideTargets[rid.group(1)];
+        final refXml = refPath == null ? null : read(refPath);
+        if (refXml != null && refXml.contains('<c:chart')) {
+          // Gráfico desenhado dos dados em cache.
+          final type = refXml.contains('<c:barChart')
+              ? 'bar'
+              : refXml.contains('<c:lineChart')
+              ? 'line'
+              : refXml.contains('<c:pieChart') ||
+                    refXml.contains('<c:doughnutChart')
+              ? 'pie'
+              : refXml.contains('<c:areaChart')
+              ? 'area'
+              : 'bar';
+          final series = <List<double>>[];
+          final colors = <int>[];
+          var categories = <String>[];
+          for (final ser in RegExp(r'<c:ser>(.*?)</c:ser>', dotAll: true)
+              .allMatches(refXml)) {
+            final inner = ser.group(1)!;
+            final val = RegExp(r'<c:val>(.*?)</c:val>', dotAll: true)
+                .firstMatch(inner);
+            final values = [
+              for (final v in RegExp(r'<c:v>([^<]*)</c:v>')
+                  .allMatches(val?.group(1) ?? ''))
+                double.tryParse(v.group(1)!) ?? 0,
+            ];
+            if (values.isNotEmpty) series.add(values);
+            final solid = RegExp(r'<a:solidFill>(.*?)</a:solidFill>',
+                    dotAll: true)
+                .firstMatch(inner);
+            colors.add(
+              (solid == null ? null : colorOf(solid.group(1)!)) ??
+                  const [
+                    0xFF4F81BD, 0xFFC0504D, 0xFF9BBB59, 0xFF8064A2,
+                    0xFF4BACC6, 0xFFF79646,
+                  ][colors.length % 6],
+            );
+            if (categories.isEmpty) {
+              final cat = RegExp(r'<c:cat>(.*?)</c:cat>', dotAll: true)
+                  .firstMatch(inner);
+              categories = [
+                for (final v in RegExp(r'<c:v>([^<]*)</c:v>')
+                    .allMatches(cat?.group(1) ?? ''))
+                  _xmlDecode(v.group(1)!),
+              ];
+            }
+            final tx = RegExp(r'<c:tx>(.*?)</c:tx>', dotAll: true)
+                .firstMatch(inner);
+            final name = RegExp(r'<c:v>([^<]*)</c:v>')
+                .firstMatch(tx?.group(1) ?? '')
+                ?.group(1);
+            if (name != null) {
+              blocks.add(DocxParagraph([DocxRun(_xmlDecode(name))]));
+            }
+          }
+          final titleM = RegExp(r'<c:title>(.*?)</c:title>', dotAll: true)
+              .firstMatch(refXml);
+          final chartTitle = titleM == null
+              ? null
+              : RegExp(r'<a:t>([^<]*)</a:t>')
+                    .allMatches(titleM.group(1)!)
+                    .map((t) => _xmlDecode(t.group(1)!))
+                    .join();
+          if (series.isNotEmpty && !hasFallback) {
+            final el = elementOf(
+              shape,
+              chartType: type,
+              chartSeries: series,
+              chartCategories: categories,
+              chartColors: colors,
+              chartTitle: chartTitle,
+              geoTransform: (g) => groupTransform(g, m.start),
+            );
+            if (el != null) elements.add(el);
+          }
+        } else if (refXml != null && !hasFallback) {
+          final paras = paragraphsOf(refXml, isTitle: false);
+          if (paras.isNotEmpty) {
+            blocks.addAll(paras);
+          } else {
+            // Gráfico: textos em cache (título, séries, categorias).
+            final seen = <String>{};
+            for (final v in RegExp(r'<c:v>(.*?)</c:v>', dotAll: true)
+                .allMatches(refXml)) {
+              final text = _xmlDecode(v.group(1)!).trim();
+              if (text.isNotEmpty &&
+                  double.tryParse(text.replaceAll(',', '.')) == null &&
+                  seen.add(text)) {
+                blocks.add(DocxParagraph([DocxRun(text)], listItem: true));
+              }
+            }
+          }
         }
         continue;
       }
-      final shape = m.group(1)!;
+      if (kind == 'pic') {
+        final blip =
+            RegExp(r'<a:blip[^>]*r:embed="([^"]*)"').firstMatch(shape);
+        addImage(blip?.group(1));
+        final imgPath =
+            blip == null ? null : slideTargets[blip.group(1)];
+        final f = imgPath == null ? null : files[imgPath];
+        final el = elementOf(shape, image: f, geoTransform: (g) => groupTransform(g, m.start));
+        if (el != null && f != null && f.isNotEmpty) elements.add(el);
+        continue;
+      }
       final isTitle = shape.contains('type="title"') ||
           shape.contains('type="ctrTitle"');
-      for (final p in RegExp(r'<a:p>(.*?)</a:p>', dotAll: true)
-          .allMatches(shape)) {
-        final runs = <DocxRun>[];
-        for (final r in RegExp(r'<a:r>(.*?)</a:r>', dotAll: true)
-            .allMatches(p.group(1)!)) {
-          final inner = r.group(1)!;
-          final text = RegExp(r'<a:t>(.*?)</a:t>', dotAll: true)
-              .allMatches(inner)
-              .map((t) => _xmlDecode(t.group(1)!))
-              .join();
-          if (text.isEmpty) continue;
-          runs.add(
-            DocxRun(
-              text,
-              bold: inner.contains('b="1"'),
-              italic: inner.contains('i="1"'),
-            ),
-          );
+      blocks.addAll(paragraphsOf(shape, isTitle: isTitle));
+      List<int>? shapeImage;
+      for (final blip
+          in RegExp(r'<a:blip[^>]*r:embed="([^"]*)"').allMatches(shape)) {
+        addImage(blip.group(1));
+        final imgPath = slideTargets[blip.group(1)];
+        final f = imgPath == null ? null : files[imgPath];
+        if (f != null && f.isNotEmpty) shapeImage = f;
+      }
+      final layoutShape = layoutShapeFor(shape);
+      final masterStyle =
+          isTitle ? titleStyle : (shape.contains('<p:ph') ? bodyStyle : otherStyle);
+      final shapeLst = RegExp(r'<a:lstStyle>(.*?)</a:lstStyle>', dotAll: true)
+          .firstMatch(shape)
+          ?.group(1);
+      final levelDefaults = <(int?, double?, int?)>[
+        for (var level = 0; level < 9; level++)
+          () {
+            final a = styleDefaults(shapeLst, level: level);
+            final b = styleDefaults(layoutShape, level: level);
+            final c = styleDefaults(masterStyle, level: level);
+            final d = styleDefaults(defaultTextStyle, level: level);
+            return (
+              a.$1 ?? b.$1 ?? c.$1 ?? d.$1 ?? styleRefColor(shape, 'fontRef'),
+              a.$2 ?? b.$2 ?? c.$2 ?? d.$2,
+              a.$3 ?? b.$3 ?? c.$3 ?? d.$3,
+            );
+          }(),
+      ];
+      final el = elementOf(
+        shape,
+        paras: styledParas(
+          shape,
+          isTitle: isTitle,
+          levelDefaults: levelDefaults,
+        ),
+        image: shapeImage,
+        connector: kind == 'cxnSp',
+        geoTransform: (g) => groupTransform(g, m.start),
+      );
+      if (el != null &&
+          (el.fill != null ||
+              el.paras.isNotEmpty ||
+              el.image != null ||
+              el.connector)) {
+        elements.add(el);
+      }
+    }
+    slides.add(PptxSlide(
+      blocks,
+      aspect: slideW / slideH,
+      widthPt: slideW / 12700,
+      background: bgColor,
+      backgroundImage: bgImage,
+      elements: elements,
+    ));
+  }
+  return slides;
+}
+
+
+/// Recorte aproximado das geometrias predefinidas mais comuns
+/// (triângulo, losango, setas, estrela, etc.).
+class _PptxPresetClipper extends CustomClipper<Path> {
+  const _PptxPresetClipper(this.preset);
+  final String preset;
+
+  @override
+  Path getClip(Size size) {
+    final w = size.width;
+    final h = size.height;
+    Path poly(List<(double, double)> pts) {
+      final path = Path()..moveTo(pts.first.$1 * w, pts.first.$2 * h);
+      for (final pt in pts.skip(1)) {
+        path.lineTo(pt.$1 * w, pt.$2 * h);
+      }
+      return path..close();
+    }
+
+    switch (preset) {
+      case 'triangle':
+        return poly([(0.5, 0), (1, 1), (0, 1)]);
+      case 'rtTriangle':
+        return poly([(0, 0), (1, 1), (0, 1)]);
+      case 'diamond':
+        return poly([(0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5)]);
+      case 'parallelogram':
+        return poly([(0.25, 0), (1, 0), (0.75, 1), (0, 1)]);
+      case 'trapezoid':
+        return poly([(0.2, 0), (0.8, 0), (1, 1), (0, 1)]);
+      case 'pentagon':
+      case 'homePlate':
+        return poly([(0, 0), (0.75, 0), (1, 0.5), (0.75, 1), (0, 1)]);
+      case 'hexagon':
+        return poly([
+          (0.25, 0), (0.75, 0), (1, 0.5), (0.75, 1), (0.25, 1), (0, 0.5),
+        ]);
+      case 'chevron':
+        return poly([
+          (0, 0), (0.75, 0), (1, 0.5), (0.75, 1), (0, 1), (0.25, 0.5),
+        ]);
+      case 'rightArrow':
+        return poly([
+          (0, 0.25), (0.6, 0.25), (0.6, 0), (1, 0.5), (0.6, 1),
+          (0.6, 0.75), (0, 0.75),
+        ]);
+      case 'leftArrow':
+        return poly([
+          (1, 0.25), (0.4, 0.25), (0.4, 0), (0, 0.5), (0.4, 1),
+          (0.4, 0.75), (1, 0.75),
+        ]);
+      case 'upArrow':
+        return poly([
+          (0.25, 1), (0.25, 0.4), (0, 0.4), (0.5, 0), (1, 0.4),
+          (0.75, 0.4), (0.75, 1),
+        ]);
+      case 'downArrow':
+        return poly([
+          (0.25, 0), (0.75, 0), (0.75, 0.6), (1, 0.6), (0.5, 1),
+          (0, 0.6), (0.25, 0.6),
+        ]);
+      case 'plus':
+        return poly([
+          (0.35, 0), (0.65, 0), (0.65, 0.35), (1, 0.35), (1, 0.65),
+          (0.65, 0.65), (0.65, 1), (0.35, 1), (0.35, 0.65), (0, 0.65),
+          (0, 0.35), (0.35, 0.35),
+        ]);
+      case 'star4':
+      case 'star5':
+      case 'star6':
+      case 'star8':
+        final points = preset == 'star4'
+            ? 4
+            : preset == 'star5'
+            ? 5
+            : preset == 'star6'
+            ? 6
+            : 8;
+        final path = Path();
+        for (var i = 0; i < points * 2; i++) {
+          final r = i.isEven ? 0.5 : 0.22;
+          final a = -math.pi / 2 + i * math.pi / points;
+          final x = (0.5 + r * math.cos(a)) * w;
+          final y = (0.5 + r * math.sin(a)) * h;
+          if (i == 0) {
+            path.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+          }
         }
-        if (runs.isNotEmpty) {
-          blocks.add(
-            DocxParagraph(runs, heading: isTitle ? 1 : 0, listItem: !isTitle),
+        return path..close();
+      case 'donut':
+      case 'blockArc':
+      case 'pie':
+      case 'chord':
+      case 'arc':
+      case 'moon':
+      case 'sun':
+      case 'cloud':
+      case 'heart':
+        return Path()..addOval(Rect.fromLTWH(0, 0, w, h));
+      default:
+        return Path()..addRect(Rect.fromLTWH(0, 0, w, h));
+    }
+  }
+
+  @override
+  bool shouldReclip(_PptxPresetClipper old) => preset != old.preset;
+}
+
+class _PptxLinePainter extends CustomPainter {
+  const _PptxLinePainter({
+    required this.color,
+    required this.flipH,
+    required this.flipV,
+    this.arrowHead = false,
+    this.arrowTail = false,
+  });
+  final Color color;
+  final bool flipH;
+  final bool flipV;
+  final bool arrowHead;
+  final bool arrowTail;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.5;
+    final start = Offset(flipH ? size.width : 0, flipV ? size.height : 0);
+    final end = Offset(flipH ? 0 : size.width, flipV ? 0 : size.height);
+    canvas.drawLine(start, end, paint);
+    void arrow(Offset tip, Offset from) {
+      final dir = (tip - from);
+      final len = dir.distance;
+      if (len == 0) return;
+      final unit = dir / len;
+      final normal = Offset(-unit.dy, unit.dx);
+      final base = tip - unit * 10;
+      final path = Path()
+        ..moveTo(tip.dx, tip.dy)
+        ..lineTo(base.dx + normal.dx * 4, base.dy + normal.dy * 4)
+        ..lineTo(base.dx - normal.dx * 4, base.dy - normal.dy * 4)
+        ..close();
+      canvas.drawPath(path, Paint()..color = color);
+    }
+
+    if (arrowTail) arrow(end, start);
+    if (arrowHead) arrow(start, end);
+  }
+
+  @override
+  bool shouldRepaint(_PptxLinePainter old) =>
+      color != old.color ||
+      flipH != old.flipH ||
+      flipV != old.flipV ||
+      arrowHead != old.arrowHead ||
+      arrowTail != old.arrowTail;
+}
+
+/// Desenha a geometria personalizada (custGeom) da forma.
+class _PptxCustomPathPainter extends CustomPainter {
+  const _PptxCustomPathPainter({
+    required this.commands,
+    required this.fill,
+    required this.line,
+    required this.lineWidth,
+  });
+  final List<(String, List<double>)> commands;
+  final Color? fill;
+  final Color? line;
+  final double lineWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path();
+    Offset pt(List<double> pts, int i) =>
+        Offset(pts[i] * size.width, pts[i + 1] * size.height);
+    for (final (kind, pts) in commands) {
+      switch (kind) {
+        case 'moveTo':
+          if (pts.length >= 2) {
+            final o = pt(pts, 0);
+            path.moveTo(o.dx, o.dy);
+          }
+        case 'lnTo':
+          if (pts.length >= 2) {
+            final o = pt(pts, 0);
+            path.lineTo(o.dx, o.dy);
+          }
+        case 'quadBezTo':
+          if (pts.length >= 4) {
+            final c = pt(pts, 0);
+            final o = pt(pts, 2);
+            path.quadraticBezierTo(c.dx, c.dy, o.dx, o.dy);
+          }
+        case 'cubicBezTo':
+          if (pts.length >= 6) {
+            final c1 = pt(pts, 0);
+            final c2 = pt(pts, 2);
+            final o = pt(pts, 4);
+            path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, o.dx, o.dy);
+          }
+        case 'close':
+          path.close();
+      }
+    }
+    if (fill != null) {
+      canvas.drawPath(path, Paint()..color = fill!);
+    }
+    if (line != null) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = line!
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = lineWidth,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PptxCustomPathPainter old) =>
+      commands != old.commands || fill != old.fill || line != old.line;
+}
+
+/// Gráfico (barras, linha, área, pizza) dos dados em cache.
+class _PptxChartPainter extends CustomPainter {
+  const _PptxChartPainter({
+    required this.type,
+    required this.series,
+    required this.categories,
+    required this.colors,
+    required this.title,
+    required this.dark,
+  });
+  final String type;
+  final List<List<double>> series;
+  final List<String> categories;
+  final List<Color> colors;
+  final String? title;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (series.isEmpty) return;
+    final fg = dark ? Colors.white70 : Colors.black54;
+    var top = 8.0;
+    if (title != null && title!.isNotEmpty) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: title,
+          style: TextStyle(
+            color: dark ? Colors.white : Colors.black,
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: size.width - 16);
+      tp.paint(canvas, Offset((size.width - tp.width) / 2, 4));
+      top = tp.height + 12;
+    }
+    final plot = Rect.fromLTRB(36, top, size.width - 12, size.height - 28);
+    if (plot.width <= 0 || plot.height <= 0) return;
+    Color colorAt(int i) =>
+        colors.isEmpty ? Colors.blue : colors[i % colors.length];
+
+    if (type == 'pie') {
+      final values = series.first;
+      final total = values.fold(0.0, (a, b) => a + b.abs());
+      if (total == 0) return;
+      final rect = Rect.fromCenter(
+        center: plot.center,
+        width: plot.shortestSide,
+        height: plot.shortestSide,
+      );
+      var start = -math.pi / 2;
+      for (var i = 0; i < values.length; i++) {
+        final sweep = values[i].abs() / total * 2 * math.pi;
+        canvas.drawArc(
+          rect,
+          start,
+          sweep,
+          true,
+          Paint()..color = colorAt(i),
+        );
+        start += sweep;
+      }
+      return;
+    }
+
+    final maxV = series
+        .expand((s) => s)
+        .fold(0.0, (a, b) => b.abs() > a ? b.abs() : a);
+    if (maxV == 0) return;
+    // Eixos e grade.
+    final axis = Paint()
+      ..color = fg
+      ..strokeWidth = 1;
+    canvas.drawLine(plot.bottomLeft, plot.bottomRight, axis);
+    canvas.drawLine(plot.bottomLeft, plot.topLeft, axis);
+    for (var i = 1; i <= 4; i++) {
+      final y = plot.bottom - plot.height * i / 4;
+      canvas.drawLine(
+        Offset(plot.left, y),
+        Offset(plot.right, y),
+        Paint()..color = fg.withValues(alpha: 0.25),
+      );
+    }
+    final count = series.map((s) => s.length).reduce(math.max);
+    if (type == 'bar') {
+      final groupW = plot.width / count;
+      final barW = groupW * 0.7 / series.length;
+      for (var si = 0; si < series.length; si++) {
+        for (var i = 0; i < series[si].length; i++) {
+          final h = series[si][i].abs() / maxV * plot.height;
+          canvas.drawRect(
+            Rect.fromLTWH(
+              plot.left + i * groupW + groupW * 0.15 + si * barW,
+              plot.bottom - h,
+              barW * 0.9,
+              h,
+            ),
+            Paint()..color = colorAt(si),
           );
         }
       }
+    } else {
+      for (var si = 0; si < series.length; si++) {
+        final path = Path();
+        for (var i = 0; i < series[si].length; i++) {
+          final x = count == 1
+              ? plot.center.dx
+              : plot.left + plot.width * i / (count - 1);
+          final y = plot.bottom - series[si][i].abs() / maxV * plot.height;
+          if (i == 0) {
+            path.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+          }
+        }
+        if (type == 'area') {
+          final fill = Path.from(path)
+            ..lineTo(plot.right, plot.bottom)
+            ..lineTo(plot.left, plot.bottom)
+            ..close();
+          canvas.drawPath(
+            fill,
+            Paint()..color = colorAt(si).withValues(alpha: 0.35),
+          );
+        }
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = colorAt(si)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
     }
-    slides.add(PptxSlide(blocks));
+    // Categorias.
+    for (var i = 0; i < categories.length && i < count; i++) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: categories[i],
+          style: TextStyle(color: fg, fontSize: 10),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: plot.width / count);
+      final cx = type == 'bar'
+          ? plot.left + plot.width * (i + 0.5) / count
+          : (count == 1
+                ? plot.center.dx
+                : plot.left + plot.width * i / (count - 1));
+      tp.paint(canvas, Offset(cx - tp.width / 2, plot.bottom + 4));
+    }
   }
-  return slides;
+
+  @override
+  bool shouldRepaint(_PptxChartPainter old) =>
+      type != old.type || series != old.series || title != old.title;
 }
 
 class PptxFileViewer extends StatefulWidget {
@@ -3889,6 +5485,338 @@ class _PptxFileViewerState extends State<PptxFileViewer>
   void dispose() {
     disposeSearch();
     super.dispose();
+  }
+
+  /// Slide desenhado: fundo, cores, formas e imagens nas
+  /// posições do arquivo, escalado para a largura da tela.
+  Widget _pptxCanvas(PptxSlide slide) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Cabe inteiro na área disponível, centralizado: usa a
+        // menor escala entre largura e altura, sem overflow.
+        final width = constraints.maxHeight.isFinite
+            ? (constraints.maxWidth <
+                      constraints.maxHeight * slide.aspect
+                  ? constraints.maxWidth
+                  : constraints.maxHeight * slide.aspect)
+            : constraints.maxWidth;
+        final height = width / slide.aspect;
+        final scale = width / slide.widthPt;
+        Color? col(int? argb) => argb == null ? null : Color(argb);
+        Widget elementWidget(PptxElement el) {
+          final fill = col(el.fill);
+          final bg = col(slide.background) ?? Colors.white;
+          final effective = (fill != null && fill.a > 0.5) ? fill : bg;
+          final darkFill = effective.computeLuminance() < 0.45;
+          Widget content;
+          if (el.connector) {
+            content = CustomPaint(
+              painter: _PptxLinePainter(
+                color: col(el.line) ?? col(el.fill) ??
+                    (darkFill ? Colors.white70 : Colors.black54),
+                flipH: el.flipH,
+                flipV: el.flipV,
+                arrowHead: el.arrowHead,
+                arrowTail: el.arrowTail,
+              ),
+            );
+          } else if (el.image != null) {
+            final (cl, ct, cr, cb) = el.crop;
+            content = (cl + ct + cr + cb) == 0
+                ? Image.memory(
+                    Uint8List.fromList(el.image!),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  )
+                : ClipRect(
+                    child: OverflowBox(
+                      maxWidth: double.infinity,
+                      maxHeight: double.infinity,
+                      alignment: Alignment(
+                        -1 + 2 * cl / (1 - cl - cr).clamp(0.01, 1),
+                        -1 + 2 * ct / (1 - ct - cb).clamp(0.01, 1),
+                      ),
+                      child: SizedBox(
+                        width: el.w * width / (1 - cl - cr).clamp(0.01, 1),
+                        height: el.h * height / (1 - ct - cb).clamp(0.01, 1),
+                        child: Image.memory(
+                          Uint8List.fromList(el.image!),
+                          fit: BoxFit.fill,
+                          errorBuilder: (_, _, _) =>
+                              const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  );
+          } else if (el.chartType != null) {
+            content = CustomPaint(
+              painter: _PptxChartPainter(
+                type: el.chartType!,
+                series: el.chartSeries,
+                categories: el.chartCategories,
+                colors: [for (final c in el.chartColors) Color(c)],
+                title: el.chartTitle,
+                dark: darkFill,
+              ),
+            );
+          } else if (el.table != null) {
+            content = Table(
+              border: TableBorder.all(color: Colors.black26),
+              children: [
+                for (var ri = 0; ri < el.table!.length; ri++)
+                  TableRow(
+                    children: [
+                      for (var ci = 0; ci < el.table![ri].length; ci++)
+                        Container(
+                          color: col(
+                            (el.tableFills != null &&
+                                    ri < el.tableFills!.length &&
+                                    ci < el.tableFills![ri].length)
+                                ? el.tableFills![ri][ci]
+                                : null,
+                          ),
+                          child: Padding(
+                          padding: EdgeInsets.all(4 * scale),
+                          child: Text(
+                            el.table![ri][ci],
+                            style: TextStyle(
+                              fontSize: 14 * scale,
+                              color: darkFill ? Colors.white : Colors.black,
+                            ),
+                          ),
+                        ),
+                        ),
+                    ],
+                  ),
+              ],
+            );
+          } else {
+            content = Padding(
+              padding: EdgeInsets.fromLTRB(
+                el.insetsPt.$1 * scale,
+                el.insetsPt.$2 * scale,
+                el.insetsPt.$3 * scale,
+                el.insetsPt.$4 * scale,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: el.anchorMiddle
+                    ? Alignment.centerLeft
+                    : el.anchorBottom
+                    ? Alignment.bottomLeft
+                    : Alignment.topLeft,
+                child: SizedBox(
+                  width: el.w * width -
+                      (el.insetsPt.$1 + el.insetsPt.$3) * scale,
+                  child: Column(
+                mainAxisAlignment: el.anchorMiddle
+                    ? MainAxisAlignment.center
+                    : el.anchorBottom
+                    ? MainAxisAlignment.end
+                    : MainAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final para in el.paras)
+                    Padding(
+                      padding: EdgeInsets.only(
+                        left: para.level * 18 * scale,
+                        top: para.spaceBeforePt * scale,
+                        bottom: (2 + para.spaceAfterPt) * scale,
+                      ),
+                      child: RichText(
+                        textAlign: para.align == 1
+                            ? TextAlign.center
+                            : para.align == 2
+                            ? TextAlign.right
+                            : para.align == 3
+                            ? TextAlign.justify
+                            : TextAlign.left,
+                        text: TextSpan(
+                          children: [
+                            if (para.bullet)
+                              TextSpan(
+                                text: '${para.bulletChar}  ',
+                                style: TextStyle(
+                                  fontSize:
+                                      (para.runs.firstOrNull?.sizePt ?? 18) *
+                                      scale,
+                                  color: col(para.bulletColor) ??
+                                      (darkFill
+                                          ? Colors.white
+                                          : Colors.black),
+                                ),
+                              ),
+                            for (final run in para.runs)
+                              TextSpan(
+                                text: run.text,
+                                style: TextStyle(
+                                  fontSize: run.sizePt *
+                                      scale *
+                                      el.fontScale *
+                                      (run.baseline == 0 ? 1 : 0.75),
+                                  letterSpacing:
+                                      run.letterSpacingPt * scale,
+                                  height: para.lineSpacing,
+                                  fontWeight: run.bold
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                  fontStyle: run.italic
+                                      ? FontStyle.italic
+                                      : FontStyle.normal,
+                                  decoration: TextDecoration.combine([
+                                    if (run.underline)
+                                      TextDecoration.underline,
+                                    if (run.strike)
+                                      TextDecoration.lineThrough,
+                                  ]),
+                                  color:
+                                      col(run.color) ??
+                                      (darkFill
+                                          ? Colors.white
+                                          : Colors.black),
+                                  backgroundColor:
+                                      query.isNotEmpty &&
+                                          run.text.toLowerCase().contains(
+                                            query.toLowerCase(),
+                                          )
+                                      ? Colors.yellow.withValues(alpha: 0.6)
+                                      : null,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+                  ),
+                ),
+              ),
+            );
+          }
+          Widget box = Container(
+            decoration: BoxDecoration(
+              color: el.image == null &&
+                      el.gradient.length < 2 &&
+                      el.customPath.isEmpty
+                  ? fill
+                  : null,
+              gradient: el.gradient.length >= 2
+                  ? LinearGradient(
+                      colors: [for (final c in el.gradient) Color(c)],
+                      begin: Alignment(
+                        -math.cos(el.gradientAngle * math.pi / 180),
+                        -math.sin(el.gradientAngle * math.pi / 180),
+                      ),
+                      end: Alignment(
+                        math.cos(el.gradientAngle * math.pi / 180),
+                        math.sin(el.gradientAngle * math.pi / 180),
+                      ),
+                    )
+                  : null,
+              shape: el.ellipse ? BoxShape.circle : BoxShape.rectangle,
+              borderRadius: el.ellipse
+                  ? null
+                  : BorderRadius.circular(el.rounded ? 12 * scale : 0),
+              border: el.line == null || el.connector
+                  ? null
+                  : Border.all(
+                      color: col(el.line)!,
+                      width: (el.lineWidthPt * scale).clamp(0.5, 12),
+                    ),
+              boxShadow: el.shadow
+                  ? const [
+                      BoxShadow(
+                        color: Colors.black38,
+                        blurRadius: 6,
+                        offset: Offset(3, 3),
+                      ),
+                    ]
+                  : null,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: el.customPath.isNotEmpty
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CustomPaint(
+                        painter: _PptxCustomPathPainter(
+                          commands: el.customPath,
+                          fill: el.gradient.length >= 2
+                              ? null
+                              : fill,
+                          line: col(el.line),
+                          lineWidth: (el.lineWidthPt * scale)
+                              .clamp(0.5, 12),
+                        ),
+                      ),
+                      el.verticalText
+                          ? RotatedBox(quarterTurns: 1, child: content)
+                          : content,
+                    ],
+                  )
+                : el.verticalText
+                ? RotatedBox(quarterTurns: 1, child: content)
+                : content,
+          );
+          if (!el.ellipse && el.preset != 'rect' && !el.rounded) {
+            box = ClipPath(
+              clipper: _PptxPresetClipper(el.preset),
+              child: box,
+            );
+          }
+          if (el.rotation != 0 || el.flipH || el.flipV) {
+            box = Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..rotateZ(el.rotation * math.pi / 180)
+                ..scaleByDouble(
+                  el.flipH ? -1.0 : 1.0,
+                  el.flipV ? -1.0 : 1.0,
+                  1,
+                  1,
+                ),
+              child: box,
+            );
+          }
+          return Positioned(
+            left: el.x * width,
+            top: el.y * height,
+            width: el.w * width,
+            height: el.h * height,
+            child: box,
+          );
+        }
+
+        return Center(
+          child: InteractiveViewer(
+            maxScale: 4,
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: ClipRect(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: slide.backgroundImage != null
+                          ? Image.memory(
+                              Uint8List.fromList(slide.backgroundImage!),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) =>
+                                  const SizedBox.shrink(),
+                            )
+                          : ColoredBox(
+                              color: col(slide.background) ?? Colors.white,
+                            ),
+                    ),
+                    for (final el in slide.elements) elementWidget(el),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -3937,7 +5865,29 @@ class _PptxFileViewerState extends State<PptxFileViewer>
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
               ),
-            DocxTable() => const SizedBox.shrink(),
+            DocxTable(:final rows) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Table(
+                  border: TableBorder.all(color: scheme.outlineVariant),
+                  children: [
+                    for (final row in rows)
+                      TableRow(
+                        children: [
+                          for (final cell in row)
+                            Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: highlightedLine(
+                                cell,
+                                query,
+                                null,
+                                theme.bodyMedium!,
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
             DocxParagraph(:final runs, :final heading, :final listItem) =>
               Padding(
                 padding: EdgeInsets.only(
@@ -3995,19 +5945,23 @@ class _PptxFileViewerState extends State<PptxFileViewer>
                     },
                     child: Container(
                       margin: const EdgeInsets.all(16),
-                      padding: const EdgeInsets.all(20),
+                      padding: slide.elements.isEmpty
+                          ? const EdgeInsets.all(20)
+                          : EdgeInsets.zero,
                       decoration: BoxDecoration(
                         color: scheme.surfaceContainerLowest,
                         border: Border.all(color: scheme.outlineVariant),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: SelectionArea(
-                        child: ListView.builder(
-                          key: ValueKey(_slide),
-                          itemCount: slide.blocks.length,
-                          itemBuilder: (_, i) => blockWidget(i),
-                        ),
-                      ),
+                      child: slide.elements.isEmpty
+                          ? SelectionArea(
+                              child: ListView.builder(
+                                key: ValueKey(_slide),
+                                itemCount: slide.blocks.length,
+                                itemBuilder: (_, i) => blockWidget(i),
+                              ),
+                            )
+                          : _pptxCanvas(slide),
                     ),
                   ),
                 ),

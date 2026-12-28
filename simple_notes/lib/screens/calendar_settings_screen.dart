@@ -90,8 +90,8 @@ class _CalendarSettingsScreenState
   }
 
   String _permissionLabel(bool? enabled) => switch (enabled) {
-    true => 'Ativadas',
-    false => 'Desativadas',
+    true => tr('Ativadas'),
+    false => tr('Desativadas'),
     null => tr('Indisponível nesta plataforma'),
   };
 
@@ -163,8 +163,8 @@ class _CalendarSettingsScreenState
             leading: const Icon(Icons.sync),
             title: Text(tr('Reagendar lembretes')),
             subtitle: Text(
-              '${scheduler.pendingCount} alarmes agendados '
-              '(limite ${NotificationScheduler.maxScheduledNotifications})',
+              '${scheduler.pendingCount} ${tr('alarmes agendados')} '
+              '(${tr('limite')} ${NotificationScheduler.maxScheduledNotifications})',
             ),
             onTap: _busy ? null : _reschedule,
           ),

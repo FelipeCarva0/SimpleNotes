@@ -8,8 +8,6 @@ enum AttachmentAction {
   /// Gravação de vídeo única pela câmera.
   video,
   audioRecord,
-  /// Áudio existente no dispositivo, seleção múltipla.
-  audioFile,
   /// Documento, seleção múltipla.
   document,
   createDocument,
@@ -36,8 +34,6 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
                 tr('Galeria (fotos e vídeos)'), AttachmentAction.gallery),
             _tile(context, Icons.mic_none, tr('Gravar áudio'),
                 AttachmentAction.audioRecord),
-            _tile(context, Icons.audiotrack_outlined,
-                tr('Áudio do dispositivo'), AttachmentAction.audioFile),
             _tile(context, Icons.insert_drive_file_outlined,
                 tr('Documentos'), AttachmentAction.document),
             _tile(context, Icons.note_add_outlined, tr('Criar documento'),
@@ -60,13 +56,13 @@ Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext context) {
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
-                        children: tiles.sublist(0, 5),
+                        children: tiles.sublist(0, 4),
                       ),
                     ),
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
-                        children: tiles.sublist(5),
+                        children: tiles.sublist(4),
                       ),
                     ),
                   ],

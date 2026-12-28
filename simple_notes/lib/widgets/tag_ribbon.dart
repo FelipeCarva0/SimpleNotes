@@ -14,11 +14,20 @@ class TagRibbon extends StatelessWidget {
 
   const TagRibbon({super.key, required this.date, this.tag});
 
-  /// Altura da faixa com a fonte em 100%. A altura real acompanha o
-  /// `textScaler` (tamanho da fonte das configurações): com altura
-  /// fixa, nome da tag + data passavam da faixa com a fonte maior e
-  /// davam "overflowed by X pixels".
-  static const double baseHeight = 30;
+  /// Espessura padronizada da faixa: 3 px menor que o balão
+  /// mínimo. O balão mínimo é o de texto de uma linha —
+  /// preenchimento vertical de 8 + 8 e uma linha de texto de
+  /// 20 px na fonte em 100% (a linha acompanha o `textScaler`,
+  /// o preenchimento não). Toda tag tem esta altura, com ou sem
+  /// tag, em qualquer tamanho de fonte.
+  static double heightForScale(double scale) => 13 + 20 * scale;
+
+  /// Recuo da ponta direita da faixa: sem ele, o canto quadrado
+  /// da faixa vazava à direita do balão, aparecendo nas curvas
+  /// dos cantos arredondados dele. Com o recuo, a ponta termina
+  /// escondida atrás do balão (que tem no mínimo ~42 px de
+  /// largura, bem mais que o recuo).
+  static const double rightInset = 12;
 
   /// Linha reservada do título quando não há tag (11 × 1.1), para a
   /// data ficar na mesma posição com e sem tag.
@@ -29,10 +38,9 @@ class TagRibbon extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final tag = this.tag;
     final color = tag != null ? tagColorFromHex(tag.cor) : null;
-    // Só cresce: com a fonte menor que 100% a faixa continua como
-    // sempre foi; o teto evita exagero fora da faixa das
-    // configurações (0.85–1.5).
-    final fontScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+    // Acompanha a fonte das configurações (0.85–1.5); o teto
+    // evita exagero fora dessa faixa.
+    final fontScale = MediaQuery.textScalerOf(context).scale(1).clamp(0.5, 2.5);
 
     final baseText = color == null
         ? scheme.onSurfaceVariant
@@ -49,10 +57,9 @@ class TagRibbon extends StatelessWidget {
             constraints.maxWidth * (0.25 * fontScale).clamp(0.25, 0.6);
 
         return Container(
-          // Altura mínima, não fixa: acima do teto do clamp o
-          // conteúdo cresce em vez de estourar a faixa.
-          constraints: BoxConstraints(minHeight: baseHeight * fontScale),
+          height: heightForScale(fontScale),
           width: double.infinity,
+          margin: const EdgeInsets.only(right: rightInset),
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.only(left: 8),
           decoration: color == null

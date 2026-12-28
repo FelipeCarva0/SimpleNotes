@@ -169,6 +169,7 @@ const _en = <String, String>{
   'Ainda não há notas': 'No notes yet',
   'Ajustar filtros': 'Adjust filters',
   'Alarmes exatos': 'Exact alarms',
+  'alarmes agendados': 'alarms scheduled',
   'Alterações não salvas': 'Unsaved changes',
   'Anexar': 'Attach',
   'Anotação movida': 'Entry moved',
@@ -237,6 +238,8 @@ const _en = <String, String>{
   'A escrita direta só existe salvando no dispositivo.':
       'Direct writing only exists when saving to the device.',
   'Já há um backup em andamento.': 'A backup is already in progress.',
+  'Já há um envio de documento em andamento. Aguarde terminar.': 'A document send is already in progress. Wait for it to finish.',
+  'Importação em andamento. Aguarde terminar.': 'Import in progress. Wait for it to finish.',
   'Compartilhamento cancelado. O backup não foi enviado.':
       'Sharing cancelled. The backup was not sent.',
   'Salvando backup...': 'Saving backup...',
@@ -271,6 +274,7 @@ const _en = <String, String>{
   'Definir senha': 'Set password',
   'Definir tag': 'Set tag',
   'Desativar': 'Disable',
+  'Desativadas': 'Disabled',
   'Desativar biometria?': 'Disable biometrics?',
   'Desbloquear': 'Unlock',
   'Desbloquear com biometria': 'Unlock with biometrics',
@@ -341,6 +345,9 @@ const _en = <String, String>{
   'Gerenciar tags': 'Manage tags',
   'Grade': 'Grid',
   'Gravando áudio': 'Recording audio',
+  'Gravação pausada': 'Recording paused',
+  'Pausar gravação': 'Pause recording',
+  'Retomar gravação': 'Resume recording',
   'Horário': 'Time',
   'Horário padrão': 'Default time',
   'Há uma edição não salva deste arquivo. O arquivo original ':
@@ -360,6 +367,7 @@ const _en = <String, String>{
   'Limpar': 'Clear',
   'Limpar busca': 'Clear search',
   'Limpar datas': 'Clear dates',
+  'limite': 'limit',
   'Limpar filtros': 'Clear filters',
   'Lista': 'List',
   'Manter data original': 'Keep original date',
@@ -425,8 +433,8 @@ const _en = <String, String>{
       'Reminders are scheduled for the next 90 days. Open the ',
   'Os nomes e textos ficarão sem criptografia na ':
       'Names and texts will be unencrypted in the ',
-  'Os textos e nomes dos arquivos serão enviados para outro ':
-      'Texts and file names will be sent to another ',
+  'Os textos e nomes dos arquivos serão enviados para outro aplicativo, fora da criptografia desta nota.':
+      'Texts and file names will be sent to another app, outside this note’s encryption.',
   'P/ frente': 'To front',
   'P/ trás': 'To back',
   'Padrão': 'Standard',
@@ -680,7 +688,6 @@ const _en = <String, String>{
   'suas notas não são apagadas': 'your notes are not deleted',
   'válidos; removida(s).': 'valid; removed.',
   'Áudio': 'Audio',
-  'Áudio do dispositivo': 'Device audio',
   'Nota': 'Note',
   'Foto': 'Photo',
   'Arquivo': 'File',
@@ -942,6 +949,7 @@ const _en = <String, String>{
   'Reagendar os lembretes depois que o aparelho reinicia.': 'Reschedule reminders after the device restarts.',
   'Vibrar quando um lembrete chega.': 'Vibrate when a reminder arrives.',
   'Ativa': 'On',
+  'Ativadas': 'Enabled',
   'Negada': 'Denied',
   'Não se aplica neste aparelho': 'Not applicable on this device',
   'Não foi possível verificar': 'Could not check',

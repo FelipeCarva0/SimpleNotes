@@ -271,6 +271,15 @@ class LandscapeFieldPair extends StatelessWidget {
   }
 }
 
+/// Formato do balão dos diálogos com cabeçalho: pontas quadradas
+/// em cima (o cabeçalho é uma faixa reta) e arredondado embaixo.
+/// O recorte do conteúdo rolado segue este formato — com o raio
+/// nos quatro cantos, o recorte arredondava o topo e mudava o
+/// estilo do balão.
+const standardDialogShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
+);
+
 /// Formulário de diálogo padronizado: mesmo cabeçalho nas duas
 /// orientações (ícone no quadradinho, título e Cancelar/confirmar
 /// no topo). Na horizontal vira tela cheia com o conteúdo rolável
@@ -297,7 +306,16 @@ class LandscapeFormDialog extends StatelessWidget {
     final isLandscape = size.width > size.height && size.width >= 560;
     if (!isLandscape) {
       return AlertDialog(
-        scrollable: true,
+        // Sem `scrollable: true`: ele envolve título + conteúdo
+        // na mesma rolagem e o cabeçalho (título, Cancelar,
+        // Salvar) some ao rolar. Aqui só o conteúdo rola, numa
+        // rolagem própria abaixo do cabeçalho estático.
+        // Recorta o conteúdo rolado no formato arredondado do
+        // diálogo: sem o recorte, campo rolado até a borda de
+        // baixo vazava para fora do balão (rótulo e corpo do
+        // campo aparecendo abaixo dele, com o teclado aberto).
+        clipBehavior: Clip.antiAlias,
+        shape: standardDialogShape,
         titlePadding: EdgeInsets.zero,
         contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         title: landscapeFormAppBar(
@@ -306,7 +324,7 @@ class LandscapeFormDialog extends StatelessWidget {
           icon: icon,
           actions: actions,
         ),
-        content: content,
+        content: SingleChildScrollView(child: content),
       );
     }
     return Dialog.fullscreen(
@@ -357,7 +375,12 @@ class StandardDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      scrollable: true,
+      // Título e botões estáticos; só o conteúdo rola (ver o
+      // formulário acima).
+      // Mesmo recorte do formulário: conteúdo rolado não vaza
+      // para fora do formato arredondado do diálogo.
+      clipBehavior: Clip.antiAlias,
+      shape: standardDialogShape,
       titlePadding: EdgeInsets.zero,
       contentPadding: contentPadding,
       title: landscapeFormAppBar(
@@ -366,7 +389,9 @@ class StandardDialog extends StatelessWidget {
         icon: icon,
         actions: const [],
       ),
-      content: content,
+      content: content == null
+          ? null
+          : SingleChildScrollView(child: content),
       actions: actions,
     );
   }

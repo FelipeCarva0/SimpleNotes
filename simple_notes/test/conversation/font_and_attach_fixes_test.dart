@@ -174,7 +174,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(
           tester.getSize(find.byType(TagRibbon)).height,
-          TagRibbon.baseHeight * scale,
+          TagRibbon.heightForScale(scale),
         );
       });
 
@@ -186,7 +186,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(
           tester.getSize(find.byType(TagRibbon)).height,
-          TagRibbon.baseHeight * scale,
+          TagRibbon.heightForScale(scale),
         );
       });
     }

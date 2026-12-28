@@ -70,6 +70,40 @@ void main() {
     expect(find.textContaining('Importando'), findsNothing);
   });
 
+  testWidgets('pílula fica na parte superior, no padrão dos avisos',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: BackgroundLoadingOverlay(child: Scaffold(body: SizedBox())),
+      ),
+    );
+    final task =
+        BackgroundLoading.begin('Carregando dados...', showImmediately: true);
+    await tester.pump();
+    final rect = tester.getRect(find.textContaining('Carregando dados'));
+    // Vertical: topo da tela, abaixo da barra do app (64), não embaixo.
+    expect(rect.top, greaterThanOrEqualTo(64));
+    expect(rect.center.dy, lessThan(200));
+    task.end();
+    await tester.pump();
+
+    // Horizontal: centrada na metade direita, como o aviso.
+    tester.view.physicalSize = const Size(800, 360);
+    final task2 =
+        BackgroundLoading.begin('Carregando dados...', showImmediately: true);
+    await tester.pump();
+    final rect2 = tester.getRect(find.textContaining('Carregando dados'));
+    expect(rect2.center.dx, greaterThan(500));
+    expect(rect2.center.dx, lessThan(700));
+    expect(rect2.center.dy, lessThan(120));
+    task2.end();
+    await tester.pump();
+  });
+
   test('aninhada não aparece nem reinicia o progresso da externa',
       () async {
     final outer = BackgroundLoading.begin('Enviando arquivos...', total: 600);
