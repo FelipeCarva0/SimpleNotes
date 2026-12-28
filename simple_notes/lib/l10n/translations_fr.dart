@@ -12,7 +12,6 @@ const frTranslations = <String, String>{
   'Ela será gravada direto no destino que você escolher, sem arquivo temporário.': 'Elle sera écrite directement dans la destination choisie, sans fichier temporaire.',
   'Esta nota tem um backup em partes com': 'Cette note a une sauvegarde en parties avec',
   'Este lote já tem': 'Ce lot a déjà',
-  'Gravar direto no destino': 'Écrire directement dans la destination',
   'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui: o lote continua de onde parou.': 'Déplacez ou partagez cette partie et supprimez la copie sur cet appareil, s’il y en a une, pour libérer de l’espace avant la suivante. Les parties déjà générées ne sont pas perdues si vous arrêtez ici : le lot continue où il s’est arrêté.',
   'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido gravado direto no destino; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Se parar ou fechar o aplicativo, o lote continua de onde parou. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'l’espace qu’Android libère pour l’application maintenant, avec une marge. Chaque partie est un ZIP de sauvegarde valide écrit directement dans la destination ; entre les parties, vous pouvez déplacer ou partager la partie générée et libérer de l’espace avant la suivante. Si vous arrêtez ou fermez l’application, le lot continue où il s’est arrêté. Pour restaurer, choisissez les parties une par une, dans n’importe quel ordre : elles recomposent la même note, sans doublons.',
   'aproximadamente': 'environ',
@@ -82,11 +81,26 @@ const frTranslations = <String, String>{
   'Guarde o backup em um local seguro.':
       'Conservez la sauvegarde dans un endroit sûr.',
   'Backup cancelado.': 'Sauvegarde annulée.',
+  'Backup protegido': 'Sauvegarde protégée',
+  'Só os textos desta nota protegida são criptografados; mídia, tags, marcações e título vão em claro dentro do arquivo ZIP. ':
+      'Seuls les textes de cette note protégée sont chiffrés ; médias, étiquettes, marqueurs et titre vont en clair dans le fichier ZIP. ',
+  'Decifrando mídia antiga da nota protegida...':
+      'Déchiffrement des anciens médias de la note protégée...',
+  'Decifrando mídia do backup protegido...':
+      'Déchiffrement des médias de la sauvegarde protégée...',
+  'Senha incorreta para este backup protegido. Nada foi extraído.':
+      'Mot de passe incorrect pour cette sauvegarde protégée. Rien n\'a été extrait.',
+  'Este backup protegido está incompleto e não pode ser restaurado.':
+      'Cette sauvegarde protégée est incomplète et ne peut pas être restaurée.',
   'Restauração cancelada.': 'Restauration annulée.',
   'Backup criado.': 'Sauvegarde créée.',
   'Backup salvo no dispositivo.': 'Sauvegarde enregistrée sur l\'appareil.',
   'Gravando direto no destino, sem arquivo temporário.':
       'Écriture directe vers la destination, sans fichier temporaire.',
+  'Se escolher um arquivo existente, ele será substituído.':
+      'Si vous choisissez un fichier existant, il sera remplacé.',
+  'O destino recusou a gravação direta; gerando arquivo temporário para salvar.':
+      'La destination a refusé l\'écriture directe ; génération d\'un fichier temporaire pour enregistrer.',
   'Backup grande demais para compartilhar':
       'Sauvegarde trop volumineuse pour être partagée',
   'A geração do backup foi interrompida.':
@@ -542,7 +556,7 @@ const frTranslations = <String, String>{
   'opções desta tela voltam ao padrão de instalação nova. ': 'options de cet écran reviennent aux valeurs d’une nouvelle installation. ',
   'poderia truncar o conteúdo).': 'pourrait tronquer le contenu).',
   'recuperação.': 'récupération.',
-  'seus metadados serão cifrados. Guarde a senha: não há ': 'ses métadonnées seront chiffrées. Gardez le mot de passe : il n’y a pas de ',
+  'só seus textos serão cifrados; mídia, tags e marcações ficam em claro. Guarde a senha: não há ': 'seuls ses textes seront chiffrés ; médias, étiquettes et marqueurs restent en clair. Gardez le mot de passe : il n’y a pas de ',
   'suas notas não são apagadas': 'vos notes ne sont pas supprimées',
   'válidos; removida(s).': 'valides ; supprimée(s).',
   'Áudio': 'Audio',

@@ -15,7 +15,8 @@ import 'package:simple_notes/services/backup_service.dart';
 import 'package:simple_notes/storage/media_storage.dart';
 
 /// Preflight instantâneo + lote direto retomável: a decisão
-/// temporário/direto/partes sai dos tamanhos do banco e dos
+/// direto/partes (salvar) e temporário/partes (compartilhar)
+/// sai dos tamanhos do banco e dos
 /// números do Android, sem gravar mídia; o estado do lote
 /// persiste e a retomada não refaz parte concluída; parte
 /// interrompida no meio retoma nela.
@@ -23,7 +24,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('decideBackupPath', () {
-    test('salvando, dobro cabendo na cota é temporário', () {
+    test('salvando, cabendo uma vez já é direto (sem dobro)', () {
       expect(
         decideBackupPath(
           estimatedBytes: 100,
@@ -31,7 +32,17 @@ void main() {
           allocatableBytes: 250,
           saveToDevice: true,
         ),
-        BackupPath.temporary,
+        BackupPath.direct,
+      );
+      // Nem o dobro caberia: direto mesmo assim, uma escrita só.
+      expect(
+        decideBackupPath(
+          estimatedBytes: 100,
+          freeBytes: 150,
+          allocatableBytes: 150,
+          saveToDevice: true,
+        ),
+        BackupPath.direct,
       );
     });
 
@@ -80,13 +91,22 @@ void main() {
       );
     });
 
-    test('sem números do sistema mantém o caminho antigo', () {
+    test('sem números do sistema, salvando é direto', () {
       expect(
         decideBackupPath(
           estimatedBytes: 23000,
           freeBytes: null,
           allocatableBytes: null,
           saveToDevice: true,
+        ),
+        BackupPath.direct,
+      );
+      expect(
+        decideBackupPath(
+          estimatedBytes: 23000,
+          freeBytes: null,
+          allocatableBytes: null,
+          saveToDevice: false,
         ),
         BackupPath.temporary,
       );
@@ -220,17 +240,23 @@ void main() {
       );
     });
 
-    test('preflight de nota pequena é temporário', () async {
+    test('preflight de nota pequena: compartilhar temporário, '
+        'salvar direto', () async {
       await addFileMessage('arq1', 0, 100);
       freeBytes = 100 * 1024 * 1024;
       allocatableBytes = 100 * 1024 * 1024;
 
-      final preflight = await service.preflight(
+      final share = await service.preflight(
         'nota',
         destination: BackupDestination.share,
       );
+      expect(share.path, BackupPath.temporary);
 
-      expect(preflight.path, BackupPath.temporary);
+      final save = await service.preflight(
+        'nota',
+        destination: BackupDestination.saveToDevice,
+      );
+      expect(save.path, BackupPath.direct);
     });
 
     test('estado do lote persiste e retomada pula parte pronta',

@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../security/media_crypto.dart';
+
 /// Resultado de salvar um arquivo no armazenamento local.
 class StoredMedia {
   /// Caminho RELATIVO ao diretório base (é isto que vai para o banco).
@@ -41,6 +43,51 @@ class MediaStorage {
   Future<Directory> _baseDir() => _baseDirFuture ??= _baseDirProvider();
 
   static const _rootFolder = 'media';
+
+  /// Chave de mídia legada (DEK) da nota desbloqueada na sessão,
+  /// ou null se bloqueada/sem DEK. Registrado pelo repositório.
+  /// Só serve para decifrar mídia cifrada pela versão revertida
+  /// de 2026-12-28; mídia nova entra em claro, protegida ou não.
+  Future<List<int>?> Function(String conversationId)? mediaKeyProvider;
+
+  String? _conversationIdOf(String relativePath) {
+    final parts = p.split(relativePath);
+    if (parts.length >= 3 && parts.first == _rootFolder) return parts[1];
+    return null;
+  }
+
+  Future<List<int>> _requireMediaKey(String conversationId) async {
+    final key = await mediaKeyProvider?.call(conversationId);
+    if (key == null) {
+      throw StateError(
+        'Nota protegida, mas a sessão não está desbloqueada. '
+        'Desbloqueie antes de abrir a mídia.',
+      );
+    }
+    return key;
+  }
+
+  /// Arquivo guardado como está no disco. Backup e a decifragem
+  /// do legado usam este; exibição usa [resolve].
+  Future<File> resolveStored(String relativePath) async =>
+      File(await _absolute(relativePath));
+
+  /// Apaga o cache decifrado legado (da nota, ou de todas).
+  /// Chamado ao bloquear e ao reabrir o app.
+  Future<void> clearDecryptedCache([String? conversationId]) async {
+    try {
+      final base = await _baseDir();
+      final dir = Directory(
+        conversationId == null
+            ? p.join(base.path, 'decrypted_cache')
+            : p.join(base.path, 'decrypted_cache', conversationId),
+      );
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {
+      // Best-effort: cache é recriável e a varredura de
+      // inicialização também o apaga.
+    }
+  }
 
   /// Uso normal do app: base = diretório de documentos.
   MediaStorage() : _baseDirProvider = getApplicationDocumentsDirectory;
@@ -201,6 +248,7 @@ class MediaStorage {
     try {
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(target.path);
+      await _deleteDecryptedCopy(relativePath);
     } catch (_) {
       try {
         if (await tmp.exists()) await tmp.delete();
@@ -255,6 +303,7 @@ class MediaStorage {
       rethrow;
     }
 
+    await _deleteDecryptedCopy(relativePath);
     await deleteThumbnail(relativePath);
     return size;
   }
@@ -312,20 +361,87 @@ class MediaStorage {
     onProgress?.call(copied, totalBytes);
   }
 
-  /// Converte caminho relativo (do banco) em [File] utilizável.
+  /// Converte caminho relativo (do banco) em [File] utilizável
+  /// para exibição/edição/compartilhar. Mídia em claro devolve o
+  /// próprio arquivo. Mídia legada ainda cifrada (versão
+  /// revertida de 2026-12-28, antes da decifragem no
+  /// desbloqueio) é decifrada em fluxo para cache temporário
+  /// (`decrypted_cache/<nota>/`), apagado ao bloquear. Nota
+  /// bloqueada: erro nomeado, nunca o arquivo cifrado fingindo
+  /// mídia.
   Future<File> resolve(String relativePath) async {
-    return File(await _absolute(relativePath));
+    final stored = File(await _absolute(relativePath));
+    if (!await MediaCrypto.isEncryptedFile(stored)) return stored;
+    final convId = _conversationIdOf(relativePath);
+    if (convId == null) return stored;
+    final key = await _requireMediaKey(convId);
+    final base = await _baseDir();
+    final cacheFile = File(
+      p.join(
+        base.path,
+        'decrypted_cache',
+        convId,
+        p.basename(relativePath),
+      ),
+    );
+    final plainSize = await MediaCrypto.plaintextSize(stored);
+    if (plainSize != null && await cacheFile.exists()) {
+      final cacheStat = await cacheFile.stat();
+      final storedStat = await stored.stat();
+      if (cacheStat.size == plainSize &&
+          !cacheStat.modified.isBefore(storedStat.modified)) {
+        return cacheFile;
+      }
+    }
+    await cacheFile.parent.create(recursive: true);
+    final tmp = File('${cacheFile.path}.${_uuid.v4()}.tmp');
+    try {
+      final errors = await MediaCrypto.decryptFilesInBackground(
+        jobs: [
+          (source: stored.path, destination: tmp.path, inPlace: false),
+        ],
+        key: key,
+      );
+      if (errors.first != null) {
+        throw FormatException(errors.first!);
+      }
+      await tmp.rename(cacheFile.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      rethrow;
+    }
+    return cacheFile;
+  }
+
+  Future<void> _deleteDecryptedCopy(String relativePath) async {
+    final convId = _conversationIdOf(relativePath);
+    if (convId == null) return;
+    try {
+      final base = await _baseDir();
+      final cacheFile = File(
+        p.join(
+          base.path,
+          'decrypted_cache',
+          convId,
+          p.basename(relativePath),
+        ),
+      );
+      if (await cacheFile.exists()) await cacheFile.delete();
+    } catch (_) {}
   }
 
   /// Existe fisicamente? (usado pelo bubble para o estado "arquivo ausente")
   Future<bool> exists(String relativePath) async {
-    return (await resolve(relativePath)).exists();
+    return (await resolveStored(relativePath)).exists();
   }
 
   /// Apaga um arquivo. Não falha se ele já não existir.
   Future<void> delete(String relativePath) async {
-    final file = await resolve(relativePath);
+    final file = await resolveStored(relativePath);
     if (await file.exists()) await file.delete();
+    await _deleteDecryptedCopy(relativePath);
     await deleteThumbnail(relativePath);
   }
 
@@ -342,6 +458,7 @@ class MediaStorage {
       }
       await dir.delete(recursive: true);
     }
+    await clearDecryptedCache(conversationId);
   }
 
   Future<String> _absolute(String relativePath) async {
@@ -355,7 +472,8 @@ class MediaStorage {
     return resolved;
   }
 
-  /// Pasta de cache de thumbnails de vídeo (recriável, pode ser apagada).
+  /// Pasta de cache de thumbnails de vídeo (recriável, pode ser
+  /// apagada). Miniatura é mídia em claro, como o arquivo.
   Future<File> thumbnailFileFor(String relativePath) async {
     final base = await _baseDir();
     final name = p.basenameWithoutExtension(relativePath);
@@ -364,9 +482,25 @@ class MediaStorage {
     return File(p.join(dir.path, '$name.jpg'));
   }
 
-  /// Apaga o thumbnail de um arquivo (se existir).
+  /// Apaga o thumbnail de um arquivo (se existir), inclusive o
+  /// legado que morava no cache decifrado da nota.
   Future<void> deleteThumbnail(String relativePath) async {
     final f = await thumbnailFileFor(relativePath);
     if (await f.exists()) await f.delete();
+    final convId = _conversationIdOf(relativePath);
+    if (convId == null) return;
+    try {
+      final base = await _baseDir();
+      final legacy = File(
+        p.join(
+          base.path,
+          'decrypted_cache',
+          convId,
+          'thumbs',
+          '${p.basenameWithoutExtension(relativePath)}.jpg',
+        ),
+      );
+      if (await legacy.exists()) await legacy.delete();
+    } catch (_) {}
   }
 }

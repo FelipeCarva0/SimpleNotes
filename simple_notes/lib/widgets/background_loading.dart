@@ -232,7 +232,9 @@ class BackgroundLoadingTask {
 ///
 /// Pílula discreta na parte inferior (acima da navegação/composer,
 /// respeitando teclado e SafeArea), com spinner, rótulo e barra de
-/// progresso fina quando há total. [IgnorePointer]: nunca rouba toque.
+/// progresso fina quando há total. Sem botão de cancelar, é
+/// [IgnorePointer] e nunca rouba toque; com cancelar, só a área da
+/// pílula recebe toque (o resto da tela continua livre).
 class BackgroundLoadingOverlay extends StatefulWidget {
   final Widget child;
   const BackgroundLoadingOverlay({super.key, required this.child});
@@ -345,7 +347,11 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
           right: 16,
           // Acima da navegação inferior/composer e do teclado.
           bottom: desiredBottom > maxBottom ? maxBottom : desiredBottom,
+          // IgnorePointer ancestral bloqueia a subárvore inteira:
+          // um IgnorePointer(ignoring: false) interno NÃO reativa o
+          // botão. Com cancelar, a pílula recebe toque; sem, ignora.
           child: IgnorePointer(
+            ignoring: task.onCancel == null,
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
@@ -389,23 +395,19 @@ class _BackgroundLoadingOverlayState extends State<BackgroundLoadingOverlay> {
                             ),
                             if (task.onCancel != null) ...[
                               const SizedBox(width: 4),
-                              IgnorePointer(
-                                ignoring: false,
-                                // Sem tooltip: a pílula vive fora do
-                                // Navigator (builder do MaterialApp) e
-                                // Tooltip exige um Overlay ancestral —
-                                // com tooltip a pílula quebrava ao
-                                // nascer. O rótulo vai em Semantics.
-                                child: Semantics(
-                                  button: true,
-                                  label: tr('Cancelar'),
-                                  child: IconButton(
-                                    icon: const Icon(Icons.close),
+                              // Sem tooltip: a pílula vive fora do
+                              // Navigator (builder do MaterialApp) e
+                              // Tooltip exige um Overlay ancestral —
+                              // com tooltip a pílula quebrava ao
+                              // nascer. O rótulo vai em Semantics.
+                              Semantics(
+                                button: true,
+                                label: tr('Cancelar'),
+                                child: IconButton(
+                                  icon: const Icon(Icons.close),
                                   visualDensity: VisualDensity.compact,
-                                  color:
-                                      theme.colorScheme.onInverseSurface,
-                                    onPressed: task.onCancel,
-                                  ),
+                                  color: theme.colorScheme.onInverseSurface,
+                                  onPressed: task.onCancel,
                                 ),
                               ),
                             ],

@@ -19,6 +19,8 @@ import '../database/tables.dart' show MessageType;
 import '../repositories/conversation_repository.dart';
 import '../repositories/new_message.dart';
 import '../security/app_lock_shield.dart';
+import '../security/media_crypto.dart';
+import '../security/password_crypto.dart';
 import '../storage/media_storage.dart';
 import '../utils/format.dart';
 import 'attachment_service.dart';
@@ -45,9 +47,9 @@ class BackupExportException implements Exception {
 /// O modo com arquivo temporário bateu no limite de espaço/cota
 /// do aplicativo: o ZIP temporário precisa do tamanho da nota
 /// dentro do armazenamento do app, e o Android informa a cota
-/// restante do app — não o espaço livre do aparelho. Quem chama
-/// decide: salvar no dispositivo cai para a escrita direta;
-/// compartilhar avisa e oferece salvar direto.
+/// restante do app — não o espaço livre do aparelho. Hoje só
+/// compartilhar chega aqui (salvar grava direto de primeira);
+/// quem chama avisa e oferece salvar direto ou em partes.
 class BackupSpaceLimitException extends BackupExportException {
   final int requiredBytes;
 
@@ -80,7 +82,16 @@ class BackupDirectWriteException extends BackupExportException {
   /// aviso carregar o "write failed: ENOSPC" cru do sistema.
   final bool isSpace;
 
-  BackupDirectWriteException(this.cause)
+  /// Verdadeiro quando o destino nem abriu (provedor recusou
+  /// abrir, destino direto indisponível): nenhum byte útil foi
+  /// gravado e o documento escolhido continua existindo, então
+  /// quem exporta pode cair para o temporário como reserva.
+  /// Depois de aberto, o arquivo antigo já foi truncado e o
+  /// parcial é apagado — reserva no mesmo destino não existe;
+  /// tentar de novo gera de novo.
+  final bool beforeAnyBytes;
+
+  BackupDirectWriteException(this.cause, {this.beforeAnyBytes = false})
     : isSpace = false,
       super(
         'Não foi possível gravar o backup direto no destino '
@@ -90,7 +101,8 @@ class BackupDirectWriteException extends BackupExportException {
   BackupDirectWriteException.space({
     required int requiredBytes,
     required int allocatableBytes,
-  }) : cause = backupDirectSpaceCause(
+  }) : beforeAnyBytes = false,
+       cause = backupDirectSpaceCause(
          requiredBytes: requiredBytes,
          allocatableBytes: allocatableBytes,
        ),
@@ -169,8 +181,8 @@ class BackupBatchPart {
   String get fileName => 'nota-parte-$index-de-$total.zip';
 }
 
-/// Plano do backup em lote/partes, caminho quando nem o
-/// temporário nem a escrita direta cabem na cota do aplicativo:
+/// Plano do backup em lote/partes, caminho quando a escrita
+/// direta inteira não cabe na cota do aplicativo:
 /// a nota é dividida em partes numeradas, cada uma um ZIP de
 /// backup válido e restaurável, geradas uma por vez com pausa
 /// entre elas para mover/compartilhar a parte e liberar a cota
@@ -226,8 +238,8 @@ class _DirectWriteFailure implements Exception {
 }
 
 /// Verdadeiro quando o erro é falta de espaço na escrita (cota do
-/// aplicativo ou disco cheio): sinal para cair do temporário para
-/// a escrita direta, em vez de falhar o backup.
+/// aplicativo ou disco cheio): vira sinal nomeado de limite, em
+/// vez de erro cru ou parcial fingindo sucesso.
 bool _isSpaceError(Object error) {
   if (error is! FileSystemException) return false;
   if (error.osError?.errorCode == 28) return true; // ENOSPC
@@ -255,7 +267,7 @@ String _cleanErrorMessage(String message) {
 /// nunca chegar ao usuário — ela vira causa nomeada com tamanhos.
 bool _isNativeSpaceError(PlatformException e) {
   if (e.code == 'no_space') return true;
-  final text = '${e.message ?? ''}'.toLowerCase();
+  final text = (e.message ?? '').toLowerCase();
   return text.contains('enospc') ||
       text.contains('no space left') ||
       text.contains('write failed');
@@ -432,7 +444,9 @@ Future<void> _extractBackupZip(Map<String, Object> args) async {
       if (!entry.isFile) {
         throw FormatException('Entrada ZIP inesperada: ${entry.name}');
       }
-      if (normalizeBackupEntryName(entry.name) == 'manifest.json' &&
+      if ((normalizeBackupEntryName(entry.name) == 'manifest.json' ||
+              normalizeBackupEntryName(entry.name) ==
+                  protectedBackupManifestName) &&
           entry.size > maxManifestBytes) {
         throw const FormatException(
           'O manifesto do backup é grande demais para ser processado.',
@@ -443,7 +457,10 @@ Future<void> _extractBackupZip(Map<String, Object> args) async {
 
     final manifestEntries = usable
         .where(
-          (entry) => normalizeBackupEntryName(entry.name) == 'manifest.json',
+          (entry) =>
+              normalizeBackupEntryName(entry.name) == 'manifest.json' ||
+              normalizeBackupEntryName(entry.name) ==
+                  protectedBackupManifestName,
         )
         .toList();
     if (manifestEntries.length != 1) {
@@ -585,7 +602,29 @@ Future<void> _inspectZip(Map<String, Object> args) async {
     final reader = await StreamingZipReader.open(File(inputPath));
     final entries = reader.entries;
     var manifestWritten = false;
+    var headerWritten = false;
     if (manifestPath.isNotEmpty) {
+      final headers = entries
+          .where(
+            (entry) =>
+                normalizeBackupEntryName(entry.name) ==
+                    protectedBackupHeaderName &&
+                entry.isFile &&
+                !entry.isSymbolicLink,
+          )
+          .toList();
+      if (headers.length == 1 && headers.single.size <= 1024 * 1024) {
+        try {
+          await reader.extractTo(
+            headers.single,
+            File('$manifestPath.header'),
+            maxOutputBytes: 1024 * 1024,
+          );
+          headerWritten = true;
+        } catch (_) {
+          headerWritten = false;
+        }
+      }
       final manifests = entries
           .where(
             (entry) =>
@@ -611,6 +650,7 @@ Future<void> _inspectZip(Map<String, Object> args) async {
     sendPort.send({
       'type': 'done',
       'manifestWritten': manifestWritten,
+      'headerWritten': headerWritten,
       'entries': [
         for (final entry in entries)
           [
@@ -739,7 +779,12 @@ class _ChunkSink implements ZipByteSink {
   Future<void> _sendBuffer() async {
     if (_buffer.isEmpty) return;
     final chunk = _buffer.takeBytes();
-    _sendPort.send({'type': 'chunk', 'bytes': chunk});
+    // TransferableTypedData: o bloco de ~1 MB muda de isolate
+    // sem cópia na thread principal.
+    _sendPort.send({
+      'type': 'chunk',
+      'bytes': TransferableTypedData.fromList([chunk]),
+    });
     final ack = await _nextAck();
     if (_isCancelled()) throw const ZipWriteCancelled();
     if (ack['ok'] != true) {
@@ -776,13 +821,14 @@ class _ChunkSink implements ZipByteSink {
 /// backup e sem mensagem.
 ///
 /// Dois modos de escrita, mesma geração:
-/// - `temp` (tentativa primeira, como sempre): ZIP num arquivo
+/// - `temp` (compartilhar, ou reserva se o provedor recusar
+///   abrir o destino direto): ZIP num arquivo
 ///   temporário dentro do armazenamento do aplicativo. O espaço
 ///   é conferido por handshake antes de escrever qualquer byte.
 ///   Se a conferência recusar OU a escrita falhar por espaço no
 ///   meio (cota do aplicativo), o sinal é `spaceLimit` — quem
-///   chama cai para a escrita direta (salvar) ou avisa
-///   (compartilhar, que precisa de arquivo pronto). Nenhum parcial
+///   chama avisa com a causa e oferece salvar direto/em partes.
+///   Nenhum parcial
 ///   é compartilhado/salvo: a sessão temporária é apagada.
 /// - `direct`: os bytes do ZIP vão em blocos para a isolate
 ///   principal gravar direto no documento escolhido (SAF), sem
@@ -885,6 +931,9 @@ Future<void> _prepareAndWriteBackupZip(Map<String, Object> args) async {
     }
 
     // ---- Manifesto (montagem + JSON aqui, não na thread principal).
+    // Backup novo é sempre formato 4, protegido ou comum: mídia,
+    // tags, marcações e título em claro, só o texto cifrado
+    // (cifragem de mídia revertida em 2026-12-28 por peso).
     final manifest = {
       'format': backupFormat,
       'formatVersion': backupFormatVersion,
@@ -904,8 +953,7 @@ Future<void> _prepareAndWriteBackupZip(Map<String, Object> args) async {
       // como sempre.
       if (args['part'] != null) 'part': args['part'],
     };
-    final manifestJson = jsonEncode(manifest);
-    final manifestBytes = utf8.encode(manifestJson);
+    final manifestBytes = utf8.encode(jsonEncode(manifest));
 
     // Tamanho aproximado do ZIP: mídia + manifesto + diretório
     // central + margem. No modo temporário é o que a conferência
@@ -1135,11 +1183,19 @@ class BackupService {
   /// ele exige os bytes inteiros em memória, e backup pode ter
   /// qualquer tamanho. O caminho nativo grava em streaming do
   /// arquivo temporário para o Uri escolhido.
-  Future<String?> pickSaveDestination({String? fileName}) async {
-    return _saveChannel.invokeMethod<String>('pick', {
-      'fileName': fileName ?? backupFileName,
-      'mimeType': 'application/zip',
-    });
+  Future<String?> pickSaveDestination({String? fileName}) {
+    // Dentro do escudo: o seletor SAF põe o app em background e,
+    // sem escudo, o LockOnBackground limpa a chave da nota
+    // protegida recém-desbloqueada — a exportação então recusava
+    // pedindo desbloqueio que a tela já tinha feito e não pedia
+    // de novo (relato 2026-12-28). A folha de compartilhar já
+    // rodava no escudo; o seletor de destino, não.
+    return shield.run(
+      () => _saveChannel.invokeMethod<String>('pick', {
+        'fileName': fileName ?? backupFileName,
+        'mimeType': 'application/zip',
+      }),
+    );
   }
 
   /// Escolhe o ZIP para restaurar pelo gerenciador padrão
@@ -1152,8 +1208,10 @@ class BackupService {
   }) async {
     final Map<dynamic, dynamic>? reply;
     try {
-      reply = await _saveChannel.invokeMethod<Map<dynamic, dynamic>>(
-        'pickZip',
+      // Escudo idem: seletor em background não pode re-bloquear
+      // nota protegida aberta atrás dele.
+      reply = await shield.run(
+        () => _saveChannel.invokeMethod<Map<dynamic, dynamic>>('pickZip'),
       );
     } on MissingPluginException {
       throw const BackupExportException(
@@ -1417,9 +1475,14 @@ class BackupService {
     String? uri,
   }) async {
     try {
-      final call = _saveChannel.invokeMethod<Map<dynamic, dynamic>>(
-        'requestAllocation',
-        {'bytes': requiredBytes, 'uri': uri},
+      // Escudo: a tela do sistema de liberar espaço também põe o
+      // app em background; sem escudo ela re-bloqueava a nota
+      // protegida no meio do backup.
+      final call = shield.run(
+        () => _saveChannel.invokeMethod<Map<dynamic, dynamic>>(
+          'requestAllocation',
+          {'bytes': requiredBytes, 'uri': uri},
+        ),
       );
       // Leitura pura (preflight) não pode pendurar o fluxo; pedido
       // com possível tela do sistema espera o usuário, sem timeout.
@@ -1561,7 +1624,7 @@ class BackupService {
   /// somando os tamanhos já registrados no banco — sem stat em
   /// cada arquivo e sem gravar byte nenhum —, consulta a cota
   /// restante e o alocável ao Android e decide o caminho de
-  /// primeira (temporário, escrita direta ou partes), em vez de
+  /// primeira (escrita direta, temporário do compartilhar ou partes),
   /// tentar, gravar gigabytes, bater na cota e só então adaptar.
   ///
   /// Anexo sem tamanho registrado entra como zero e é contado
@@ -1648,7 +1711,8 @@ class BackupService {
     final byId = {for (final message in messages) message.id: message};
     int sizeOf(String id) {
       final message = byId[id]!;
-      return (message.arquivoTamanhoBytes ?? 0) +
+      final mediaSize = message.arquivoTamanhoBytes ?? 0;
+      return mediaSize +
           utf8.encode(message.conteudoTexto ?? '').length +
           1024;
     }
@@ -1737,18 +1801,23 @@ class BackupService {
   /// [pickSaveDestination]): cancelar o seletor do sistema não gera
   /// arquivo à toa, e entre gerar e gravar não há espera sem aviso.
   ///
-  /// Estratégia de escrita: tenta primeiro o modo com arquivo
-  /// temporário, como sempre. Se bater no limite de espaço/cota
-  /// do aplicativo (conferência prévia ou escrita no meio), cai
-  /// para a escrita direta no documento escolhido — só existe
-  /// para [BackupDestination.saveToDevice]; compartilhar precisa
-  /// de arquivo pronto, então nesse destino o limite sobe como
-  /// [BackupSpaceLimitException] para a tela avisar e oferecer
-  /// salvar direto. [onDirectWrite] avisa a virada para a escrita
-  /// direta (o diálogo mostra a fase, nunca troca em silêncio).
-  /// [directOnly] pula o temporário: é a nova tentativa depois de
-  /// o usuário aceitar salvar direto a partir do compartilhamento
-  /// recusado — repetir o temporário só bateria no mesmo limite.
+  /// Estratégia de escrita: prioridade à abordagem direta
+  /// (2026-12-28). Salvando no dispositivo, o destino já é
+  /// conhecido antes de gerar, então grava direto nele de
+  /// primeira — uma leitura e uma escrita, sem o processo
+  /// dobrado gerar o ZIP dentro do app e copiar depois, e sem
+  /// exigir o dobro da cota. O temporário vira reserva: só se o
+  /// provedor recusar abrir o destino antes de qualquer byte
+  /// útil ([BackupDirectWriteException.beforeAnyBytes], fora
+  /// falta de espaço), com [onTemporaryFallback] avisando a
+  /// troca — nunca em silêncio. Falha depois de aberto apaga o
+  /// parcial e sobe com a causa: não há ZIP reaproveitável,
+  /// tentar de novo gera de novo. Compartilhar continua
+  /// temporário (a folha do sistema exige arquivo pronto) e o
+  /// limite sobe como [BackupSpaceLimitException] para a tela
+  /// avisar e oferecer salvar direto. [onDirectWrite] avisa a
+  /// fase direta no diálogo. [directOnly] desliga até a reserva:
+  /// parte de lote, cuja orçamento não comporta o dobro.
   Future<BackupExportOutcome> exportConversation(
     String conversationId, {
     required void Function(int current, int total) onProgress,
@@ -1760,6 +1829,7 @@ class BackupService {
     void Function(int bytesDone, int bytesTotal)? onByteProgress,
     void Function()? onFinalizing,
     void Function()? onDirectWrite,
+    void Function(String cause)? onTemporaryFallback,
     bool directOnly = false,
     BackupBatchPlan? batchPlan,
     int? batchPartIndex,
@@ -1777,6 +1847,23 @@ class BackupService {
       throw const BackupExportException(
         'A escrita direta só existe salvando no dispositivo.',
       );
+    }
+
+    // Backup novo vai em claro (só o texto cifrado). Legado
+    // ainda cifrado decifra antes de qualquer byte do ZIP; se
+    // algo continuar cifrado, recusar em vez de gerar backup
+    // formato 4 com mídia ilegível sem a DEK.
+    if (conv.protegidoPorSenha) {
+      final remaining = await repo.decryptLegacyProtectedContent(
+        conversationId,
+        repo.unlockedKeyOrNull(conversationId)!,
+      );
+      if (remaining > 0) {
+        throw const BackupExportException(
+          'Ainda há mídia antiga cifrada nesta nota que não '
+          'pôde ser decifrada, então o backup não foi gerado.',
+        );
+      }
     }
 
     final tags = await repo.getTagRowsRaw(conversationId);
@@ -1823,8 +1910,8 @@ class BackupService {
     );
     var saveCompleted = false;
 
-    // Progresso monotônico mesmo caindo do temporário para a
-    // escrita direta: a segunda tentativa revarre a nota, mas o
+    // Progresso monotônico mesmo caindo da escrita direta para
+    // a reserva temporária: a segunda tentativa revarre a nota, mas o
     // contador/bytes exibidos nunca andam para trás.
     var shownCurrent = 0;
     var shownTotal = 0;
@@ -1858,6 +1945,32 @@ class BackupService {
       // nota com milhares de anotações, fazer isso na thread
       // principal congelava a interface por segundos e o processo
       // podia morrer sem mensagem.
+      // Conversão das linhas para mapas em fatias com respiro:
+      // nota com milhares de anotações não pode ocupar a thread
+      // principal de uma vez antes de a isolate assumir.
+      final messageMaps = <Map<String, Object?>>[];
+      for (var i = 0; i < messages.length; i++) {
+        final row = messages[i];
+        messageMaps.add({
+          'id': row.id,
+          'conversationId': row.conversationId,
+          'envelopeId': row.envelopeId,
+          'tagId': row.tagId,
+          'position': row.position,
+          'tipo': row.tipo.index,
+          'conteudoTexto': row.conteudoTexto,
+          'arquivoPath': row.arquivoPath,
+          'arquivoNomeOriginal': row.arquivoNomeOriginal,
+          'arquivoNomeExibicao': row.arquivoNomeExibicao,
+          'arquivoMimeType': row.arquivoMimeType,
+          'arquivoTamanhoBytes': row.arquivoTamanhoBytes,
+          'data': row.data.toIso8601String(),
+          'dataEditadaManualmente': row.dataEditadaManualmente,
+        });
+        if (i % 500 == 499) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
       final isolateArgs = <String, Object>{
         'zipPath': zipFile.path,
         'basePath': base.path,
@@ -1891,25 +2004,7 @@ class BackupService {
               'cor': row.cor,
             },
         ],
-        'messages': [
-          for (final row in messages)
-            {
-              'id': row.id,
-              'conversationId': row.conversationId,
-              'envelopeId': row.envelopeId,
-              'tagId': row.tagId,
-              'position': row.position,
-              'tipo': row.tipo.index,
-              'conteudoTexto': row.conteudoTexto,
-              'arquivoPath': row.arquivoPath,
-              'arquivoNomeOriginal': row.arquivoNomeOriginal,
-              'arquivoNomeExibicao': row.arquivoNomeExibicao,
-              'arquivoMimeType': row.arquivoMimeType,
-              'arquivoTamanhoBytes': row.arquivoTamanhoBytes,
-              'data': row.data.toIso8601String(),
-              'dataEditadaManualmente': row.dataEditadaManualmente,
-            },
-        ],
+        'messages': messageMaps,
         'calendarMarks': [
           for (final mark in calendarMarks)
             {
@@ -1958,17 +2053,38 @@ class BackupService {
         );
       }
 
-      if (directOnly) {
-        // Nova tentativa já sabendo do limite: direto no destino,
-        // sem repetir o temporário que bateria no mesmo teto.
+      if (destination == BackupDestination.saveToDevice &&
+          saveUri != null) {
+        // Direto primeiro: destino conhecido, uma escrita só.
         onDirectWrite?.call();
-        await runAttempt('direct');
-        if (isCancelled()) throw const BackupCancelled();
-        saveCompleted = true;
-        return BackupExportOutcome.savedToDevice;
+        try {
+          await runAttempt('direct');
+          if (isCancelled()) throw const BackupCancelled();
+          saveCompleted = true;
+          return BackupExportOutcome.savedToDevice;
+        } on BackupDirectWriteException catch (e) {
+          // Reserva temporária só quando o destino nem abriu e
+          // não é falta de espaço (temporário pediria o dobro da
+          // cota, pior ainda) nem parte de lote/directOnly.
+          // Depois de aberto, o parcial já foi apagado e o erro
+          // sobe com a causa — sem fingir reaproveitamento.
+          if (directOnly ||
+              batchPart != null ||
+              e.isSpace ||
+              !e.beforeAnyBytes ||
+              isCancelled()) {
+            rethrow;
+          }
+          onTemporaryFallback?.call(e.cause);
+        }
+      } else if (directOnly) {
+        throw const BackupExportException(
+          'Nenhum destino foi escolhido para salvar.',
+        );
       }
 
-      // Tentativa primeira: modo com temporário, como sempre.
+      // Temporário: compartilhar, ou reserva depois de o
+      // provedor recusar abrir o destino direto.
       var attempt = await runAttempt('temp');
       if (attempt.spaceLimited &&
           destination != BackupDestination.saveToDevice) {
@@ -1987,27 +2103,23 @@ class BackupService {
         }
       }
       if (attempt.spaceLimited) {
-        if (destination != BackupDestination.saveToDevice ||
-            saveUri == null) {
-          // Compartilhar precisa de arquivo pronto: escrita
-          // direta não existe para a folha do sistema. O limite
-          // sobe nomeado para a tela avisar e oferecer salvar
-          // direto — nunca trocar de destino sem o usuário saber.
-          throw BackupSpaceLimitException(
+        if (destination == BackupDestination.saveToDevice) {
+          // Reserva temporária bateu na cota (o direto nem abriu
+          // e o temporário pede o dobro): sobe como falta de
+          // espaço nomeada para a tela oferecer o lote.
+          throw BackupDirectWriteException.space(
             requiredBytes: attempt.requiredBytes,
-            freeBytes: attempt.freeBytes,
+            allocatableBytes: attempt.freeBytes,
           );
         }
-        // Cai para a escrita direta no documento já escolhido:
-        // apaga o parcial temporário e gera de novo em fluxo para
-        // o destino, sem cópia dentro do aplicativo.
-        if (await zipFile.exists()) await zipFile.delete();
-        if (isCancelled()) throw const BackupCancelled();
-        onDirectWrite?.call();
-        await runAttempt('direct');
-        if (isCancelled()) throw const BackupCancelled();
-        saveCompleted = true;
-        return BackupExportOutcome.savedToDevice;
+        // Compartilhar precisa de arquivo pronto: escrita
+        // direta não existe para a folha do sistema. O limite
+        // sobe nomeado para a tela avisar e oferecer salvar
+        // direto — nunca trocar de destino sem o usuário saber.
+        throw BackupSpaceLimitException(
+          requiredBytes: attempt.requiredBytes,
+          freeBytes: attempt.freeBytes,
+        );
       }
       if (!await zipFile.exists() || await zipFile.length() <= 0) {
         throw const BackupExportException('O backup gerado ficou vazio.');
@@ -2061,23 +2173,28 @@ class BackupService {
       if (destination == BackupDestination.saveToDevice &&
           !saveCompleted &&
           saveUri != null) {
-        await _deleteEmptyDestination(saveUri);
+        // Best-effort fora do caminho do retorno: apagar o
+        // documento vazio não pode segurar o fim do fluxo (e a
+        // trava da tela) esperando o canal nativo.
+        unawaited(_deleteEmptyDestination(saveUri));
       }
       rethrow;
     } finally {
-      // Limpeza best-effort com teto de tempo: apagar o temporário
-      // não pode pendurar o retorno de um backup já finalizado
-      // (era um caminho para a trava da tela nunca liberar). O
-      // que sobrar é limpo na inicialização.
-      try {
-        if (await sessionDir.exists()) {
-          await sessionDir
-              .delete(recursive: true)
-              .timeout(const Duration(seconds: 30));
+      // Limpeza best-effort fora do caminho do retorno: apagar o
+      // temporário não pode pendurar um backup já finalizado nem
+      // segurar a trava da tela — nem o exists() antes do delete
+      // com teto. O que sobrar é limpo na inicialização.
+      unawaited(() async {
+        try {
+          if (await sessionDir.exists()) {
+            await sessionDir
+                .delete(recursive: true)
+                .timeout(const Duration(seconds: 30));
+          }
+        } catch (_) {
+          // Temporário órfão é varrido na inicialização.
         }
-      } catch (_) {
-        // Temporário órfão é varrido na inicialização.
-      }
+      }());
     }
   }
 
@@ -2113,7 +2230,8 @@ class BackupService {
 
     // Cancelamento ativo: quem chama cancelActiveBackup entrega
     // o sinal à isolate neste instante, em qualquer fase.
-    _activeExportCancel = () => controlPort?.send(true);
+    void cancelSignal() => controlPort?.send(true);
+    _activeExportCancel = cancelSignal;
 
     void ackChunk(Map<String, Object?> ack) {
       controlPort?.send({'type': 'chunkAck', ...ack});
@@ -2204,7 +2322,9 @@ class BackupService {
             if (isCancelled()) controlPort?.send(true);
           }());
         case 'chunk':
-          final bytes = message['bytes'] as Uint8List;
+          final bytes = (message['bytes'] as TransferableTypedData)
+              .materialize()
+              .asUint8List();
           chunkChain = chunkChain.then((_) async {
             try {
               if (isCancelled()) throw const BackupCancelled();
@@ -2258,6 +2378,9 @@ class BackupService {
                     )
                   : BackupDirectWriteException(
                       _cleanErrorMessage('${message['message']}'),
+                      // Nem abriu: reserva temporária ainda é
+                      // possível no mesmo destino.
+                      beforeAnyBytes: !directOpened,
                     ),
             );
           }
@@ -2327,7 +2450,12 @@ class BackupService {
       }
       return outcome;
     } finally {
-      _activeExportCancel = null;
+      // Só limpa o próprio sinal: uma tentativa nova que tomou a
+      // trava não perde o cancelamento dela para o encerramento
+      // tardio desta.
+      if (identical(_activeExportCancel, cancelSignal)) {
+        _activeExportCancel = null;
+      }
       messagePort.close();
       errors.close();
       exit.close();
@@ -2374,10 +2502,105 @@ class BackupService {
     );
   }
 
+  /// Decifra o conteúdo legado de um backup formato 5 já
+  /// extraído para o temporário: tags/marcações do manifesto e
+  /// mídia ENVM1, usando a chave da senha conferida e a DEK
+  /// embrulhada que viaja no manifesto. A mídia decifra no
+  /// próprio temporário (descartável), sem dobrar o espaço de
+  /// arquivo gigante. Remove a DEK do manifesto para ela não
+  /// voltar ao disco da nota restaurada.
+  Future<void> _decryptLegacyBackupContent({
+    required Map<String, dynamic> manifest,
+    required Map<String, File> extractedMedia,
+    required List<int> passwordKey,
+    required void Function(BackupRestoreProgress progress) onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    Future<String?> decodeField(Object? value) async {
+      if (value is! String ||
+          !PasswordCrypto.looksEncrypted(value)) {
+        return value as String?;
+      }
+      return PasswordCrypto.decryptField(value, passwordKey);
+    }
+
+    for (final raw in manifest['tags'] as List) {
+      final tag = raw as Map;
+      tag['nome'] = await decodeField(tag['nome']);
+      tag['cor'] = await decodeField(tag['cor']);
+    }
+    for (final raw in (manifest['calendarMarks'] as List? ?? const [])) {
+      final mark = raw as Map;
+      mark['titulo'] = await decodeField(mark['titulo']);
+      mark['descricao'] = await decodeField(mark['descricao']);
+    }
+
+    final conversation = manifest['conversation'] as Map;
+    final wrapped = conversation.remove('chaveMidiaCifrada') as String?;
+    final extractedFiles = extractedMedia.values.toList();
+    final encryptedFlags =
+        await MediaCrypto.scanEncryptedInBackground([
+          for (final file in extractedFiles) file.path,
+        ]);
+    final encrypted = <File>[
+      for (var i = 0; i < extractedFiles.length; i++)
+        if (encryptedFlags[i]) extractedFiles[i],
+    ];
+    if (encrypted.isEmpty) return;
+    if (wrapped == null || wrapped.isEmpty) {
+      throw const BackupExportException(
+        'Este backup protegido está incompleto e não pode '
+        'ser restaurado.',
+      );
+    }
+    final dek = base64Decode(
+      await PasswordCrypto.decryptField(wrapped, passwordKey),
+    );
+    // Decifragem em isolate: AES-GCM em Dart puro na thread
+    // principal travava a interface (ANR 2026-12-28). Cancelar
+    // mata a isolate; o parcial é temporário descartável.
+    onProgress(
+      BackupRestoreProgress(
+        message: 'Decifrando mídia do backup protegido...',
+        current: 0,
+        total: encrypted.length,
+      ),
+    );
+    final List<String?> errors;
+    try {
+      errors = await MediaCrypto.decryptFilesInBackground(
+        jobs: [
+          for (final file in encrypted)
+            (source: file.path, destination: file.path, inPlace: true),
+        ],
+        key: dek,
+        isCancelled: isCancelled,
+        onFileProgress: (done, total) => onProgress(
+          BackupRestoreProgress(
+            message: 'Decifrando mídia do backup protegido...',
+            current: done,
+            total: total,
+          ),
+        ),
+      );
+    } on MediaCryptoCancelled {
+      throw const BackupCancelled();
+    }
+    for (final error in errors) {
+      if (error != null) {
+        throw BackupExportException(
+          'Não foi possível decifrar a mídia deste backup '
+          'protegido: ${_cleanErrorMessage(error)}',
+        );
+      }
+    }
+  }
+
   Future<String> restoreBackup(
     File zip, {
     required void Function(BackupRestoreProgress progress) onProgress,
     bool Function()? isCancelled,
+    List<int>? manifestKey,
   }) async {
     final cache = await getApplicationCacheDirectory();
     final restoreDir = Directory(p.join(cache.path, _restoreTmp, _uuid.v4()));
@@ -2541,7 +2764,15 @@ class BackupService {
       if (isCancelled?.call() == true) {
         throw const BackupCancelled();
       }
-      final manifestBytes = await manifestFile.readAsBytes();
+      var manifestBytes = await manifestFile.readAsBytes();
+      if (manifestKey != null) {
+        // Manifesto cifrado do backup protegido: decifra só com
+        // a chave da senha conferida antes da extração.
+        manifestBytes = await MediaCrypto.decryptBytesInBackground(
+          manifestBytes,
+          manifestKey,
+        );
+      }
       final manifest = validateBackupManifest(
         decodeManifestBytes(manifestBytes),
         appSchema: db.schemaVersion,
@@ -2550,6 +2781,21 @@ class BackupService {
       final extractedMedia = <String, File>{};
       for (final name in fileNames) {
         extractedMedia[name] = File(p.join(mediaDir.path, name));
+      }
+
+      if (manifestKey != null) {
+        // Backup protegido legado (formato 5): decifra tags,
+        // marcações e mídia extraída antes de gravar, para a
+        // nota nascer protegida com mídia em claro e sem DEK.
+        // Falha aqui não cria nota nenhuma (temporário apagado
+        // no finally).
+        await _decryptLegacyBackupContent(
+          manifest: manifest,
+          extractedMedia: extractedMedia,
+          passwordKey: manifestKey,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+        );
       }
 
       // Parte de backup em lote: ids derivados de forma estável
@@ -2652,6 +2898,7 @@ class BackupService {
     required String fallbackTitle,
     bool Function()? isCancelled,
     String? zipName,
+    Future<String?> Function()? askBackupPassword,
   }) async {
     onProgress(
       const BackupRestoreProgress(message: 'Lendo estrutura do ZIP...'),
@@ -2661,7 +2908,8 @@ class BackupService {
     await inspectDir.create(recursive: true);
     try {
       final manifestFile = File(p.join(inspectDir.path, 'manifest.json'));
-      final (entries, manifestWritten) = await _inspectZipFile(
+      final (entries, manifestWritten, protectedHeader) =
+          await _inspectZipFile(
         zip,
         manifestFile: manifestFile,
       );
@@ -2712,6 +2960,52 @@ class BackupService {
           usable.every(
             (entry) => entry.isFile && isSafeEntryName(entry.name),
           );
+      // Backup protegido legado (formato 5, não mais gerado):
+      // cabeçalho público + manifesto cifrado + mídia cifrada.
+      // Pede a senha da nota de origem ANTES de extrair mídia;
+      // senha errada ou cancelamento não extrai nem cria nada.
+      if (protectedHeader != null &&
+          protectedHeader['protected'] == true &&
+          names.contains(protectedBackupManifestName) &&
+          !unsafe &&
+          names.length == usable.length &&
+          usable.every(
+            (entry) => entry.isFile && isSafeEntryName(entry.name),
+          )) {
+        final salt = protectedHeader['salt'] as String?;
+        final expectedHash = protectedHeader['senhaHash'] as String?;
+        if (salt == null || expectedHash == null) {
+          throw const BackupExportException(
+            'Este backup protegido está incompleto e não pode '
+            'ser restaurado.',
+          );
+        }
+        final password = await askBackupPassword?.call();
+        if (password == null) {
+          return const ZipImportResult(ZipImportOutcome.cancelled);
+        }
+        final key = await PasswordCrypto.deriveKeyInIsolate(
+          password: password,
+          saltBase64: salt,
+        );
+        final actualHash = await PasswordCrypto.hashKey(key);
+        if (!PasswordCrypto.constantTimeEquals(
+          actualHash,
+          expectedHash,
+        )) {
+          throw const BackupExportException(
+            'Senha incorreta para este backup protegido. '
+            'Nada foi extraído.',
+          );
+        }
+        final id = await restoreBackup(
+          zip,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+          manifestKey: key,
+        );
+        return ZipImportResult(ZipImportOutcome.restoredBackup, id);
+      }
       if (structureOk) {
         var manifestValid = true;
         try {
@@ -2770,7 +3064,7 @@ class BackupService {
     onProgress(
       const BackupRestoreProgress(message: 'Lendo estrutura do ZIP...'),
     );
-    final (entries, _) = await _inspectZipFile(zip);
+    final (entries, _, _) = await _inspectZipFile(zip);
     final plan = buildZipNotePlan(entries);
     if (plan.isEmpty) {
       throw const FormatException(
@@ -2878,7 +3172,7 @@ class BackupService {
     onProgress(
       const BackupRestoreProgress(message: 'Lendo estrutura do ZIP...'),
     );
-    final (entries, _) = await _inspectZipFile(zip);
+    final (entries, _, _) = await _inspectZipFile(zip);
     if (isCancelled?.call() == true) throw const BackupCancelled();
     final plan = buildZipNotePlan(zipEntriesUnderFolder(entries, folder));
     if (plan.isEmpty) {
@@ -3079,14 +3373,16 @@ class BackupService {
     return '${node.entryIndex}$safeExt';
   }
 
-  Future<(List<ZipEntryDescriptor>, bool)> _inspectZipFile(
+  Future<(List<ZipEntryDescriptor>, bool, Map<String, dynamic>?)>
+  _inspectZipFile(
     File zip, {
     File? manifestFile,
   }) async {
     final messagePort = ReceivePort();
     final errors = ReceivePort();
     final exit = ReceivePort();
-    final result = Completer<(List<ZipEntryDescriptor>, bool)>();
+    final result =
+        Completer<(List<ZipEntryDescriptor>, bool, Map<String, dynamic>?)>();
 
     messagePort.listen((message) {
       if (message is! Map) return;
@@ -3109,7 +3405,13 @@ class BackupService {
                   );
                 }(),
             ];
-            result.complete((entries, message['manifestWritten'] as bool));
+            result.complete((
+              entries,
+              message['manifestWritten'] as bool,
+              message['headerWritten'] == true
+                  ? const <String, dynamic>{'present': true}
+                  : null,
+            ));
           }
         case 'error':
           if (!result.isCompleted) {
@@ -3150,7 +3452,21 @@ class BackupService {
         onError: errors.sendPort,
         onExit: exit.sendPort,
       );
-      return await result.future;
+      final inspected = await result.future;
+      Map<String, dynamic>? header;
+      if (inspected.$3 != null && manifestFile != null) {
+        try {
+          final decoded = jsonDecode(
+            await File('${manifestFile.path}.header').readAsString(),
+          );
+          if (decoded is Map) {
+            header = Map<String, dynamic>.from(decoded);
+          }
+        } catch (_) {
+          header = null;
+        }
+      }
+      return (inspected.$1, inspected.$2, header);
     } finally {
       messagePort.close();
       errors.close();
@@ -3307,6 +3623,9 @@ class BackupService {
   /// podem estar em andamento (share/export/restore começados logo após
   /// a abertura) e não podem sumir no meio da operação.
   Future<void> cleanupOrphans() async {
+    // Cache decifrado legado não sobrevive à reabertura do
+    // app (sessão nova, notas bloqueadas).
+    await storage.clearDecryptedCache();
     final base = await getApplicationDocumentsDirectory();
     await _deleteOldSessions(Directory(p.join(base.path, _shareTmp)));
     final cache = await getApplicationCacheDirectory();

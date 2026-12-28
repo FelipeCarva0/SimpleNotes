@@ -350,8 +350,8 @@ uma Nota protegida para uma Nota **não protegida**, ou compartilhar
 anotações de uma Nota protegida para **outro aplicativo** (RF11),
 expõe os textos e nomes de arquivo em claro fora do controle de cifra do
 Arquivo. O app **avisa explicitamente o usuário** antes de prosseguir
-(rebaixamento de segurança). As mídias continuam em claro no filesystem
-(D7); o aviso cobre o rebaixamento de metadados que estavam cifrados.
+(rebaixamento de segurança); o aviso cobre o rebaixamento do
+conteúdo que estava cifrado.
 **Novo em 5.3 — Biometria:** além da senha, a Nota pode ser liberada
 pela biometria do aparelho. Ativar a biometria exige a senha na sessão
 (prova de posse) e grava a chave derivada em armazenamento seguro do
@@ -363,16 +363,19 @@ Desativar a biometria só remove o cofre paralelo; não toca em
 `senhaHash`/`salt`/`protegidoPorSenha`. Remover a senha remove **também**
 o enrolamento biométrico (a chave perde sentido).
 
-**Limite honesto desta versão (declarado também nos Termos/Sobre):** em
-Nota protegida são cifrados o texto das anotações, os metadados de
-arquivo (nome original, nome de exibição e MIME), o rascunho do
-compositor e o rascunho de edição da anotação (RF35). **Não** são
-cifrados os **bytes dos arquivos anexados** (ficam em claro no
-armazenamento do app e dentro do ZIP de backup), nem o título da nota e
-os nomes/cores das tags. A senha impede abrir a nota pelo app; ela não
-substitui o bloqueio nem a cifragem do próprio aparelho. Cifrar os
-bytes dos anexos protegidos continua decisão em aberto (ver
-"Pendências").
+**Cifragem da nota protegida (revertida em 2026-12-28, declarado
+nos Termos/Sobre/README):** a cifragem de mídia/tags/marcações e
+do backup protegido entrou e saiu no mesmo dia, por peso
+("está muito pesado criptografar mídia"). Vale só texto cifrado:
+texto das anotações, metadados de arquivo (nome original, nome de
+exibição e MIME), rascunho do compositor e de edição (RF35).
+**Mídia anexada, tags, marcações e título ficam em claro** em
+disco e no backup, com aviso antes de exportar. Legado da versão
+revertida não se perde: mídia/tags/marcações cifrados decifram de
+volta no desbloqueio, arquivo a arquivo com troca atômica e
+pílula de progresso, idempotente e interrompível; DEK e cache
+decifrado são apagados ao fim. Backup formato 5 já gerado
+continua restaurando (RF16).
 
 ### RF09 (novo em 5.2) — Seleção de anotações
 O usuário pode entrar em **modo de seleção** dentro de uma Nota:
@@ -611,11 +614,91 @@ ligadas, com ids remapeados na restauração.
   vazio criado pelo seletor, se ainda estiver vazio) e o aviso final diz
   a verdade do que aconteceu (salvo, compartilhado ou compartilhamento
   cancelado sem envio).
-- Notas protegidas precisam ser desbloqueadas para exportação. Os campos
-  cifrados são preservados como estão no banco; a mídia incluída no ZIP fica
-  em claro e isso é avisado antes da exportação. A biometria do aparelho não
-  é restaurada.
-- O **formato 4** (atual; restauração aceita 1–4) registra o schema de
+- **Preflight instantâneo decide o caminho** (2026-12-27): antes de
+  gravar qualquer byte de mídia, o app estima o tamanho do ZIP somando
+  os tamanhos já registrados no banco (sem stat em cada arquivo; anexo
+  sem tamanho registrado entra como zero, declarado, sem varredura
+  lenta silenciosa), consulta a cota restante e o alocável ao Android
+  e decide de primeira: **prioridade à abordagem direta**
+  (2026-12-28) — salvando, o destino já é conhecido, então grava
+  direto nele sempre que uma cópia cabe no espaço liberado, sem o
+  processo dobrado gerar o ZIP dentro do app e copiar depois e sem
+  exigir o dobro da cota; não cabe inteiro → plano em partes já
+  aberto, sem tentativa condenada gravando gigabytes para só então
+  adaptar. O temporário ao salvar é só reserva se o provedor
+  recusar abrir o destino antes de qualquer byte útil (fora falta
+  de espaço), com aviso da troca no diálogo; falha depois de aberto
+  apaga o parcial, avisa com a causa e tentar de novo gera de novo
+  (não há ZIP reaproveitável; sobrescrita trunca no início, avisado
+  no diálogo de destino). Compartilhar continua temporário, pois a
+  folha do sistema exige arquivo pronto; acima da cota avisa de
+  imediato, sem gerar nada, oferecendo salvar direto (quando cabe no
+  alocável) ou fazer em partes. Erro no meio continua tratado como
+  rede de segurança, não como caminho normal de adaptação. A escrita
+  direta grava o ZIP em fluxo, em blocos confirmados, direto no
+  documento escolhido (SAF), sem cópia temporária dentro do app, mesmo
+  formato e progresso contador+bytes monotônico; o diálogo mostra a
+  fase ("Gravando direto no destino..."), nunca troca em silêncio.
+  Se a escrita direta falhar (destino sem espaço, provedor recusou),
+  aviso com a causa e o parcial no destino é apagado (best-effort).
+  Erro de backup não carrega jargão ("Bad state:" aninhado saiu).
+- **Pedido de alocação ao Android** (2026-12-27): a cota por
+  aplicativo também morde a escrita via SAF no volume interno — a
+  escrita direta abria e morria gravando com ENOSPC mesmo com dezenas
+  de GB livres no aparelho. Antes de abrir o destino direto (e uma
+  vez ao compartilhar, com nova tentativa do temporário se concedido),
+  o app pede alocação pelo tamanho do backup:
+  `StorageManager.getAllocatableBytes` do volume do armazenamento do
+  app, `allocateBytes` quando cabe e, não cabendo, a tela do sistema
+  de liberar espaço (`ACTION_MANAGE_STORAGE` com
+  `EXTRA_UUID`/`EXTRA_REQUESTED_BYTES`) uma única vez, relendo o
+  valor ao voltar. Destino em outro volume (cartão SD) não passa pela
+  cota interna. Recusado, nem abre o destino: aviso em português
+  claro com o tamanho do backup, quanto o Android libera para o
+  aplicativo e o caminho prático (outro volume, liberar espaço, nota
+  menor ou backup em partes) — nunca o "write failed: ENOSPC" cru,
+  que o canal nativo mapeia para o código nomeado `no_space`.
+- **Backup em lote/partes direto e retomável** (2026-12-27): caminho
+  principal da nota grande, aberto pelo preflight. A nota é dividida
+  em partes numeradas (`nota-parte-i-de-N.zip`), cada uma um ZIP de
+  backup válido e restaurável com manifesto indicando parte i de N,
+  lote e nota de origem/destino; o tamanho de cada parte deriva do
+  espaço liberado no preflight (menor entre cota restante e alocável,
+  margem de 20%), nunca teto fixo. Partes são gravadas direto no
+  destino escolhido, sem temporário, uma por vez com pausa entre
+  elas para mover/compartilhar a parte e liberar a cota. O estado do
+  lote (nota, lote, plano, partes concluídas e conferidas, último
+  destino) é persistido no aparelho antes da primeira parte e a cada
+  parte conferida — conferência sem reler gigabytes: blocos
+  confirmados pelo lado nativo, fechamento sem erro e CRC de cada
+  entrada calculado pelo escritor. Fechar o aplicativo ou parar entre
+  partes retoma de onde parou ao voltar ao backup da mesma nota
+  (continuar ou começar outro), sem refazer parte pronta; parte
+  interrompida no meio tem o parcial apagado e a retomada refaz só
+  ela. Anotação única maior que o orçamento forma uma parte sozinha e
+  é nomeada como limite, sem travar o resto. Restaurar aceita as
+  partes em qualquer ordem, uma por vez: ids estáveis derivados de
+  lote + id original e mesma nota de destino recompõem a nota sem
+  duplicar — repetir uma parte não duplica nada.
+- Notas protegidas precisam ser desbloqueadas para exportação: a tela
+  pede senha/biometria sempre que a chave não está válida na sessão,
+  conferindo no banco e reconferindo depois do seletor de destino e
+  de cada parte do lote; seletor SAF e tela de alocação rodam dentro
+  do `AppLockShield` para o re-bloqueio em background não limpar a
+  chave no meio do backup (2026-12-28). Cancelar o desbloqueio
+  cancela o backup com aviso, sem gerar arquivo. A biometria do
+  aparelho não é restaurada.
+- **Backup protegido legado (formato 5, gerado e revertido em
+  2026-12-28 por peso):** não é mais gerado — backup novo,
+  protegido ou comum, é formato 4 com mídia/tags/marcações/título
+  em claro e só o texto cifrado, com aviso antes da exportação.
+  Formato 5 já gerado (`backup-protegido.json` +
+  `manifest.enc` + mídia cifrada, inclusive parte de lote)
+  continua restaurando: reconhece o cabeçalho, pede a senha da
+  nota de origem antes de extrair mídia, senha errada não extrai
+  nada, decifra tags/marcações/mídia e a nota nasce protegida
+  com a mesma senha e mídia em claro, sem DEK.
+- O **formato 4** (nota comum; restauração aceita 1–5) registra o schema de
   origem (`appSchema`, hoje 7), marcações e lembretes vinculados, e o
   modo de visualização/ocultar nome de mídia da nota (opcionais).
   Marcações avulsas não pertencem ao backup de uma nota; `fixadaEm` não
@@ -626,6 +709,30 @@ ligadas, com ids remapeados na restauração.
   inseguras, pergunta antes de **criar uma nota com os arquivos dele**
   (pastas viram envelopes aninhados, datas preservadas — RF37).
   Cancelar a pergunta não cria nada.
+- **Restauração direta primeiro, em fluxo com preflight**
+  (2026-12-28): o ZIP é
+  escolhido pelo gerenciador padrão (`ACTION_OPEN_DOCUMENT`) e lido
+  em fluxo pelo documento aberto (descritor SAF), mídia por mídia,
+  **sem copiar o ZIP inteiro para o cache do aplicativo** — era
+  essa cópia do file_picker que batia na cota com ENOSPC ao
+  escolher um backup gigante. A cópia em fluxo para o cache é só
+  reserva se ler pelo descritor não funcionar no aparelho, depois
+  do preflight e com progresso — nunca a primeira tentativa. Antes de extrair qualquer byte
+  de mídia, o preflight lê só estrutura/manifesto, soma os
+  tamanhos declarados, consulta cota/alocável e pede alocação ao
+  Android uma vez: cabe, restaura; não cabe, aviso imediato com
+  tamanhos e caminho (partes do lote uma por vez, liberar espaço,
+  outro volume), sem extrair gigabytes para falhar no meio. Vale
+  para backup válido, parte de lote e ZIP qualquer virando nota.
+  Progresso contador+bytes na pílula, com cancelar e rollback
+  (parcial limpo, nota pela metade apagada). Erro nomeado em
+  português, nunca PlatformException/ENOSPC cru.
+- **Trava do fluxo de backup** (2026-12-28): finalizar um backup
+  (sucesso, erro, cancelamento ou lote pausado para retomar
+  depois) sempre libera o próximo; a trava só recusa com
+  exportação ativa ou diálogo do fluxo na tela, e fluxo pendurado
+  invisível depois do fim visível é recuperado pela próxima
+  tentativa (`BackupFlowGuard`).
 - **Backup legítimo recompactado continua reconhecido**: entradas de
   pasta vazia segura (ex.: `media/` acrescentada pelo gerenciador de
   arquivos/Explorer), prefixo `./` nos nomes e lixo de compactador
@@ -731,7 +838,17 @@ A aba **Eu** é a tela de Configurações (`SettingsScreen`), com
   no Personalizado aparecem os estilos salvos e a cor de cada elemento;
 - **Preto AMOLED** (surface preta, só no escuro);
 - **Tamanho da fonte:** controle deslizante (0,85×–1,5×), aplicado via
-  `textScaler` no `MaterialApp.builder`;
+  `textScaler` no `MaterialApp.builder`. No máximo (e com margem até
+  ~2,5×) nenhuma tela corta item nem estoura: alturas fixas crescem ou
+  viram mínimas, texto importante quebra linha ou rola, ações de
+  cabeçalho descem para uma segunda faixa quando não cabem, e a fonte
+  do usuário nunca é encolhida para caber (sem `FittedBox` em texto).
+  Reticências só onde já eram o desenho (títulos de uma linha, nomes
+  após o teto de linhas, que também acompanha a fonte). Geometria da
+  fonte normal preservada; varredura de 2026-12-27 cobriu home,
+  nota, calendário/quadro, busca, editores, configurações/permissões,
+  diálogos/folhas e visualizadores, com testes de widget em escala
+  máxima (`test/widgets/font_max_*_test.dart`).
 - **Visualização padrão das notas:** Padrão (default) ou Caderno;
 - **Mostrar/Ocultar nome da mídia** (global; o rótulo e o ícone dizem a
   ação pelo estado atual — nomes ocultos, a opção diz "Mostrar nome da
@@ -758,7 +875,8 @@ As preferências são locais; nenhuma abre conexão de rede (invariante 69).
   (`ConversationSort`, em `AppSettings`). Ordem manual por arrasto fica no
   backlog.
 - **Modos:** lista, grade e detalhes (preferência global,
-  `ConversationListMode`).
+  `ConversationListMode`). O padrão é **grade** (instalação nova e
+  quem nunca escolheu); escolha já salva é mantida.
   - Detalhes: prévia da última anotação, quantidade de anotações, ícones
     de pin/cadeado.
   - Nota protegida mostra **"Conteúdo protegido"** e **nunca decifra**
@@ -804,7 +922,11 @@ As preferências são locais; nenhuma abre conexão de rede (invariante 69).
   esquerda, **sem balão, sem data e sem tag**. Mídia, documento, envelope
   e folha aparecem como linhas compactas alinhadas à esquerda. Seleção,
   mover, reordenar, detalhes, busca/destaque e calendário (pin) continuam
-  funcionando. O swipe de tag/detalhes fica **só no modo Padrão**; no
+  funcionando. O pin de marcação fica sobreposto no canto superior
+  esquerdo, inteiro dentro do balão a 1px das bordas e por cima do
+  conteúdo, sem reservar calha nem deslocar o conteúdo — balão marcado
+  e sem marcação têm a mesma geometria, em todos os tipos de anotação;
+  no Caderno, sobreposto no canto da linha, também sem reservar espaço. O swipe de tag/detalhes fica **só no modo Padrão**; no
   Caderno, tag e detalhes pelo menu de seleção (`⋮`).
 - **Escolha do modo:** `⋮` da nota → "Modo de visualização" (Seguir
   global · Padrão · Caderno). Resolução: nota > global > Padrão.
@@ -987,7 +1109,7 @@ A Folha é uma **Anotação dentro da nota** (`MessageType.folha`,
 - **Padrões de instalação nova**: tema do sistema, estilo Padrão, paleta 0
   (roxo `#6750A4`), AMOLED desligado, fonte 100%, visualização Padrão,
   mídia em miniatura ligada, ocultar nomes ligado, lista da Home por
-  atividade, lembrete padrão às 09:00.
+  atividade e exibida em grade, lembrete padrão às 09:00.
 - **Ícone em todo item de escolha/opção** (ícone + opção sempre): menu
   ⋮ da Home em dois níveis, menu da nota, diálogos de
   `RadioListTile`, Configurações, folhas de tag, filtro de busca, editor
@@ -1019,6 +1141,20 @@ A Folha é uma **Anotação dentro da nota** (`MessageType.folha`,
   recebem o idioma ativo para os textos gerados nelas saírem no idioma
   certo.
 - Trocar o idioma não altera dados de nota nem abre conexão de rede.
+- **Configuração aplica na hora, no app inteiro** (2026-12-27): mudar
+  idioma, tema, estilo/paleta, AMOLED ou tamanho da fonte reconstrói
+  todas as telas já construídas — barra inferior/trilho, abas mantidas
+  vivas, tela aberta atrás das Configurações, diálogos — sem sair e
+  voltar e sem tela meio traduzida, preservando estado, rolagem e
+  edição em andamento (`SettingsRebuilder` em `lib/app.dart`).
+- **Nota sem título acompanha o idioma**: o título automático é
+  marcador gravado, não nome do usuário; a exibição
+  (`Conversation.tituloExibido`) mostra "Sem título"/"Untitled"/
+  "Sin título"/"Sans titre" conforme o idioma atual e muda junto ao
+  trocar de idioma. Título escrito pelo usuário nunca é traduzido.
+  A flag `tituloAutomatico` viaja no backup; backup antigo sem ela
+  restaura o título gravado como antes, e a nota restaurada nasce
+  com o "Sem título" do idioma atual quando a flag vem ligada.
 
 ### RF30 (novo em 8.0) — Checklist e tabela dentro da anotação
 Uma anotação de texto pode ser uma **lista de tarefas (checklist)** ou
@@ -1348,8 +1484,17 @@ na recusa.
   e `zip_reader.dart`): memória constante qualquer que seja o tamanho,
   **Zip64** quando tamanho/offset/quantidade passam do limite clássico
   — sem teto de tamanho nem de entradas. O escritor grava método
-  *store* (sem compressão) em duas passadas em fluxo (CRC32 e cópia),
-  com cabeçalho local completo; o leitor lê a estrutura do diretório
+  *store* (sem compressão) em **leitura única** (2026-12-28): cada
+  arquivo é lido uma vez só, com cabeçalho local de CRC/tamanhos
+  zerados e bit 3 (data descriptor), CRC32 calculado durante a
+  cópia e descritor com assinatura + CRC + tamanhos reais após os
+  dados (tamanhos em 8 bytes na entrada zip64 pelo tamanho, 4 nos
+  demais casos); o diretório central carrega os valores reais. O
+  manifesto, já em memória, vai com cabeçalho completo, sem
+  descritor. Backup antigo de duas passadas continua restaurando.
+  Risco declarado: descompactador antigo que lê em fluxo sequencial
+  pode tropeçar no descritor — conferir abrindo o backup gerado em
+  gerenciador de arquivos/Explorer. O leitor lê a estrutura do diretório
   central (só metadados) e extrai cada entrada em fluxo, com progresso
   por bytes, teto de saída conferido **durante** a extração (zip-bomb
   que mente no tamanho declarado é abortado no meio, parcial apagado)
@@ -1422,16 +1567,42 @@ na recusa.
 ### RF39 (novo em 8.0) — Quadro de horários e gerenciar permissões
 - **Quadro de horários**: ícone no cabeçalho do calendário alterna
   calendário ↔ quadro. Tabela de rotina semanal fixa, segunda a
-  domingo, linhas de horário ajustáveis (início, fim e intervalo
-  persistidos; padrão 06:00–22:00 de 2 em 2 horas). Tocar numa
-  célula vazia cria item (título, dia, início/fim, cor); tocar no
-  item edita/exclui, em formulário padrão. Item do quadro **não**
+  domingo, cada linha de horário ajustável uma a uma em
+  "Ajustar horários" (adicionar, remover — mínimo uma — e pôr o
+  horário que quiser, duplicata recusada; sem horário de fim —
+  a última linha dura até as 24:00 e "Fora da faixa" é só antes
+  da primeira linha; padrão linhas 06:00–20:00 de 2 em 2 horas,
+  e a grade gerada
+  pelo ajuste antigo de início/fim/intervalo vira a lista
+  inicial sem perder nada). Remover a linha de um item/marcação
+  não apaga o dado: cai na linha anterior que o contém ou na
+  faixa "Fora da faixa". Sem dica no topo, a grade usa a tela.
+  Tocar numa
+  célula vazia cria item; tocar no item edita/exclui, em
+  formulário padrão só com título, detalhes (texto livre opcional)
+  e cor — dia e horário vêm da célula tocada e ficam fixos ao
+  editar; mover é segurar e arrastar o item para outro dia e/ou
+  linha (duração mantida, destino destacado, soltar fora volta
+  sem mudar; toque curto continua editando e arrastar sem segurar
+  continua rolando a grade; sem rolagem automática na borda).
+  Bloco na
+  célula não mostra horário (a posição na grade já diz): título
+  principal e detalhes discretos numa linha, se houver; lembrete
+  do calendário idem, sem hora no bloco. Item do quadro **não**
   aparece no calendário e não gera notificação. Marcações do
-  calendário **aparecem** no quadro como lembrete só de leitura no
-  dia correspondente da semana exibida (navegável anterior/hoje/
+  calendário **aparecem** no quadro como lembrete no dia
+  correspondente da semana exibida (navegável anterior/hoje/
   próxima; recorrência expandida; sem horário e fora da faixa em
   faixas próprias no topo da coluna); tocar abre os detalhes da
-  marcação como no calendário, sem revelar nota protegida. Quadro é
+  marcação como no calendário, sem revelar nota protegida.
+  Marcação pode ser arrastada (segurar e arrastar) em qualquer
+  estado — com horário, sem horário ou fora da faixa — para
+  mudar de horário como quiser, mas só dentro da **mesma data**:
+  linha atribui o horário dela e a faixa "Sem horário" (sempre
+  visível, mesmo vazia) tira o horário. É a mesma marcação, o
+  calendário reflete e os lembretes acompanham; recorrente muda
+  só aquela ocorrência. Soltar em outra data ou na faixa "Fora
+  da faixa" volta sem mudar nada, com aviso. Quadro é
   global do aparelho (JSON em preferências, sem migração de banco) e
   **não** entra no backup de nota, que é por nota.
 - **Gerenciar permissões** (Configurações): lista todas as
@@ -2216,12 +2387,11 @@ android/app/src/main/kotlin/com/example/simple_notes/
   de marca (INPI) e domínio não constam do código nem desta
   especificação como feitos — continuam decisão/pendência fora do app,
   sem nenhum domínio registrado pelo projeto até aqui.
-- **Anexos de nota protegida em claro:** os bytes dos arquivos
-  anexados ficam em claro no armazenamento e dentro do ZIP de backup
-  (texto, metadados, rascunho do compositor e rascunho de edição são
-  cifrados; título da nota e tags também ficam em claro). Termos/Sobre
-  declaram isso honestamente. Cifrar os bytes dos anexos protegidos
-  continua decisão em aberto — não documentar como existente.
+- **Só texto cifrado:** por decisão do Felipe (2026-12-28,
+  revertendo a cifragem de mídia do mesmo dia por peso), mídia,
+  tags, marcações e título da nota protegida ficam em claro em
+  disco e no backup; só o texto é cifrado. Termos/Sobre/README
+  declaram isso honestamente.
 - **Folha — colar imagem da área de transferência: não implementado.**
   Exige o plugin `super_clipboard` (o `Clipboard` do Flutter só trata
   texto) e Felipe **não aprovou** o plugin. A Folha recebe imagens só da

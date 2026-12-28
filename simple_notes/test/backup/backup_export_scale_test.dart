@@ -34,15 +34,25 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => tempDir.path,
     );
-    // Destino "salvar no dispositivo": o lado nativo copia o ZIP
-    // temporário para o Uri; aqui copia para um arquivo de verdade
-    // para o teste poder restaurar dele.
+    // Destino "salvar no dispositivo": prioridade direta — o
+    // lado nativo grava os blocos no Uri escolhido; aqui acumula
+    // num arquivo de verdade para o teste poder restaurar dele.
+    // 'write' (cópia do temporário) não pode aparecer.
     messenger.setMockMethodCallHandler(
       const MethodChannel('simple_notes/save_document'),
       (call) async {
-        if (call.method == 'write') {
-          final args = call.arguments as Map;
-          await File(args['path'] as String).copy(savedZip.path);
+        switch (call.method) {
+          case 'openDirect':
+            await savedZip.writeAsBytes(const [], flush: true);
+          case 'writeChunk':
+            final args = call.arguments as Map;
+            await savedZip.writeAsBytes(
+              args['bytes'] as Uint8List,
+              mode: FileMode.append,
+              flush: true,
+            );
+          case 'write':
+            throw StateError('cópia temporária não era esperada');
         }
         return null;
       },

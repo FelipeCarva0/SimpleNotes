@@ -73,7 +73,7 @@ class _PasswordSetupDialogState extends State<_PasswordSetupDialog> {
           children: [
             Text(
               tr('A nota "${widget.conversationTitle}" será protegida e ') +
-              tr('seus metadados serão cifrados. Guarde a senha: não há ') + tr('recuperação.'),
+              tr('só seus textos serão cifrados; mídia, tags e marcações ficam em claro. Guarde a senha: não há ') + tr('recuperação.'),
             ),
             const SizedBox(height: 12),
             LandscapeFieldPair(

@@ -12,7 +12,6 @@ const esTranslations = <String, String>{
   'Ela será gravada direto no destino que você escolher, sem arquivo temporário.': 'Se grabará directo en el destino que elijas, sin archivo temporal.',
   'Esta nota tem um backup em partes com': 'Esta nota tiene una copia en partes con',
   'Este lote já tem': 'Este lote ya tiene',
-  'Gravar direto no destino': 'Grabar directo en el destino',
   'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui: o lote continua de onde parou.': 'Mueve o comparte esta parte y borra la copia de este aparato, si la hay, para liberar espacio antes de la siguiente. Las partes ya generadas no se pierden si paras aquí: el lote continúa donde paró.',
   'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido gravado direto no destino; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Se parar ou fechar o aplicativo, o lote continua de onde parou. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'el espacio que Android libera para la aplicación ahora, con margen. Cada parte es un ZIP de copia válido grabado directo en el destino; entre una parte y otra puedes mover o compartir la parte generada y liberar espacio antes de la siguiente. Si paras o cierras la aplicación, el lote continúa donde paró. Para restaurar, elige las partes una por vez, en cualquier orden: recomponen la misma nota, sin duplicar.',
   'aproximadamente': 'aproximadamente',
@@ -80,12 +79,27 @@ const esTranslations = <String, String>{
   'Guarde o backup em um local seguro.':
       'Guarda la copia de seguridad en un lugar seguro.',
   'Backup cancelado.': 'Copia de seguridad cancelada.',
+  'Backup protegido': 'Copia protegida',
+  'Só os textos desta nota protegida são criptografados; mídia, tags, marcações e título vão em claro dentro do arquivo ZIP. ':
+      'Solo los textos de esta nota protegida están cifrados; medios, etiquetas, marcas y título van sin cifrar dentro del archivo ZIP. ',
+  'Decifrando mídia antiga da nota protegida...':
+      'Descifrando medios antiguos de la nota protegida...',
+  'Decifrando mídia do backup protegido...':
+      'Descifrando medios de la copia protegida...',
+  'Senha incorreta para este backup protegido. Nada foi extraído.':
+      'Contraseña incorrecta para esta copia protegida. No se extrajo nada.',
+  'Este backup protegido está incompleto e não pode ser restaurado.':
+      'Esta copia protegida está incompleta y no puede restaurarse.',
   'Restauração cancelada.': 'Restauración cancelada.',
   'Backup criado.': 'Copia de seguridad creada.',
   'Backup salvo no dispositivo.':
       'Copia de seguridad guardada en el dispositivo.',
   'Gravando direto no destino, sem arquivo temporário.':
       'Grabando directo en el destino, sin archivo temporal.',
+  'Se escolher um arquivo existente, ele será substituído.':
+      'Si eliges un archivo existente, será reemplazado.',
+  'O destino recusou a gravação direta; gerando arquivo temporário para salvar.':
+      'El destino rechazó la grabación directa; generando un archivo temporal para guardar.',
   'Backup grande demais para compartilhar':
       'Copia demasiado grande para compartir',
   'A geração do backup foi interrompida.':
@@ -518,7 +532,7 @@ const esTranslations = <String, String>{
   'opções desta tela voltam ao padrão de instalação nova. ': 'los ajustes de esta pantalla vuelven a los valores de una instalación nueva. ',
   'poderia truncar o conteúdo).': 'podría truncar el contenido).',
   'recuperação.': 'recuperación.',
-  'seus metadados serão cifrados. Guarde a senha: não há ': 'sus metadatos se cifrarán. Guarda la contraseña: no hay ',
+  'só seus textos serão cifrados; mídia, tags e marcações ficam em claro. Guarde a senha: não há ': 'solo sus textos se cifrarán; medios, etiquetas y marcas quedan sin cifrar. Guarda la contraseña: no hay ',
   'suas notas não são apagadas': 'tus notas no se eliminan',
   'válidos; removida(s).': 'válidos; eliminada(s).',
   'Áudio': 'Audio',

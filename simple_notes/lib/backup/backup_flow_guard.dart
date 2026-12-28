@@ -15,17 +15,24 @@
 /// - exportação ativa de verdade (gerando/gravando bytes);
 /// - última atividade (progresso, diálogo, transição de fase).
 ///
-/// Clicar backup de novo só é recusado enquanto há exportação
-/// ativa ou diálogo do fluxo na tela. Fluxo aberto sem exportação,
-/// sem diálogo e sem atividade há mais de [staleAfter] é tratado
-/// como pendurado invisível: a trava é tomada pela nova tentativa
-/// (geração nova) e o fluxo antigo, se um dia retomar, não libera
-/// a trava do novo nem mostra resultado por cima dele.
+/// Clicar backup de novo só é recusado enquanto há diálogo do
+/// fluxo na tela ou atividade recente. Exportação de verdade tem
+/// o diálogo de progresso na tela; `exportActive` sem diálogo é
+/// espera que não exporta (folha de compartilhar aguardando o
+/// resultado do sistema, cancelamento encerrando, limpeza final)
+/// — se essa espera pendurar sem atividade por mais de
+/// [staleAfter], o fluxo é tratado como pendurado invisível: a
+/// trava é tomada pela nova tentativa (geração nova) e o fluxo
+/// antigo, se um dia retomar, não libera a trava do novo nem
+/// mostra resultado por cima dele. Exigir também
+/// `!exportActive` aqui prendia a trava para sempre quando a
+/// espera pendurava com a exportação ainda marcada ativa
+/// (reincidência relatada em 2026-12-28).
 class BackupFlowGuard {
   BackupFlowGuard({this.staleAfter = const Duration(seconds: 20)});
 
-  /// Sem exportação, sem diálogo e sem atividade por este tempo, o
-  /// fluxo é considerado pendurado invisível.
+  /// Sem diálogo e sem atividade por este tempo, o fluxo é
+  /// considerado pendurado invisível.
   final Duration staleAfter;
 
   int _generation = 0;
@@ -39,13 +46,12 @@ class BackupFlowGuard {
   int get generation => _generation;
 
   /// Tenta abrir um fluxo novo. Devolve a geração do fluxo, ou
-  /// null se há backup de verdade em andamento (exportando ou com
-  /// diálogo do fluxo na tela, ou atividade recente).
+  /// null se há backup de verdade em andamento (diálogo do fluxo
+  /// na tela ou atividade recente).
   int? tryAcquire({DateTime? now}) {
     final at = now ?? DateTime.now();
     if (_flowOpen) {
       final stale =
-          !_exportActive &&
           !_dialogShown &&
           at.difference(_lastActivity) > staleAfter;
       if (!stale) return null;

@@ -4,12 +4,28 @@ import 'package:uuid/uuid.dart';
 import '../calendar/calendar_mark.dart';
 import '../calendar/recurrence.dart';
 import '../database/app_database.dart';
+import '../security/password_crypto.dart';
 
 class CalendarRepository {
   final AppDatabase db;
   final _uuid = const Uuid();
 
+  /// Chave da sessão da nota (registrada pelo provider). Só
+  /// serve para ler marcação legada ainda cifrada (versão
+  /// revertida de 2026-12-28) antes da decifragem no
+  /// desbloqueio; marcação nova nasce em claro, protegida ou
+  /// não. Bloqueada, a legada lê como sem título/descrição.
+  List<int>? Function(String conversationId)? keyProvider;
+
   CalendarRepository(this.db);
+
+  Future<List<CalendarMark>> _decodeAll(List<CalendarMarkRow> rows) async {
+    final marks = <CalendarMark>[];
+    for (final row in rows) {
+      marks.add(await _toMark(row));
+    }
+    return marks;
+  }
 
   Stream<List<CalendarMark>> watchAll() =>
       (db.select(db.calendarMarks)..orderBy([
@@ -17,17 +33,16 @@ class CalendarRepository {
             (mark) => OrderingTerm.asc(mark.horaMinutos),
           ]))
           .watch()
-          .map((rows) => rows.map(_toMark).toList());
+          .asyncMap(_decodeAll);
 
-  Future<List<CalendarMark>> getAll() async =>
-      (await (db.select(db.calendarMarks)
-                ..orderBy([
-                  (mark) => OrderingTerm.asc(mark.data),
-                  (mark) => OrderingTerm.asc(mark.horaMinutos),
-                ]))
-              .get())
-          .map(_toMark)
-          .toList();
+  Future<List<CalendarMark>> getAll() async => _decodeAll(
+    await (db.select(db.calendarMarks)
+          ..orderBy([
+            (mark) => OrderingTerm.asc(mark.data),
+            (mark) => OrderingTerm.asc(mark.horaMinutos),
+          ]))
+        .get(),
+  );
 
   Future<List<MarkReminder>> allReminders() async =>
       (await db.select(db.markReminders).get())
@@ -55,7 +70,7 @@ class CalendarRepository {
             ..where((mark) => mark.conversationId.equals(conversationId))
             ..orderBy([(mark) => OrderingTerm.asc(mark.data)]))
           .watch()
-          .map((rows) => rows.map(_toMark).toList());
+          .asyncMap(_decodeAll);
 
   Future<CalendarMark?> byId(String id) async {
     final row = await (db.select(
@@ -83,14 +98,14 @@ class CalendarRepository {
     CalendarMarkDraft draft, {
     Iterable<int> reminderOffsets = const [],
   }) async {
-    final redactContent = await _validateDraft(draft);
+    await _validateDraft(draft);
     final offsets = _validateReminderOffsets(reminderOffsets);
     final id = _uuid.v4();
     final now = DateTime.now();
     await db.transaction(() async {
       await db
           .into(db.calendarMarks)
-          .insert(_toCompanion(id, draft, now, redactContent));
+          .insert(await _toCompanion(id, draft, now));
       await _insertReminders(id, offsets);
     });
     return id;
@@ -102,15 +117,14 @@ class CalendarRepository {
   }) async {
     final values = drafts.toList();
     if (values.isEmpty) return const [];
-    final redactions = <bool>[];
     for (final draft in values) {
-      redactions.add(await _validateDraft(draft));
+      await _validateDraft(draft);
     }
     final offsets = _validateReminderOffsets(reminderOffsets);
     return db.transaction(() async {
       final ids = <String>[];
       for (var index = 0; index < values.length; index++) {
-        ids.add(await _insertMark(values[index], offsets, redactions[index]));
+        ids.add(await _insertMark(values[index], offsets));
       }
       return ids;
     });
@@ -123,11 +137,11 @@ class CalendarRepository {
   }) async {
     final existing = await byId(id);
     if (existing == null) throw StateError('A marcação não existe mais.');
-    final redactContent = await _validateDraft(draft);
+    await _validateDraft(draft);
     final offsets = _validateReminderOffsets(reminderOffsets);
     await db.transaction(() async {
       await (db.update(db.calendarMarks)..where((mark) => mark.id.equals(id)))
-          .write(_toCompanion(id, draft, existing.createdAt, redactContent));
+          .write(await _toCompanion(id, draft, existing.createdAt));
       await (db.delete(
         db.markReminders,
       )..where((reminder) => reminder.markId.equals(id))).go();
@@ -165,7 +179,7 @@ class CalendarRepository {
   }) async {
     final existing = await byId(markId);
     if (existing == null) throw StateError('A marcação não existe mais.');
-    final redactContent = await _validateDraft(draft);
+    await _validateDraft(draft);
     final offsets = _validateReminderOffsets(reminderOffsets);
     final occurrenceDate = CalendarMark.dateOnly(occurrence);
 
@@ -174,7 +188,7 @@ class CalendarRepository {
         await (db.update(
           db.calendarMarks,
         )..where((mark) => mark.id.equals(markId))).write(
-          _toCompanion(markId, draft, existing.createdAt, redactContent),
+          await _toCompanion(markId, draft, existing.createdAt),
         );
         await _replaceReminders(markId, offsets);
         return markId;
@@ -193,13 +207,7 @@ class CalendarRepository {
         await (db.update(
           db.calendarMarks,
         )..where((mark) => mark.id.equals(markId))).write(
-          _toCompanion(
-            markId,
-            originalDraft,
-            existing.createdAt,
-            existing.conversationId != null &&
-                (await _isProtected(existing.conversationId!)),
-          ),
+          await _toCompanion(markId, originalDraft, existing.createdAt),
         );
         final overrideDraft = _draftWith(
           draft,
@@ -211,7 +219,11 @@ class CalendarRepository {
           recurrenceCount: null,
           exceptions: const [],
         );
-        return _insertMark(overrideDraft, offsets, redactContent);
+        return _insertMark(
+          overrideDraft,
+          offsets,
+          preserveEncryptedFromId: markId,
+        );
       }
 
       final previousDate = occurrenceDate.subtract(const Duration(days: 1));
@@ -231,15 +243,17 @@ class CalendarRepository {
           recurrenceUntil: previousDate,
           clearRecurrenceCount: true,
         );
-        final oldRedact = existing.conversationId != null &&
-            (await _isProtected(existing.conversationId!));
         await (db.update(
           db.calendarMarks,
         )..where((mark) => mark.id.equals(markId))).write(
-          _toCompanion(markId, truncated, existing.createdAt, oldRedact),
+          await _toCompanion(markId, truncated, existing.createdAt),
         );
       }
-      return _insertMark(draft, offsets, redactContent);
+      return _insertMark(
+        draft,
+        offsets,
+        preserveEncryptedFromId: markId,
+      );
     });
   }
 
@@ -277,12 +291,10 @@ class CalendarRepository {
       recurrenceUntil: previousDate,
       clearRecurrenceCount: true,
     );
-    final redact = existing.conversationId != null &&
-        (await _isProtected(existing.conversationId!));
     await (db.update(
       db.calendarMarks,
     )..where((mark) => mark.id.equals(markId))).write(
-      _toCompanion(markId, truncated, existing.createdAt, redact),
+      await _toCompanion(markId, truncated, existing.createdAt),
     );
   }
 
@@ -292,15 +304,43 @@ class CalendarRepository {
     )..where((mark) => mark.id.equals(id))).go();
   }
 
-  CalendarMark _toMark(CalendarMarkRow row) {
+  Future<CalendarMark> _toMark(CalendarMarkRow row) async {
     final typeIndex = row.recurrenciaTipo;
     if (typeIndex < 0 || typeIndex >= RecurrenceType.values.length) {
       throw FormatException('Tipo de recorrência inválido: $typeIndex.');
     }
+    var title = row.titulo;
+    var description = row.descricao;
+    final convId = row.conversationId;
+    if (convId != null &&
+        (PasswordCrypto.looksEncrypted(title) ||
+            PasswordCrypto.looksEncrypted(description))) {
+      final key = keyProvider?.call(convId);
+      if (key == null) {
+        title = null;
+        description = null;
+      } else {
+        try {
+          if (title != null && PasswordCrypto.looksEncrypted(title)) {
+            title = await PasswordCrypto.decryptField(title, key);
+          }
+          if (description != null &&
+              PasswordCrypto.looksEncrypted(description)) {
+            description = await PasswordCrypto.decryptField(
+              description,
+              key,
+            );
+          }
+        } catch (_) {
+          title = null;
+          description = null;
+        }
+      }
+    }
     return CalendarMark(
       id: row.id,
-      title: row.titulo,
-      description: row.descricao,
+      title: title,
+      description: description,
       date: CalendarMark.dateOnly(row.data),
       timeMinutes: row.horaMinutos,
       conversationId: row.conversationId,
@@ -317,17 +357,44 @@ class CalendarRepository {
     );
   }
 
-  CalendarMarksCompanion _toCompanion(
+  Future<CalendarMarksCompanion> _toCompanion(
     String id,
     CalendarMarkDraft draft,
-    DateTime createdAt,
-    bool redactContent,
-  ) {
+    DateTime createdAt, {
+    String? preserveEncryptedFromId,
+  }) async {
+    // Título/descrição em claro. Exceção legada: marcação ainda
+    // cifrada editada com a nota bloqueada chega aqui com
+    // título/descrição nulos (não deu para ler); preservar o
+    // valor cifrado cru em vez de apagar, para decifrar no
+    // próximo desbloqueio. Com a chave na sessão, nulo é
+    // limpeza intencional e vale.
+    var title = draft.title;
+    var description = draft.description;
+    if (title == null || description == null) {
+      final raw = await (db.select(db.calendarMarks)
+            ..where(
+              (mark) => mark.id.equals(preserveEncryptedFromId ?? id),
+            ))
+          .getSingleOrNull();
+      final convId = raw?.conversationId ?? draft.conversationId;
+      final locked =
+          convId == null || keyProvider?.call(convId) == null;
+      if (locked && raw != null) {
+        if (title == null && PasswordCrypto.looksEncrypted(raw.titulo)) {
+          title = raw.titulo;
+        }
+        if (description == null &&
+            PasswordCrypto.looksEncrypted(raw.descricao)) {
+          description = raw.descricao;
+        }
+      }
+    }
     final recurring = draft.recurrenceType != RecurrenceType.none;
     return CalendarMarksCompanion.insert(
       id: id,
-      titulo: Value(redactContent ? null : draft.title),
-      descricao: Value(redactContent ? null : draft.description),
+      titulo: Value(title),
+      descricao: Value(description),
       data: CalendarMark.dateOnly(draft.date),
       horaMinutos: Value(draft.timeMinutes),
       conversationId: Value(draft.conversationId),
@@ -358,13 +425,20 @@ class CalendarRepository {
 
   Future<String> _insertMark(
     CalendarMarkDraft draft,
-    List<int> offsets,
-    bool redactContent,
-  ) async {
+    List<int> offsets, {
+    String? preserveEncryptedFromId,
+  }) async {
     final id = _uuid.v4();
     await db
         .into(db.calendarMarks)
-        .insert(_toCompanion(id, draft, DateTime.now(), redactContent));
+        .insert(
+          await _toCompanion(
+            id,
+            draft,
+            DateTime.now(),
+            preserveEncryptedFromId: preserveEncryptedFromId,
+          ),
+        );
     await _insertReminders(id, offsets);
     return id;
   }
@@ -423,15 +497,7 @@ class CalendarRepository {
     exceptions: exceptions ?? draft.exceptions,
   );
 
-  Future<bool> _isProtected(String conversationId) async {
-    final row = await (db.select(
-      db.conversations,
-    )..where((conversation) => conversation.id.equals(conversationId)))
-        .getSingleOrNull();
-    return row?.protegidoPorSenha ?? false;
-  }
-
-  Future<bool> _validateDraft(CalendarMarkDraft draft) async {
+  Future<void> _validateDraft(CalendarMarkDraft draft) async {
     if ((draft.conversationId == null) != (draft.messageId == null)) {
       throw ArgumentError(
         'Uma marcação ligada precisa informar nota e anotação.',
@@ -467,7 +533,7 @@ class CalendarRepository {
 
     final conversationId = draft.conversationId;
     final messageId = draft.messageId;
-    if (conversationId == null || messageId == null) return false;
+    if (conversationId == null || messageId == null) return;
 
     final conversation = await (db.select(
       db.conversations,
@@ -480,7 +546,6 @@ class CalendarRepository {
         message.conversationId != conversationId) {
       throw StateError('A anotação selecionada não existe mais.');
     }
-    return conversation.protegidoPorSenha;
   }
 
   List<int> _validateReminderOffsets(Iterable<int> offsets) {

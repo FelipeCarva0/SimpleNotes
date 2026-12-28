@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/tag.dart';
 import '../repositories/tag_repository.dart';
-import 'conversation_providers.dart' show appDatabaseProvider;
+import 'conversation_providers.dart'
+    show appDatabaseProvider, conversationRepositoryProvider;
 import 'package:drift/drift.dart';
 
-final tagRepositoryProvider = Provider<TagRepository>(
-  (ref) => TagRepository(ref.watch(appDatabaseProvider)),
-);
+final tagRepositoryProvider = Provider<TagRepository>((ref) {
+  final repo = TagRepository(ref.watch(appDatabaseProvider));
+  repo.keyProvider = (id) =>
+      ref.read(conversationRepositoryProvider).unlockedKeyOrNull(id);
+  return repo;
+});
 
 /// Todas as Tags, em ordem alfabética, atualizando ao vivo. A UI monta um
 /// `Map<String, Tag>` a partir dela para resolver a tag de cada anotação.

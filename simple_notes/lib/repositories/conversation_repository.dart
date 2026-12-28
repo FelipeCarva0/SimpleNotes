@@ -5,8 +5,11 @@ import '../database/app_database.dart';
 import '../database/tables.dart' show MessageType, Messages;
 import '../models/conversation.dart';
 import '../models/message.dart';
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import '../storage/media_storage.dart';
+import '../security/media_crypto.dart';
 import '../security/password_crypto.dart';
 import 'new_message.dart';
 import 'tag_repository.dart';
@@ -42,6 +45,13 @@ class ConversationRepository {
   /// para disco. É o que permite os streams de anotações entregarem os campos já
   /// decifrados sem que a `ChatScreen` saiba de criptografia.
   final Map<String, List<int>> _unlockedKeys = {};
+
+  /// Chaves de mídia legadas (DEK) das notas desbloqueadas.
+  /// A cifragem de mídia foi revertida em 2026-12-28 por peso:
+  /// mídia nova entra em claro e só o texto é cifrado. A DEK só
+  /// existe para decifrar o que a versão revertida cifrou; ao
+  /// fim da decifragem ela é apagada do disco.
+  final Map<String, List<int>> _mediaKeys = {};
   final Map<String, _DecryptedFields> _plaintextCache = {};
 
   /// True se a nota está protegida e a chave está na sessão (ou seja,
@@ -52,6 +62,9 @@ class ConversationRepository {
   /// Remove a chave da sessão (usado pelo "Bloquear" e ao fechar o app).
   void lockConversation(String conversationId) {
     _unlockedKeys.remove(conversationId);
+    _mediaKeys.remove(conversationId);
+    // Cache decifrado legado não sobrevive ao bloqueio.
+    unawaited(storage.clearDecryptedCache(conversationId));
     _plaintextCache.removeWhere((_, _) => true);
     // Rascunho de edição decifrado é conteúdo da nota: sai da
     // memória junto com a chave (o arquivo cifrado fica em disco).
@@ -60,11 +73,228 @@ class ConversationRepository {
 
   void lockAll() {
     _unlockedKeys.clear();
+    _mediaKeys.clear();
+    unawaited(storage.clearDecryptedCache());
     _plaintextCache.clear();
     EditDraftStore.clearAnnotationMemory();
   }
 
-  ConversationRepository(this.db, this.storage);
+  ConversationRepository(this.db, this.storage) {
+    storage.mediaKeyProvider = (conversationId) async {
+      final cached = _mediaKeys[conversationId];
+      if (cached != null) return cached;
+      final passwordKey = _unlockedKeys[conversationId];
+      if (passwordKey == null) return null;
+      return _loadLegacyMediaKey(conversationId, passwordKey);
+    };
+  }
+
+  Future<File> _mediaKeyFile(String conversationId) =>
+      storage.resolveStored('media/$conversationId/.chave-midia');
+
+  /// DEK legada guardada em disco, desembrulhada com a chave da
+  /// senha. Nunca cria uma nova: sem arquivo, não há mídia
+  /// legada para decifrar nesta nota.
+  Future<List<int>?> _loadLegacyMediaKey(
+    String conversationId,
+    List<int> passwordKey,
+  ) async {
+    final cached = _mediaKeys[conversationId];
+    if (cached != null) return cached;
+    final file = await _mediaKeyFile(conversationId);
+    if (!await file.exists()) return null;
+    final wrapped = (await file.readAsString()).trim();
+    final dek = base64Decode(
+      await PasswordCrypto.decryptField(wrapped, passwordKey),
+    );
+    _mediaKeys[conversationId] = dek;
+    return dek;
+  }
+
+  /// Decifra de volta o legado da versão revertida de
+  /// 2026-12-28: tags/marcações cifradas voltam em claro e a
+  /// mídia cifrada é decifrada em fluxo, arquivo a arquivo com
+  /// troca atômica e pílula de progresso. Idempotente e
+  /// interrompível sem corromper: o que já está em claro não é
+  /// tocado e o resto completa no próximo desbloqueio.
+  ///
+  /// Devolve quantos arquivos continuam cifrados (sem DEK ou
+  /// ilegíveis): eles ficam como estão, com a DEK preservada
+  /// para nova tentativa — nunca apagados nem fingidos em
+  /// claro. Quem vai remover/trocar a senha ou exportar backup
+  /// precisa tratar esse resto antes de seguir.
+  Future<int> decryptLegacyProtectedContent(
+    String conversationId,
+    List<int> passwordKey,
+  ) async {
+    await _transformTagsAndMarks(conversationId, (stored) async {
+      if (!PasswordCrypto.looksEncrypted(stored)) return stored;
+      try {
+        return await PasswordCrypto.decryptField(stored, passwordKey);
+      } catch (_) {
+        // Valor em claro que só parece cifrado, ou corrompido:
+        // fica como está, sem travar o desbloqueio.
+        return stored;
+      }
+    });
+
+    final rows = await getMessageRowsRaw(conversationId);
+    // Varredura do legado fora da thread principal: abrir cada
+    // anexo com await aqui, antes de cada backup/desbloqueio,
+    // disputava a interface numa nota média (ANR 2026-12-28).
+    final candidates = <String>[
+      for (final row in rows)
+        if (row.arquivoPath != null) row.arquivoPath!,
+    ];
+    final candidateFiles = <File>[
+      for (final path in candidates) await storage.resolveStored(path),
+    ];
+    final encryptedFlags =
+        await MediaCrypto.scanEncryptedInBackground([
+          for (final file in candidateFiles) file.path,
+        ]);
+    final pending = <String>[
+      for (var i = 0; i < candidates.length; i++)
+        if (encryptedFlags[i]) candidates[i],
+    ];
+
+    var remaining = 0;
+    if (pending.isNotEmpty) {
+      List<int>? dek;
+      try {
+        dek = await _loadLegacyMediaKey(conversationId, passwordKey);
+      } catch (_) {
+        dek = null;
+      }
+      if (dek == null) {
+        remaining = pending.length;
+      } else {
+        // Cópia final: `dek` é mutável e capturado pelo closure
+        // abaixo, então o Dart não promove o não-nulo.
+        final mediaKey = dek;
+        // Decifragem em isolate: o AES-GCM em Dart puro na
+        // thread principal era o ANR do backup de nota média
+        // protegida. Aqui só a troca atômica por arquivo, com
+        // respiro entre elas.
+        final pendingFiles = <File>[
+          for (final path in pending) await storage.resolveStored(path),
+        ];
+        await BackgroundLoading.run(
+          tr('Decifrando mídia antiga da nota protegida...'),
+          (task) async {
+            final errors = await MediaCrypto.decryptFilesInBackground(
+              jobs: [
+                for (final file in pendingFiles)
+                  (
+                    source: file.path,
+                    destination: '${file.path}.decifrando.tmp',
+                    inPlace: false,
+                  ),
+              ],
+              key: mediaKey,
+              onFileProgress: (done, total) =>
+                  task.update(current: done, total: total),
+            );
+            for (var i = 0; i < pending.length; i++) {
+              final file = pendingFiles[i];
+              final tmp = File('${file.path}.decifrando.tmp');
+              if (errors[i] == null) {
+                try {
+                  await tmp.rename(file.path);
+                  await storage.deleteThumbnail(pending[i]);
+                } catch (_) {
+                  remaining++;
+                }
+              } else {
+                remaining++;
+                try {
+                  if (await tmp.exists()) await tmp.delete();
+                } catch (_) {}
+              }
+              if (i % 50 == 49) {
+                await Future<void>.delayed(Duration.zero);
+              }
+            }
+          },
+        );
+      }
+    }
+
+    if (remaining == 0) {
+      // Legado resolvido: DEK e cache decifrado somem.
+      await storage.clearDecryptedCache(conversationId);
+      _mediaKeys.remove(conversationId);
+      final keyFile = await _mediaKeyFile(conversationId);
+      if (await keyFile.exists()) await keyFile.delete();
+    }
+    return remaining;
+  }
+
+  /// Aplica [transform] a nome/cor das tags e título/descrição
+  /// das marcações ligadas à nota. Usado só para decifrar o
+  /// legado cifrado de volta ao claro; tag/marcação nova já
+  /// nasce em claro.
+  Future<void> _transformTagsAndMarks(
+    String conversationId,
+    Future<String> Function(String value) transform,
+  ) async {
+    final tags = await (db.select(
+      db.tags,
+    )..where((t) => t.conversationId.equals(conversationId))).get();
+    for (final tag in tags) {
+      final nome = await transform(tag.nome);
+      final cor = await transform(tag.cor);
+      if (nome == tag.nome && cor == tag.cor) continue;
+      await (db.update(db.tags)..where((t) => t.id.equals(tag.id))).write(
+        TagsCompanion(nome: Value(nome), cor: Value(cor)),
+      );
+    }
+    final marks = await (db.select(
+      db.calendarMarks,
+    )..where((m) => m.conversationId.equals(conversationId))).get();
+    for (final mark in marks) {
+      final titulo = mark.titulo == null
+          ? null
+          : await transform(mark.titulo!);
+      final descricao = mark.descricao == null
+          ? null
+          : await transform(mark.descricao!);
+      if (titulo == mark.titulo && descricao == mark.descricao) {
+        continue;
+      }
+      await (db.update(
+        db.calendarMarks,
+      )..where((m) => m.id.equals(mark.id))).write(
+        CalendarMarksCompanion(
+          titulo: mark.titulo == null
+              ? const Value.absent()
+              : Value(titulo),
+          descricao: mark.descricao == null
+              ? const Value.absent()
+              : Value(descricao),
+        ),
+      );
+    }
+  }
+
+  /// Troca de senha com legado ainda cifrado: reembrulha a DEK
+  /// com a chave nova para a decifragem continuar possível.
+  /// Sem DEK em disco, não faz nada.
+  Future<void> _rewrapLegacyMediaKey(
+    String conversationId,
+    List<int> oldKey,
+    List<int> newKey,
+  ) async {
+    final dek = await _loadLegacyMediaKey(conversationId, oldKey);
+    if (dek == null) return;
+    final file = await _mediaKeyFile(conversationId);
+    await file.parent.create(recursive: true);
+    await file.writeAsString(
+      await PasswordCrypto.encryptField(base64Encode(dek), newKey),
+      flush: true,
+    );
+    _mediaKeys[conversationId] = dek;
+  }
 
   Stream<List<Conversation>> watchAll() {
     final query = db.select(db.conversations)
@@ -451,6 +681,20 @@ class ConversationRepository {
         null) {
       title = '$originalTitle ($restored $suffix)';
       suffix++;
+    }
+
+    // Legado: manifesto com DEK embrulhada (backup formato 5
+    // restaurado por outro caminho, sem decifrar antes) volta
+    // para o disco da nota restaurada, para a mídia ainda
+    // cifrada decifrar no primeiro desbloqueio. O fluxo normal
+    // de restauração já decifra e não traz a DEK até aqui.
+    final wrappedMediaKey = conversation['chaveMidiaCifrada'] as String?;
+    if (wrappedMediaKey != null && wrappedMediaKey.isNotEmpty) {
+      final keyFile = await _mediaKeyFile(newConversationId);
+      if (!await keyFile.exists()) {
+        await keyFile.parent.create(recursive: true);
+        await keyFile.writeAsString(wrappedMediaKey, flush: true);
+      }
     }
 
     final copiedPaths = <String>[];
@@ -1643,10 +1887,31 @@ class ConversationRepository {
           tagMap[originTagId] = null;
           continue;
         }
+        var tagNome = tag.nome;
+        var tagCor = tag.cor;
+        // Tag legada ainda cifrada: decifra com a chave da origem
+        // se ela estiver desbloqueada; sem chave, não leva a tag
+        // (nunca grava o ciphertext como se fosse nome em claro).
+        final sourceKey = _unlockedKeys[tag.conversationId];
+        if (PasswordCrypto.looksEncrypted(tagNome)) {
+          if (sourceKey == null) {
+            tagMap[originTagId] = null;
+            continue;
+          }
+          try {
+            tagNome = await PasswordCrypto.decryptField(tagNome, sourceKey);
+            if (PasswordCrypto.looksEncrypted(tagCor)) {
+              tagCor = await PasswordCrypto.decryptField(tagCor, sourceKey);
+            }
+          } catch (_) {
+            tagMap[originTagId] = null;
+            continue;
+          }
+        }
         final created = await tagRepo.createOrGet(
           conversationId: destinationConversationId,
-          nome: tag.nome,
-          cor: tag.cor,
+          nome: tagNome,
+          cor: tagCor,
         );
         tagMap[originTagId] = created.id;
       }
@@ -2677,6 +2942,8 @@ class ConversationRepository {
     // Deixa a nota desbloqueada na sessão (usuário acabou de provar a
     // senha ao ativar).
     _unlockedKeys[id] = key;
+    // Só o texto é cifrado: mídia, tags e marcações ficam em
+    // claro (decisão de 2026-12-28, peso da cifragem de mídia).
   }
 
   /// Desativa a proteção: verifica a senha, **decifra** todas as anotações
@@ -2714,6 +2981,20 @@ class ConversationRepository {
     final actualHash = await PasswordCrypto.hashKey(key);
     if (!PasswordCrypto.constantTimeEquals(actualHash, expectedHash)) {
       throw StateError('Senha incorreta.');
+    }
+
+    // Legado cifrado (mídia/tags/marcações da versão revertida)
+    // decifra antes de o banco abrir a nota. Se algo continuar
+    // cifrado, remover a senha perderia a chave dele: aborta
+    // mantendo a nota protegida, sem perder dado.
+    _unlockedKeys[id] = key;
+    final remaining = await decryptLegacyProtectedContent(id, key);
+    if (remaining > 0) {
+      throw StateError(
+        'Ainda há mídia antiga cifrada nesta nota que não pôde '
+        'ser decifrada. A senha foi mantida para não perder '
+        'esses arquivos.',
+      );
     }
 
     await db.transaction(() async {
@@ -2833,6 +3114,11 @@ class ConversationRepository {
       throw StateError('Senha atual incorreta.');
     }
 
+    // Legado cifrado decifra com a chave antiga antes da troca;
+    // o que restar cifrado mantém a DEK reembrulhada abaixo.
+    _unlockedKeys[id] = oldKey;
+    await decryptLegacyProtectedContent(id, oldKey);
+
     final newSalt = PasswordCrypto.newSaltBase64();
     final newKey = await PasswordCrypto.deriveKeyInIsolate(
       password: newPassword,
@@ -2945,6 +3231,10 @@ class ConversationRepository {
       }
     });
 
+    // Tags/marcações já estão em claro; só a DEK legada, se
+    // ainda houver mídia cifrada, reembrulha com a chave nova.
+    await _rewrapLegacyMediaKey(id, oldKey, newKey);
+
     // Mantém a sessão desbloqueada com a nova chave.
     _unlockedKeys[id] = newKey;
   }
@@ -2975,7 +3265,10 @@ class ConversationRepository {
       return null;
     }
 
-    if (cacheKey) _unlockedKeys[id] = key;
+    if (cacheKey) {
+      _unlockedKeys[id] = key;
+      await decryptLegacyProtectedContent(id, key);
+    }
     return key;
   }
 
@@ -2998,6 +3291,7 @@ class ConversationRepository {
       return false;
     }
     _unlockedKeys[conversationId] = key;
+    await decryptLegacyProtectedContent(conversationId, key);
     return true;
   }
 

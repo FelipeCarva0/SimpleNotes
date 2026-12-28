@@ -8,11 +8,13 @@
 /// registrados no banco (sem stat em cada arquivo), consulta a
 /// cota restante e o alocável ao Android e escolhe de primeira:
 ///
-/// - [temporary]: cabe no arquivo temporário dentro do app.
-/// - [direct]: não cabe no temporário (salvando, temporário +
-///   cópia no destino dobrariam a cota), mas cabe gravando
-///   direto no destino escolhido, com pedido de alocação se
-///   preciso.
+/// - [temporary]: compartilhar, que precisa do arquivo pronto
+///   dentro do app para a folha do sistema. Salvando, o
+///   temporário é só reserva se o provedor recusar abrir o
+///   destino direto antes de qualquer byte.
+/// - [direct]: salvar no dispositivo, direto no destino
+///   escolhido de primeira — uma escrita só, sem gerar o ZIP
+///   dentro do app e copiar depois (processo dobrado).
 /// - [batch]: não cabe inteiro em nenhum dos dois; o plano em
 ///   partes abre de imediato, sem tentativa condenada.
 ///
@@ -69,10 +71,12 @@ class BackupPreflight {
 /// Decide o caminho a partir dos números do preflight. Função
 /// pura: nenhum byte de mídia é gravado para decidir.
 ///
-/// [saveToDevice] muda a conta do temporário: salvando, o ZIP
-/// temporário e a cópia no destino coexistem e os dois contam
-/// na cota, então o temporário só é o caminho quando o dobro
-/// cabe; cabendo uma vez no alocável, o direto evita a cópia.
+/// Prioridade à abordagem direta (2026-12-28): salvando, o
+/// destino já é conhecido antes de gerar, então o direto é o
+/// caminho sempre que uma cópia cabe no espaço liberado — sem
+/// exigir o dobro da cota para o processo dobrado gerar+copiar.
+/// Sem números do sistema, direto também: se o provedor recusar
+/// abrir, o serviço cai para o temporário como reserva.
 /// Compartilhando não há escrita direta: acima da cota
 /// restante a decisão é [BackupPath.batch] e a tela avisa de
 /// imediato oferecendo salvar direto (quando cabe no alocável)
@@ -89,20 +93,15 @@ BackupPath decideBackupPath({
     }
     return BackupPath.batch;
   }
-  if (freeBytes != null && estimatedBytes * 2 <= freeBytes) {
-    return BackupPath.temporary;
-  }
-  if (allocatableBytes != null) {
-    return estimatedBytes <= allocatableBytes
-        ? BackupPath.direct
-        : BackupPath.batch;
-  }
-  if (freeBytes == null) return BackupPath.temporary;
-  // Sem alocável informado (outro volume ou API indisponível):
-  // o direto não dobra a cota e é a tentativa certa antes das
-  // partes; se o destino recusar, a rede de segurança oferece
-  // o lote com a causa nomeada.
-  return BackupPath.direct;
+  final released = [
+    ?freeBytes,
+    ?allocatableBytes,
+  ];
+  if (released.isEmpty) return BackupPath.direct;
+  final most = released.reduce((a, b) => a > b ? a : b);
+  return estimatedBytes <= most
+      ? BackupPath.direct
+      : BackupPath.batch;
 }
 
 /// Orçamento de tamanho por parte do lote, derivado do espaço

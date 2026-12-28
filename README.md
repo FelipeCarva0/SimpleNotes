@@ -116,16 +116,20 @@ versão o build de release ainda usa a assinatura de debug e o
   dispositivo.
 - Notas podem ser protegidas por senha. A biometria é uma opção adicional
   para desbloqueio e não substitui a senha. Essa proteção controla o
-  acesso pelo aplicativo e cifra os metadados sensíveis das anotações; os
-  arquivos binários anexados, o título da nota e as tags não são
-  criptografados no sistema de arquivos do dispositivo. O rascunho de
-  edição de uma anotação de nota protegida é guardado cifrado.
+  acesso pelo aplicativo e cifra só os textos (e metadados de
+  arquivo). Mídia anexada, tags, marcações e título ficam em
+  claro, por decisão registrada — a cifragem de mídia foi
+  revertida por peso. O rascunho de edição de uma anotação de
+  nota protegida é guardado cifrado.
 - O aplicativo não precisa de conexão com a internet para suas funções
   essenciais. Compartilhar conteúdo e abrir links são ações iniciadas
   pelo usuário, executadas por outros aplicativos no próprio dispositivo.
-- Arquivos de mídia incluídos em um backup ZIP (formato 4) ficam em claro
-  dentro do arquivo. O aplicativo informa isso antes da exportação;
-  guarde o backup em um local seguro.
+- Backup (formato 4, nota comum ou protegida) leva mídia, tags,
+  marcações e título em claro dentro do ZIP — só os textos da nota
+  protegida continuam cifrados — e o aplicativo informa isso antes
+  da exportação. Backup protegido antigo (formato 5, da versão de
+  cifragem de mídia revertida) continua restaurando e pede a senha
+  da nota. Guarde todo backup em local seguro.
 
 ## Estrutura do repositório
 

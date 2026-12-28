@@ -293,6 +293,30 @@ void main() {
     expect(BackgroundLoading.tasks.value, isEmpty);
   });
 
+  testWidgets('botão de cancelar da pílula recebe toque', (tester) async {
+    var cancels = 0;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: BackgroundLoadingOverlay(child: Scaffold(body: SizedBox())),
+      ),
+    );
+    final task = BackgroundLoading.begin(
+      'Restaurando...',
+      showImmediately: true,
+      onCancel: () => cancels++,
+    );
+    await tester.pump();
+    expect(find.byIcon(Icons.close), findsOneWidget);
+    // Regressão: o X ficava dentro de um IgnorePointer ancestral e
+    // o toque nunca chegava ao IconButton.
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pump();
+    expect(cancels, 1);
+    task.end();
+    await tester.pump();
+    expect(find.byIcon(Icons.close), findsNothing);
+  });
+
   test('total menor numa fase nova não deixa atual acima do total', () {
     final task = BackgroundLoading.begin('Extraindo...', total: 100);
     task.update(current: 100, total: 100);

@@ -132,12 +132,13 @@ const _termsSections = <_Section>[
         'Por isso, se você esquecer a senha, não há como '
         'recuperar esses textos: nem o desenvolvedor consegue '
         'acessá-los.\n\n'
-        'Atenção ao limite desta versão: os arquivos anexados '
-        '(fotos, vídeos, áudios, documentos e folhas) e '
-        'informações como título, tags e marcações não são '
-        'criptografados. A senha impede abrir a nota pela '
-        'aplicação, mas não substitui o bloqueio e a '
-        'criptografia do próprio aparelho.',
+        'Na nota protegida, só os textos são criptografados '
+        'no aparelho. Arquivos anexados (fotos, vídeos, '
+        'áudios, documentos e folhas), tags, marcações '
+        'ligadas à nota e o título permanecem sem '
+        'criptografia: quem tiver acesso aos arquivos do '
+        'aparelho pode abri-los. A senha não substitui o '
+        'bloqueio e a criptografia do próprio aparelho.',
   ),
   _Section(
     '3. Backup, exportação e compartilhamento',
@@ -146,12 +147,14 @@ const _termsSections = <_Section>[
         'a ser responsabilidade sua: guarde os backups em '
         'local seguro e compartilhe apenas com quem você '
         'confia.\n\n'
-        'No backup de uma nota protegida, os textos '
-        'continuam criptografados e a nota restaurada '
-        'continua protegida por senha. Porém, os arquivos '
-        'anexados vão dentro do arquivo de backup sem '
-        'criptografia e podem ser abertos por quem tiver esse '
-        'arquivo. Trate todo backup como arquivo sensível.',
+        'O backup não é criptografado: mídia, tags, '
+        'marcações e título vão em claro dentro do arquivo '
+        'ZIP, inclusive de nota protegida — só os textos '
+        'dela continuam criptografados dentro do backup. '
+        'Backup protegido antigo, gerado pela versão de '
+        'criptografia de mídia, continua restaurando e pede '
+        'a senha da nota. Trate todo backup como arquivo '
+        'sensível.',
   ),
   _Section(
     '4. Permissões do aparelho',
@@ -256,12 +259,13 @@ const _termsSectionsEn = <_Section>[
         'it exists only in your memory. So if you forget the '
         'password, those texts cannot be recovered: not even '
         'the developer can access them.\n\n'
-        'Note this version\'s limit: attached files (photos, '
-        'videos, audios, documents and sheets) and information '
-        'such as title, tags and marks are not encrypted. The '
-        'password prevents opening the note through the app, '
-        'but does not replace the device\'s own lock and '
-        'encryption.',
+        'In a protected note, only the texts are encrypted '
+        'on the device. Attached files (photos, videos, '
+        'audios, documents and sheets), tags, marks linked '
+        'to the note and the title stay unencrypted: anyone '
+        'with access to the device files can open them. The '
+        'password does not replace the device\'s own lock '
+        'and encryption.',
   ),
   _Section(
     '3. Backup, export and sharing',
@@ -269,11 +273,13 @@ const _termsSectionsEn = <_Section>[
         'leaves the app at your initiative and becomes your '
         'responsibility: keep backups in a safe place and share '
         'only with people you trust.\n\n'
-        'In a protected note\'s backup, texts remain encrypted '
-        'and the restored note stays password-protected. '
-        'However, attached files travel inside the backup file '
-        'unencrypted and can be opened by whoever has that '
-        'file. Treat every backup as a sensitive file.',
+        'Backups are not encrypted: media, tags, marks and '
+        'title go unencrypted inside the ZIP file, including '
+        'from a protected note — only its texts stay '
+        'encrypted inside the backup. An old protected '
+        'backup made by the media-encryption version still '
+        'restores and asks for the note password. Treat '
+        'every backup as a sensitive file.',
   ),
   _Section(
     '4. Device permissions',
@@ -381,12 +387,12 @@ const _termsSectionsEs = <_Section>[
         'memoria. Por eso, si olvidas la contraseña, no hay '
         'forma de recuperar esos textos: ni siquiera el '
         'desarrollador puede acceder a ellos.\n\n'
-        'Atención al límite de esta versión: los archivos '
-        'adjuntos (fotos, vídeos, audios, documentos y '
-        'hojas) e información como el título, las etiquetas '
-        'y las marcas no se cifran. La contraseña impide '
-        'abrir la nota desde la aplicación, pero no '
-        'sustituye el bloqueo ni el cifrado del propio '
+        'En la nota protegida solo se cifran los textos en '
+        'el dispositivo. Archivos adjuntos, etiquetas, '
+        'marcas vinculadas y el título permanecen sin '
+        'cifrar: quien tenga acceso a los archivos del '
+        'dispositivo puede abrirlos. La contraseña no '
+        'sustituye el bloqueo ni el cifrado del '
         'dispositivo.',
   ),
   _Section(
@@ -396,13 +402,14 @@ const _termsSectionsEs = <_Section>[
         'iniciativa tuya y pasa a ser responsabilidad tuya: '
         'guarda las copias en un lugar seguro y compártelas '
         'solo con personas de tu confianza.\n\n'
-        'En la copia de seguridad de una nota protegida, los '
-        'textos siguen cifrados y la nota restaurada sigue '
-        'protegida con contraseña. Sin embargo, los '
-        'archivos adjuntos viajan dentro del archivo de '
-        'copia sin cifrar y puede abrirlos quien tenga ese '
-        'archivo. Trata toda copia de seguridad como un '
-        'archivo sensible.',
+        'La copia de seguridad no está cifrada: medios, '
+        'etiquetas, marcas y título van sin cifrar dentro '
+        'del archivo ZIP, incluso de una nota protegida; '
+        'solo sus textos siguen cifrados dentro de la '
+        'copia. Una copia protegida antigua, generada por '
+        'la versión de cifrado de medios, sigue '
+        'restaurándose y pide la contraseña de la nota. '
+        'Trata toda copia como archivo sensible.',
   ),
   _Section(
     '4. Permisos del dispositivo',
@@ -521,14 +528,13 @@ const _termsSectionsFr = <_Section>[
         'le mot de passe, ces textes sont donc '
         'irrécupérables : même le développeur ne peut pas y '
         'accéder.\n\n'
-        'Attention à la limite de cette version : les '
-        'fichiers joints (photos, vidéos, audios, documents '
-        'et feuilles) et des informations comme le titre, '
-        'les étiquettes et les marqueurs ne sont pas '
-        'chiffrés. Le mot de passe empêche d’ouvrir la '
-        'note depuis l’application, mais ne remplace ni le '
-        'verrouillage ni le chiffrement de l’appareil '
-        'lui-même.',
+        'Dans la note protégée, seuls les textes sont '
+        'chiffrés sur l’appareil. Fichiers joints, '
+        'étiquettes, marqueurs liés et titre restent non '
+        'chiffrés : toute personne ayant accès aux fichiers '
+        'de l’appareil peut les ouvrir. Le mot de passe ne '
+        'remplace ni le verrouillage ni le chiffrement de '
+        'l’appareil.',
   ),
   _Section(
     '3. Sauvegarde, exportation et partage',
@@ -537,13 +543,15 @@ const _termsSectionsFr = <_Section>[
         'initiative et devient votre responsabilité : '
         'conservez les sauvegardes en lieu sûr et ne les '
         'partagez qu’avec des personnes de confiance.\n\n'
-        'Dans la sauvegarde d’une note protégée, les textes '
-        'restent chiffrés et la note restaurée reste '
-        'protégée par mot de passe. En revanche, les '
-        'fichiers joints voyagent dans le fichier de '
-        'sauvegarde sans chiffrement et peuvent être '
-        'ouverts par quiconque possède ce fichier. Traitez '
-        'toute sauvegarde comme un fichier sensible.',
+        'La sauvegarde n’est pas chiffrée : médias, '
+        'étiquettes, marqueurs et titre vont en clair dans '
+        'le fichier ZIP, y compris depuis une note '
+        'protégée ; seuls ses textes restent chiffrés dans '
+        'la sauvegarde. Une ancienne sauvegarde protégée, '
+        'générée par la version de chiffrement des médias, '
+        'se restaure toujours et demande le mot de passe de '
+        'la note. Traitez toute sauvegarde comme un '
+        'fichier sensible.',
   ),
   _Section(
     '4. Autorisations de l’appareil',

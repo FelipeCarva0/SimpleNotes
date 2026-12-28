@@ -28,7 +28,9 @@ o projeto inteiro. Assinaturas = o que existe hoje no código enviado.
 - Criptografia (Sprint 5): flag única `protegidoPorSenha` na Nota. Senha
   ativa gate de UI (Home only) E cifragem de metadados
   (`conteudoTexto`, `arquivoNomeOriginal`, `arquivoNomeExibicao`,
-  `arquivoMimeType`). Bytes de mídia e título da nota ficam em claro.
+  `arquivoMimeType`). Bytes de mídia, tags, marcações e título da
+  nota ficam em claro (cifragem de mídia revertida em 2026-12-28
+  por peso; legado cifrado decifra no desbloqueio).
   Chave (32 bytes) só em memória (`_unlockedKeys` no repositório).
   Sprint 6: PBKDF2 155k iterações; derivação em isolate; re-bloqueio em
   background ativo (LockOnBackground).
@@ -185,6 +187,7 @@ lib/
 │   ├── settings_provider.dart         # Sprint 19 — settingsProvider
 │   └── tag_providers.dart
 ├── security/                      # Sprint 5
+│   ├── media_crypto.dart          # legado ENVM1: só decifra (revertido)
 │   ├── password_crypto.dart       # PBKDF2(155k), sha256, AES-256-GCM,
 │   │                              # deriveKeyInIsolate (Sprint 6)
 │   ├── app_lock_shield.dart       # Sprint 7 (7.1d) — AppLockShield
@@ -662,8 +665,11 @@ class OpenWithReceiver
   em nova nota, remapeando ids e preservando envelopes/marcações/lembretes
   cleanupOrphans() varre cache/restore_tmp
   Formato 4: manifest leva `modoVisualizacao` e `ocultarNomesMidia`
-  (opcionais); restaura v1–v3; `fixadaEm` NÃO entra no backup; restauração
+  (opcionais); restaura v1–v5; `fixadaEm` NÃO entra no backup; restauração
   grava `tituloAutomatico = false`. A folha (.folha) viaja como mídia.
+  Formato 5 (backup protegido cifrado, gerado e revertido em
+  2026-12-28 por peso) não é mais gerado; restaurar pede a senha,
+  decifra tags/marcações/mídia e a nota nasce protegida em claro.
   2026-12-26/27: destino compartilhar OU salvar no dispositivo (SAF via
   MainActivity/Activity Result API; desfechos savedToDevice/shared/
   shareDismissed — folha fechada sem enviar NÃO é "Backup criado");
@@ -674,6 +680,57 @@ class OpenWithReceiver
   perigoso sanitizado — nunca escreve fora). Sem teto de quantidade/
   tamanho: limite é espaço livre + integridade; teto técnico declarado só
   do manifesto: maxManifestBytes = 128 MB.
+  2026-12-27: temporário primeiro; batendo no limite de espaço/cota do
+  app (conferência prévia ou ENOSPC na escrita), salvar cai para escrita
+  direta em blocos confirmados no documento SAF (canal save_document:
+  openDirect/writeChunk/closeDirect/abortDirect; zip_writer com
+  ZipByteSink + addBytes do manifesto, sem temporário), progresso
+  monotônico entre tentativas e fase visível no diálogo; compartilhar
+  no limite sobe BackupSpaceLimitException e a Home avisa oferecendo
+  salvar direto (directOnly); direta que falha =
+  BackupDirectWriteException com parcial apagado. Erros de exportação
+  tipados (BackupExportException), sem "Bad state:" aninhado.
+  2026-12-27 (noite): cota também morde a escrita direta via SAF
+  (ENOSPC gravando, 51 GB livres no aparelho) — antes de abrir o
+  destino direto, e uma vez ao compartilhar com nova tentativa do
+  temporário, pedido de alocação ao Android (StorageManager:
+  getAllocatableBytes/allocateBytes; não cabendo,
+  ACTION_MANAGE_STORAGE uma vez e relê; outro volume/SD fora da
+  cota interna; canal save_document: requestAllocation, erro de
+  espaço = código no_space, nunca ENOSPC cru no aviso). Recusado:
+  aviso com tamanhos/caminho e oferta de backup em lote/partes —
+  planBatchExport divide a nota em partes numeradas pelo espaço
+  liberado no momento (margem 20%, sem teto fixo; anotação maior
+  que o orçamento = parte sozinha nomeada), manifesto com
+  part{index,total,batchId,restoreConversationId}, geração uma por
+  vez com pausa entre partes (Home: runBatch/offerBatch), restauração
+  em qualquer ordem recompondo a mesma nota por ids estáveis
+  lote+id original (repository.restoreBackup mergePart pula o que
+  já existe; repetir parte não duplica).
+  2026-12-27 (noite): tentativa-e-erro inviável na nota grande
+  (demora e só adaptava ao falhar) — preflight instantâneo antes de
+  gravar (backup_preflight.dart: decideBackupPath/batchBudgetBytes;
+  BackupService.preflight soma arquivoTamanhoBytes do banco, anexo
+  sem tamanho = zero declarado, cota+alocável do Android) decide
+  direto/partes ao salvar e temporário/partes ao compartilhar, de
+  primeira; compartilhar acima da cota avisa
+  imediato sem gerar. Lote vira direto e retomável: partes gravadas
+  direto no destino, estado persistido em SharedPreferences
+  (backup_batch_state.dart: BackupBatchState/Store por nota, plano +
+  partes concluídas/conferidas + último destino), retomada oferece
+  continuar/começar outro sem refazer parte pronta, parte
+  interrompida refaz só ela; conferência por blocos confirmados +
+  fechamento + CRC do escritor, sem reler GB.
+  2026-12-28: prioridade à abordagem direta nos dois sentidos —
+  salvar grava direto no destino de primeira (uma leitura, uma
+  escrita; sem processo dobrado gerar+copiar nem exigir o dobro da
+  cota), temporário só reserva se o provedor recusar abrir antes de
+  qualquer byte (onTemporaryFallback avisa no diálogo; falha depois
+  de aberto apaga parcial, sem reaproveitamento, sobrescrita trunca
+  no início e é avisada); compartilhar continua temporário.
+  Restaurar já era direto (descritor SAF, cópia no cache só reserva
+  se o descritor falhar, depois do preflight) e foi confirmado
+  como prioridade declarada.
 
 [services/edit_draft_store.dart]  (Sprint 11 + 2026-12-26/27)
   rascunhos fora do banco, com leitura/gravação/exclusão por messageId;
@@ -1530,7 +1587,8 @@ Menu da Home:      Home ⋮ -> bottom sheet nível 1 (Ordenar/Exibir) ->
 - Sem "esqueci a senha" (offline); bytes de mídia ficam em claro no
   filesystem conforme D7 (rascunhos de nota protegida hoje são cifrados;
   título/tags/marcações e mídia dentro do backup seguem em claro, e os
-  Termos/Sobre dizem isso — cifrar os bytes é decisão em aberto).
+  Termos/Sobre dizem isso — cifrar os bytes foi tentado e revertido
+  em 2026-12-28 por peso; legado decifra sem perda).
 - Encaminhar/compartilhar subárvores de envelope, backup de todas as notas
   e restauração de biometria continuam fora do escopo.
 - Recorrências além da janela de 90 dias são estendidas na próxima abertura.
@@ -1643,7 +1701,9 @@ Galeria (Android Photo Picker): `useAndroidPhotoPicker = true` em `main.dart` + 
 múltipla; exige `flutter pub get`).
 Padrões (instalação nova): tema sistema, estilo Padrão, paleta 0
 #6750A4, AMOLED off, fonte 100%, vista Padrão, `mediaThumbnail` ON,
-`hideMediaNames` ON, Home por atividade, lembrete 09:00.
+`hideMediaNames` ON, Home por atividade e exibida em grade
+(`conversationListMode` padrão grade; escolha salva é mantida),
+lembrete 09:00.
 
 [folha/folha_document.dart]  (Sprints 23–24)
   String defaultFolhaFileName(DateTime now)
@@ -1746,7 +1806,7 @@ o app deixa de ser "Arquivo"/locale fixo)
   (`widgets/structured_text.dart`); tocar edita como lista/tabela; prévia
   só formato/tipo; vale em nota protegida, backup e busca.
 - Termos/Sobre honestos: anexo de nota protegida em claro em disco e no
-  backup (decisão de cifrar os bytes continua aberta).
+  backup (cifrar os bytes foi revertido em 2026-12-28 por peso).
 
 2026-12-15 — PDF, avisos, visualizadores (mudança: documento deixa de cair
 no app externo por padrão)
@@ -1814,7 +1874,8 @@ visualizador deixa de ser só leitura p/ foto/vídeo; ZIP qualquer vira nota)
   do seletor, cobrindo a cópia do sistema p/ o cache).
 - Gigante interno (nota com milhares de anotações e ZIP de ~2 GB; backup
   morria no fim): escritor/leitor ZIP em fluxo próprio
-  (`backup/zip_writer.dart` store+zip64 memória constante;
+  (`backup/zip_writer.dart` store+zip64 memória constante, leitura
+  única com data descriptor desde 2026-12-28;
   `backup/zip_reader.dart` diretório central em blocos, progresso em
   bytes, teto durante a extração, CRC/tamanho conferidos, parcial
   apagado), porque o `archive` 4.1.0 segurava a entrada em memória.
@@ -1840,17 +1901,50 @@ visualizador deixa de ser só leitura p/ foto/vídeo; ZIP qualquer vira nota)
 
 - Quadro de horários e permissões (2026-12-27, RF39): ícone no
   calendário alterna para tabela semanal seg–dom de rotina fixa
-  (padrão 06–22 de 2 em 2 h, início/fim/intervalo ajustáveis e
-  persistidos em JSON nas preferências, fora do banco e do backup
+  (linhas 06–20 de 2 em 2 h, última até 24:00 sem campo de fim;
+  cada linha ajustável uma a uma —
+  adicionar/remover/horário livre, lista persistida em JSON nas
+  preferências, fora do banco e do backup
   de nota); item do quadro não aparece no calendário nem notifica;
-  marcação do calendário aparece como lembrete só de leitura na
-  semana exibida (navegável), toque abre detalhes. Configurações
+  formulário do item só com título/detalhes/cor (dia e horário da
+  célula, fixos ao editar) e bloco sem horário na célula;
+  segurar e arrastar move item para outro dia/linha mantendo a
+  duração; marcação do calendário aparece como lembrete na semana
+  exibida (navegável), toque abre detalhes, e arrasta em qualquer
+  estado mudando de horário como quiser só na mesma data (linha
+  atribui, faixa "Sem horário" sempre visível tira; mesma
+  marcação; recorrente só na ocorrência). Sem dica no topo. Configurações
   ganha "Gerenciar permissões": as 8 permissões do manifesto com
   estado real por canal nativo `simple_notes/permissions`, ativar
   pelo sistema, desativar nas configurações do sistema com atalho
   e estado atualizado ao voltar; sem dependência nova.
 
-Pendências reais (2026-12-27): analyze/test limpos e provas no aparelho
+- Configuração imediata e título sem nome (2026-12-27, RF29): trocar
+  idioma/tema/estilo/fonte reconstrói a árvore inteira no quadro
+  seguinte preservando estado (SettingsRebuilder em lib/app.dart) —
+  barra inferior, abas vivas e rotas empilhadas não ficam no idioma
+  anterior; título automático é marcador e a exibição
+  (Conversation.tituloExibido) acompanha o idioma, título do usuário
+  nunca traduzido; flag viaja no backup, backup antigo restaura como
+  antes.
+
+- Fonte máxima sem corte/overflow (2026-12-27): varredura das três
+  áreas (home/configurações/busca; nota/diálogos/folhas;
+  calendário/quadro/editores/visualizadores) mirando escala 2,0–2,5
+  acima do teto do app (1,5×): clamps de altura/largura acompanham a
+  fonte, cabeçalhos e barras crescem ou empilham ações, FittedBox de
+  texto removido, alvos de toque ampliados; fonte normal idêntica.
+  Testes novos test/widgets/font_max_home/chat/area3_test.dart.
+
+- Trava de backup e restauração em fluxo com preflight
+  (2026-12-28): finalizar backup sempre libera o próximo
+  (BackupFlowGuard recupera fluxo pendurado invisível; lote
+  pausado não é rodando); ZIP para restaurar é aberto em fluxo
+  pelo documento SAF, sem cópia integral no cache (fim do ENOSPC
+  do file_picker), preflight de espaço antes de extrair mídia,
+  cancelar na pílula com rollback, erro nomeado com caminho.
+
+Pendências reais (2026-12-28): analyze/test limpos e provas no aparelho
 das frentes acima (inclusive backup grande salvar+restaurar e reteste do
 compartilhar gigante), smoke v6→v7 com cópia do banco real, APK release
 sem INTERNET; identidade de release (applicationId debug/com.example e

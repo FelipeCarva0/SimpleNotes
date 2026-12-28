@@ -21,9 +21,12 @@ final conversationRepositoryProvider = Provider<ConversationRepository>(
   ),
 );
 
-final calendarRepositoryProvider = Provider<CalendarRepository>(
-  (ref) => CalendarRepository(ref.watch(appDatabaseProvider)),
-);
+final calendarRepositoryProvider = Provider<CalendarRepository>((ref) {
+  final repo = CalendarRepository(ref.watch(appDatabaseProvider));
+  repo.keyProvider = (id) =>
+      ref.read(conversationRepositoryProvider).unlockedKeyOrNull(id);
+  return repo;
+});
 
 final calendarMarksProvider = StreamProvider<List<CalendarMark>>(
   (ref) => ref.watch(calendarRepositoryProvider).watchAll(),

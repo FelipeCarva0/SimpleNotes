@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -12,12 +11,12 @@ import 'package:simple_notes/security/app_lock_shield.dart';
 import 'package:simple_notes/services/backup_service.dart';
 import 'package:simple_notes/storage/media_storage.dart';
 
-/// Estratégia de backup pedida depois da recusa por cota: tenta o
-/// temporário; batendo no limite de espaço do aplicativo, salvar
-/// cai para a escrita direta no destino (sem cópia temporária) e
-/// compartilhar sobe o limite nomeado para a tela avisar e
-/// oferecer salvar direto. Escrita direta que falha avisa com a
-/// causa e aborta o parcial.
+/// Prioridade à abordagem direta (2026-12-28): salvar grava
+/// direto no destino de primeira, sem o processo dobrado
+/// gerar+copiar; o temporário é reserva só se o provedor recusar
+/// abrir antes de qualquer byte, com aviso. Falha depois de
+/// aberto apaga o parcial e não reaproveita nada. Compartilhar
+/// continua temporário e sobe o limite nomeado.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -27,23 +26,28 @@ void main() {
   late File savedZip;
   late List<String> directCalls;
   var failDirectWrite = false;
+  var failDirectOpen = false;
+  var freeBytes = 0;
 
   setUp(() async {
     tempDir = await Directory.systemTemp.createTemp('backup_direct_test');
     savedZip = File('${tempDir.path}/salvo.zip');
     directCalls = [];
     failDirectWrite = false;
+    failDirectOpen = false;
+    freeBytes = 0;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => tempDir.path,
     );
-    // Cota do aplicativo zerada: a conferência prévia do modo
-    // temporário recusa qualquer backup, como na nota de 23 GB.
+    // Cota do aplicativo zerada por padrão, como na nota de
+    // 23 GB: compartilhar bate no limite; salvar vai direto.
     messenger.setMockMethodCallHandler(
       const MethodChannel('simple_notes/storage'),
-      (call) async => call.method == 'getAvailableBytes' ? 0 : null,
+      (call) async =>
+          call.method == 'getAvailableBytes' ? freeBytes : null,
     );
     // Destino direto simulado: acumula os blocos num arquivo de
     // verdade para o teste restaurar dele.
@@ -53,7 +57,18 @@ void main() {
         directCalls.add(call.method);
         switch (call.method) {
           case 'openDirect':
+            if (failDirectOpen) {
+              throw PlatformException(
+                code: 'io',
+                message: 'provedor recusou abrir',
+              );
+            }
             await savedZip.writeAsBytes(const [], flush: true);
+          case 'write':
+            // Reserva temporária: copia o ZIP gerado para o
+            // destino, como o lado nativo faz.
+            final writeArgs = call.arguments as Map;
+            await File(writeArgs['path'] as String).copy(savedZip.path);
           case 'writeChunk':
             if (failDirectWrite) {
               throw PlatformException(
@@ -141,7 +156,7 @@ void main() {
     if (await tempDir.exists()) await tempDir.delete(recursive: true);
   });
 
-  test('salvar bate no limite e cai para a escrita direta, '
+  test('salvar vai direto de primeira, sem temporário, '
       'restaurando do destino', () async {
     var directAnnounced = false;
     final outcome = await service.exportConversation(
@@ -155,9 +170,11 @@ void main() {
 
     expect(outcome, BackupExportOutcome.savedToDevice);
     expect(directAnnounced, isTrue);
-    expect(directCalls.first, 'openDirect');
+    expect(directCalls, contains('openDirect'));
     expect(directCalls, contains('writeChunk'));
     expect(directCalls.last, 'closeDirect');
+    // Nenhuma cópia temporário→destino: uma escrita só.
+    expect(directCalls, isNot(contains('write')));
     expect(await savedZip.length(), greaterThan(4096));
 
     final result = await service.importZip(
@@ -220,6 +237,28 @@ void main() {
     );
     expect(directCalls, contains('abortDirect'));
     expect(await savedZip.exists(), isFalse);
+    // Depois de aberto não há reserva: nada reaproveitado.
+    expect(directCalls, isNot(contains('write')));
+  });
+
+  test('provedor recusa abrir: cai para o temporário com aviso '
+      'e salva', () async {
+    failDirectOpen = true;
+    // Reserva temporária precisa caber na cota.
+    freeBytes = 100 * 1024 * 1024;
+    String? fallbackCause;
+    final outcome = await service.exportConversation(
+      'nota',
+      onProgress: (_, _) {},
+      isCancelled: () => false,
+      destination: BackupDestination.saveToDevice,
+      saveUri: 'content://destino/salvo.zip',
+      onTemporaryFallback: (cause) => fallbackCause = cause,
+    );
+    expect(outcome, BackupExportOutcome.savedToDevice);
+    expect(fallbackCause, contains('provedor recusou abrir'));
+    expect(directCalls, contains('write'));
+    expect(await savedZip.length(), greaterThan(4096));
   });
 
   test('cancelar no meio encerra na hora e o próximo backup '

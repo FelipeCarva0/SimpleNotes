@@ -55,13 +55,17 @@ class _FileZipSink implements ZipByteSink {
 /// com mídia gigante isso estourava a memória e o Android matava o
 /// processo sem exceção Dart: o contador parava e o app morria.
 ///
-/// Aqui nada é lido inteiro: cada arquivo passa em fluxo duas vezes
-/// (CRC32 e cópia), em blocos, com memória constante qualquer que
-/// seja o tamanho. Duas passadas em vez de data descriptor para o
-/// cabeçalho local já nascer completo (compatibilidade máxima com
-/// leitores, incluindo o `ZipDecoder` da restauração). Zip64 é
-/// escrito quando tamanho/offset/quantidade passam do limite
-/// clássico, então não há teto de tamanho nem de entradas.
+/// Aqui nada é lido inteiro: cada arquivo passa em fluxo UMA vez,
+/// em blocos, com memória constante qualquer que seja o tamanho.
+/// O cabeçalho local nasce com CRC e tamanhos zerados e o bit 3
+/// (data descriptor) ligado; o CRC32 é calculado durante a própria
+/// cópia e gravado, com os tamanhos reais, no descritor logo após
+/// os dados da entrada. O diretório central carrega os valores
+/// reais, como sempre — é por ele que o leitor da restauração lê.
+/// Antes eram duas passadas (CRC e cópia): backup de 23 GB lia
+/// ~46 GB do disco. Zip64 é escrito quando tamanho/offset/
+/// quantidade passam do limite clássico, então não há teto de
+/// tamanho nem de entradas.
 class StreamingZipWriter {
   final ZipByteSink _sink;
 
@@ -92,10 +96,19 @@ class StreamingZipWriter {
 
   /// Acrescenta [source] como [entryName] (caminho POSIX no ZIP).
   ///
-  /// [onProgress] recebe a fração 0..1 deste arquivo (CRC + cópia).
-  /// Arquivo que muda de tamanho entre as passadas, some ou fica
+  /// Leitura única: cabeçalho local com CRC/tamanhos zerados e bit
+  /// 3 (data descriptor), dados copiados uma vez calculando o
+  /// CRC32 durante a cópia, descritor com assinatura
+  /// (0x08074b50) + CRC + tamanhos reais logo após os dados. Os
+  /// tamanhos do descritor têm 8 bytes quando a entrada é zip64
+  /// pelo tamanho, 4 bytes nos demais casos.
+  ///
+  /// [onProgress] recebe a fração 0..1 deste arquivo (a cópia).
+  /// Arquivo que muda de tamanho durante a cópia, some ou fica
   /// ilegível lança [FileSystemException] — quem chama nomeia o
-  /// arquivo no erro; nada aqui derruba o processo.
+  /// arquivo no erro e apaga o parcial; nada aqui derruba o
+  /// processo. Como o cabeçalho já foi gravado quando a mudança
+  /// é detectada, o ZIP parcial nunca é finalizado.
   Future<void> addFile(
     File source,
     String entryName, {
@@ -107,33 +120,7 @@ class StreamingZipWriter {
       throw FileSystemException('Não é um arquivo legível', source.path);
     }
     final size = stat.size;
-
-    void report(int processed) {
-      if (onProgress == null || size == 0) return;
-      onProgress(processed / (size * 2));
-    }
-
-    // Passada 1: CRC32 em fluxo.
-    var crc = 0xFFFFFFFF;
-    var read = 0;
-    var lastReported = -1;
-    await for (final chunk in source.openRead()) {
-      if (isCancelled?.call() ?? false) throw const ZipWriteCancelled();
-      crc = _crc32Update(crc, chunk);
-      read += chunk.length;
-      final percent = size == 0 ? 100 : (read * 50) ~/ size;
-      if (percent != lastReported) {
-        lastReported = percent;
-        report(read);
-      }
-    }
-    if (read != size) {
-      throw FileSystemException(
-        'O arquivo mudou de tamanho durante o backup',
-        source.path,
-      );
-    }
-    crc ^= 0xFFFFFFFF;
+    if (isCancelled?.call() ?? false) throw const ZipWriteCancelled();
 
     final nameBytes = utf8.encode(entryName);
     final localOffset = _offset;
@@ -146,24 +133,33 @@ class StreamingZipWriter {
     await _writeLocalHeader(
       nameBytes: nameBytes,
       size: size,
-      crc: crc,
+      crc: 0,
       dosTime: dosTime,
       dosDate: dosDate,
       versionNeeded: versionNeeded,
       zip64Sizes: zip64Sizes,
+      dataDescriptor: true,
     );
 
-    // Passada 2: cópia em fluxo.
+    // Passada única: cópia em fluxo calculando o CRC32 junto.
+    var crc = 0xFFFFFFFF;
     var written = 0;
-    lastReported = -1;
+    var lastReported = -1;
     await for (final chunk in source.openRead()) {
       if (isCancelled?.call() ?? false) throw const ZipWriteCancelled();
+      crc = _crc32Update(crc, chunk);
       await _write(chunk);
       written += chunk.length;
-      final percent = size == 0 ? 100 : 50 + (written * 50) ~/ size;
+      if (written > size) {
+        throw FileSystemException(
+          'O arquivo mudou de tamanho durante o backup',
+          source.path,
+        );
+      }
+      final percent = size == 0 ? 100 : (written * 100) ~/ size;
       if (percent != lastReported) {
         lastReported = percent;
-        report(size + written);
+        onProgress?.call(size == 0 ? 1 : written / size);
       }
     }
     if (written != size) {
@@ -172,7 +168,24 @@ class StreamingZipWriter {
         source.path,
       );
     }
+    crc ^= 0xFFFFFFFF;
     onProgress?.call(1);
+
+    // Data descriptor: assinatura + CRC + tamanhos reais. Largura
+    // dos tamanhos: 8 bytes na entrada zip64 pelo tamanho, 4 nos
+    // demais casos (offset zip64 sozinho não alarga o descritor,
+    // os tamanhos cabem em 4 bytes).
+    final descriptor = ByteData(zip64Sizes ? 24 : 16);
+    descriptor.setUint32(0, 0x08074b50, Endian.little);
+    descriptor.setUint32(4, crc, Endian.little);
+    if (zip64Sizes) {
+      descriptor.setUint64(8, size, Endian.little);
+      descriptor.setUint64(16, size, Endian.little);
+    } else {
+      descriptor.setUint32(8, size, Endian.little);
+      descriptor.setUint32(12, size, Endian.little);
+    }
+    await _write(descriptor.buffer.asUint8List());
 
     _central.add(
       _CentralEntry(
@@ -183,6 +196,7 @@ class StreamingZipWriter {
         dosTime: dosTime,
         dosDate: dosDate,
         versionNeeded: versionNeeded,
+        dataDescriptor: true,
       ),
     );
   }
@@ -190,7 +204,9 @@ class StreamingZipWriter {
   /// Acrescenta bytes já em memória como [entryName] (o manifesto
   /// do backup): sem arquivo temporário só para ele, o que importa
   /// na escrita direta — nada do ZIP passa pelo armazenamento do
-  /// aplicativo.
+  /// aplicativo. Como os bytes já estão em memória, CRC e tamanho
+  /// são conhecidos antes: cabeçalho completo, sem data
+  /// descriptor — leitura de disco aqui não existe.
   Future<void> addBytes(
     List<int> bytes,
     String entryName, {
@@ -213,6 +229,7 @@ class StreamingZipWriter {
       dosDate: dosDate,
       versionNeeded: versionNeeded,
       zip64Sizes: zip64Sizes,
+      dataDescriptor: false,
     );
     await _write(bytes);
     _central.add(
@@ -224,6 +241,7 @@ class StreamingZipWriter {
         dosTime: dosTime,
         dosDate: dosDate,
         versionNeeded: versionNeeded,
+        dataDescriptor: false,
       ),
     );
   }
@@ -236,27 +254,44 @@ class StreamingZipWriter {
     required int dosDate,
     required int versionNeeded,
     required bool zip64Sizes,
+    required bool dataDescriptor,
   }) async {
     final header = ByteData(30);
     header.setUint32(0, 0x04034b50, Endian.little);
     header.setUint16(4, versionNeeded, Endian.little);
-    header.setUint16(6, 0x0800, Endian.little); // nome em UTF-8
+    // Nome em UTF-8; bit 3 = CRC/tamanhos no data descriptor
+    // após os dados, cabeçalho local zerado nesses campos.
+    header.setUint16(
+      6,
+      dataDescriptor ? 0x0808 : 0x0800,
+      Endian.little,
+    );
     header.setUint16(8, 0, Endian.little); // store
     header.setUint16(10, dosTime, Endian.little);
     header.setUint16(12, dosDate, Endian.little);
-    header.setUint32(14, crc, Endian.little);
-    header.setUint32(18, zip64Sizes ? 0xFFFFFFFF : size, Endian.little);
-    header.setUint32(22, zip64Sizes ? 0xFFFFFFFF : size, Endian.little);
+    header.setUint32(14, dataDescriptor ? 0 : crc, Endian.little);
+    header.setUint32(
+      18,
+      zip64Sizes ? 0xFFFFFFFF : (dataDescriptor ? 0 : size),
+      Endian.little,
+    );
+    header.setUint32(
+      22,
+      zip64Sizes ? 0xFFFFFFFF : (dataDescriptor ? 0 : size),
+      Endian.little,
+    );
     header.setUint16(26, nameBytes.length, Endian.little);
     header.setUint16(28, zip64Sizes ? 20 : 0, Endian.little);
     await _write(header.buffer.asUint8List());
     await _write(nameBytes);
     if (zip64Sizes) {
+      // Extra zip64 local: com data descriptor os valores vão
+      // zerados (os reais estão no descritor e no central).
       final extra = ByteData(20);
       extra.setUint16(0, 0x0001, Endian.little);
       extra.setUint16(2, 16, Endian.little);
-      extra.setUint64(4, size, Endian.little);
-      extra.setUint64(12, size, Endian.little);
+      extra.setUint64(4, dataDescriptor ? 0 : size, Endian.little);
+      extra.setUint64(12, dataDescriptor ? 0 : size, Endian.little);
       await _write(extra.buffer.asUint8List());
     }
   }
@@ -279,7 +314,11 @@ class StreamingZipWriter {
       header.setUint32(0, 0x02014b50, Endian.little);
       header.setUint16(4, entry.versionNeeded, Endian.little);
       header.setUint16(6, entry.versionNeeded, Endian.little);
-      header.setUint16(8, 0x0800, Endian.little);
+      header.setUint16(
+        8,
+        entry.dataDescriptor ? 0x0808 : 0x0800,
+        Endian.little,
+      );
       header.setUint16(10, 0, Endian.little);
       header.setUint16(12, entry.dosTime, Endian.little);
       header.setUint16(14, entry.dosDate, Endian.little);
@@ -394,6 +433,7 @@ class _CentralEntry {
   final int dosTime;
   final int dosDate;
   final int versionNeeded;
+  final bool dataDescriptor;
 
   const _CentralEntry({
     required this.nameBytes,
@@ -403,6 +443,7 @@ class _CentralEntry {
     required this.dosTime,
     required this.dosDate,
     required this.versionNeeded,
+    required this.dataDescriptor,
   });
 }
 

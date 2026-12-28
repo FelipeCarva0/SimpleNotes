@@ -62,14 +62,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _biometricBusy = false;
   int _backupCurrent = 0;
   int _backupTotal = 0;
-  bool _backupCancelled = false;
-  bool _backupDialogShown = false;
 
   /// Anti-reentrância do backup: dois toques não podem gerar dois
   /// backups ao mesmo tempo disputando disco/memória. A trava só
-  /// recusa enquanto há exportação ativa ou diálogo do fluxo na
-  /// tela; fluxo pendurado invisível depois do fim visível não
-  /// prende o próximo backup (ver BackupFlowGuard).
+  /// recusa com diálogo do fluxo na tela ou atividade recente;
+  /// espera pendurada depois do fim visível não prende o próximo
+  /// backup (ver BackupFlowGuard).
   final _backupGuard = BackupFlowGuard();
 
   /// Fase de gravação no destino escolhido (salvar no dispositivo):
@@ -89,6 +87,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// espaço/cota do aplicativo): o diálogo mostra a fase, a troca
   /// nunca é silenciosa.
   bool _backupDirect = false;
+  bool _backupTemporaryFallback = false;
 
   /// Parte atual do backup em lote ("Parte 2 de 5"), quando ele
   /// está rodando: o diálogo de progresso mostra a parte e o
@@ -513,8 +512,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${tr('A mídia será exportada em claro dentro do arquivo ZIP. ')}'
-              '${tr('Guarde o backup em um local seguro.')}',
+              conversation.protegidoPorSenha
+                  ? '${tr('Só os textos desta nota protegida são criptografados; mídia, tags, marcações e título vão em claro dentro do arquivo ZIP. ')}'
+                        '${tr('Guarde o backup em um local seguro.')}'
+                  : '${tr('A mídia será exportada em claro dentro do arquivo ZIP. ')}'
+                        '${tr('Guarde o backup em um local seguro.')}',
             ),
             const SizedBox(height: 8),
             ListTile(
@@ -532,10 +534,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               leading: const Icon(Icons.save_alt_outlined),
               title: Text(tr('Salvar no dispositivo')),
               subtitle: Text(
-                tr(
-                  'Escolher a pasta no gerenciador de arquivos '
-                  'do dispositivo.',
-                ),
+                '${tr('Escolher a pasta no gerenciador de arquivos do dispositivo.')} '
+                '${tr('Se escolher um arquivo existente, ele será substituído.')}',
               ),
               onTap: () => Navigator.pop(
                 context,
@@ -555,23 +555,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (destination == null || !mounted) return;
 
     final repo = ref.read(conversationRepositoryProvider);
-    if (conversation.protegidoPorSenha && !repo.isUnlocked(conversation.id)) {
-      final outcome = await runUnlockFlow(
-        context: context,
-        conversationId: conversation.id,
-        conversationTitle: conversation.tituloExibido,
-        repo: repo,
-        bio: ref.read(biometricUnlockProvider),
-      );
-      if (!mounted) return;
-      if (outcome != UnlockOutcome.unlockedByBiometric &&
-          outcome != UnlockOutcome.unlockedByPassword) {
-        // Desbloqueio não concluído: avisar, nunca voltar em
-        // silêncio como se nada tivesse sido pedido.
-        _showSnack(tr('Backup cancelado.'));
-        return;
+
+    // Nota protegida só exporta com a chave válida na sessão.
+    // Conferido de verdade no banco (não só no objeto da lista) e
+    // reconferido depois de qualquer ida ao sistema (seletor de
+    // destino, tela de alocação): se a chave caiu no caminho —
+    // re-bloqueio em background, janela de graça expirada — pede
+    // senha/biometria de novo aqui, em vez de a exportação
+    // recusar sem a tela pedir (relato 2026-12-28). Cancelar o
+    // desbloqueio cancela o backup com aviso, sem gerar nada.
+    Future<bool> ensureUnlocked() async {
+      while (true) {
+        if (!mounted) return false;
+        final row = await repo.getConversationRowRaw(conversation.id);
+        if (row?.protegidoPorSenha != true ||
+            repo.isUnlocked(conversation.id)) {
+          break;
+        }
+        if (!mounted) return false;
+        final outcome = await runUnlockFlow(
+          context: context,
+          conversationId: conversation.id,
+          conversationTitle: conversation.tituloExibido,
+          repo: repo,
+          bio: ref.read(biometricUnlockProvider),
+        );
+        if (!mounted) return false;
+        if (outcome == UnlockOutcome.cancelled ||
+            outcome == UnlockOutcome.wrongPassword) {
+          _showSnack(tr('Backup cancelado.'));
+          return false;
+        }
+        // biometricConfigured não coloca a chave na sessão:
+        // o laço pede de novo, agora com biometria disponível.
       }
+      return mounted;
     }
+
+    if (!await ensureUnlocked()) return;
 
     // Destino escolhido antes de gerar o ZIP: cancelar o seletor
     // do sistema não gera arquivo à toa nem deixa aviso preso
@@ -598,9 +619,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     // Uma tentativa de exportação com o diálogo de progresso:
-    // temporário primeiro; salvando, o serviço cai sozinho para a
-    // escrita direta se bater no limite. Compartilhando, o limite
-    // sobe como BackupSpaceLimitException para o aviso abaixo.
+    // salvando, direto no destino de primeira (temporário só
+    // como reserva se o provedor recusar abrir, com aviso no
+    // diálogo). Compartilhando, temporário e o limite sobe como
+    // BackupSpaceLimitException para o aviso abaixo.
     Future<BackupExportOutcome> runExport(
       BackupDestination exportDestination,
       String? exportSaveUri, {
@@ -610,19 +632,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }) async {
       _backupCurrent = 0;
       _backupTotal = 0;
-      _backupCancelled = false;
       _backupSaving = false;
       _backupSaveDone = 0;
       _backupSaveTotal = 0;
       _backupBytesDone = 0;
       _backupBytesTotal = 0;
       _backupFinalizing = false;
-      _backupDirect = directOnly;
+      _backupDirect =
+          directOnly ||
+          exportDestination == BackupDestination.saveToDevice;
+      _backupTemporaryFallback = false;
       _backupPartLabel = batchPlan == null || batchPartIndex == null
           ? null
           : '${tr('Parte')} $batchPartIndex ${tr('de')} '
                 '${batchPlan.parts.length}';
-      _backupDialogShown = true;
+      // Estado desta tentativa, não da tela: cancelar libera a
+      // trava na hora e o próximo backup pode começar enquanto
+      // esta tentativa encerra em segundo plano — o cancelamento
+      // e o diálogo dela não podem vazar para a nova (nem a nova
+      // descancelar esta ao zerar os campos compartilhados).
+      var runCancelled = false;
+      var runDialogShown = true;
       if (current()) {
         _backupGuard.setExportActive(true);
         _backupGuard.setDialogShown(true);
@@ -651,8 +681,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           builder: (context, setDialogState) {
             dialogProgress = setDialogState;
             // PopScope como no diálogo de restauração: sem ele, o
-            // voltar do Android fecha o diálogo sem baixar
-            // _backupDialogShown, e o onPrepared depois desempilha a
+            // voltar do Android fecha o diálogo sem baixar a
+            // marca dele, e o onPrepared depois desempilha a
             // rota errada (a Home) ao fechar o "diálogo".
             return PopScope(
               canPop: false,
@@ -663,8 +693,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 content: Text(
                   [
-                    if (_backupPartLabel != null) _backupPartLabel!,
-                    if (_backupDirect)
+                    ?_backupPartLabel,
+                    if (_backupTemporaryFallback)
+                      tr(
+                        'O destino recusou a gravação direta; '
+                        'gerando arquivo temporário para salvar.',
+                      )
+                    else if (_backupDirect)
                       tr(
                         'Gravando direto no destino, sem arquivo '
                         'temporário.',
@@ -684,12 +719,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 actions: [
                   TextButton(
                     onPressed: () {
-                      _backupCancelled = true;
-                      _backupDialogShown = false;
-                      if (current()) {
-                        _backupGuard.setDialogShown(false);
-                        _backupGuard.touch();
-                      }
+                      runCancelled = true;
+                      runDialogShown = false;
+                      // Cancelar é desfecho visível: a trava libera
+                      // na hora, sem esperar a exportação encerrar
+                      // nem prazo nenhum. A geração muda no próximo
+                      // backup, então o finally desta tentativa não
+                      // libera a trava dele nem mostra resultado
+                      // por cima.
+                      if (current()) _backupGuard.release(generation);
                       // Se já está gravando no destino (cópia ou
                       // escrita direta), para a gravação nativa; o
                       // parcial é apagado lá.
@@ -714,8 +752,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           _backupGuard.setExportActive(false);
           _backupGuard.setDialogShown(false);
         }
-        if (mounted && _backupDialogShown) {
-          _backupDialogShown = false;
+        if (mounted && runDialogShown) {
+          runDialogShown = false;
           Navigator.of(context, rootNavigator: true).pop();
         }
       }
@@ -725,39 +763,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             .read(backupServiceProvider)
             .exportConversation(
               conversation.id,
-              onProgress: (current, total) {
+              onProgress: (doneCount, total) {
+                if (!current()) return;
                 touch();
-                _backupCurrent = current;
+                _backupCurrent = doneCount;
                 _backupTotal = total;
                 // Só o diálogo reconstrói: setState na Home a cada
                 // item (milhares) pesava à toa.
                 refreshDialog();
               },
               onByteProgress: (done, total) {
+                if (!current()) return;
                 touch();
                 _backupBytesDone = done;
                 _backupBytesTotal = total;
                 refreshDialog();
               },
               onFinalizing: () {
+                if (!current()) return;
+                touch();
                 _backupFinalizing = true;
                 refreshDialog(force: true);
               },
               onDirectWrite: () {
-                // Caiu para a escrita direta: fase nova no mesmo
-                // diálogo, contador/bytes continuam de onde
-                // estavam (o serviço segura o progresso monotônico).
+                if (!current()) return;
+                touch();
+                // Fase direta no mesmo diálogo, contador/bytes
+                // monotônicos (o serviço segura o progresso).
                 _backupDirect = true;
                 _backupFinalizing = false;
                 refreshDialog(force: true);
               },
-              isCancelled: () => _backupCancelled,
+              onTemporaryFallback: (_) {
+                if (!current()) return;
+                touch();
+                // Provedor recusou abrir o destino: reserva
+                // temporária avisada no diálogo, nunca troca em
+                // silêncio. A fase de gravação vem no onPrepared.
+                _backupDirect = false;
+                _backupTemporaryFallback = true;
+                _backupFinalizing = false;
+                refreshDialog(force: true);
+              },
+              isCancelled: () => runCancelled,
               destination: exportDestination,
               saveUri: exportSaveUri,
               directOnly: directOnly,
               batchPlan: batchPlan,
               batchPartIndex: batchPartIndex,
               onSaveProgress: (done, total) {
+                if (!current()) return;
+                touch();
                 _backupSaveDone = done;
                 _backupSaveTotal = total;
                 refreshDialog();
@@ -769,14 +825,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               // bytes. Na escrita direta não há essa virada: gerar
               // e gravar são a mesma fase.
               onPrepared: () {
-                if (!mounted || !_backupDialogShown) return;
+                if (!mounted || !runDialogShown || !current()) return;
+                touch();
                 if (exportDestination ==
                     BackupDestination.saveToDevice) {
                   _backupSaving = true;
                   refreshDialog(force: true);
                 } else {
-                  _backupDialogShown = false;
-                  if (current()) _backupGuard.setDialogShown(false);
+                  // Folha do sistema: esperar o usuário e o
+                  // resultado dela não é exportar. Diálogo fecha
+                  // e a exportação marca inativa — se o resultado
+                  // nunca voltar, a trava recupera pelo prazo em
+                  // vez de prender para sempre.
+                  runDialogShown = false;
+                          _backupGuard.setExportActive(false);
+                  _backupGuard.setDialogShown(false);
                   Navigator.of(context, rootNavigator: true).pop();
                 }
               },
@@ -967,6 +1030,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         }
         if (!mounted) return;
         if (partUri == null) break;
+        // Pausa entre partes/seletor podem ter derrubado a chave
+        // da nota protegida: pedir de novo antes de gravar a
+        // parte, nunca deixar a exportação recusar sem pedido.
+        if (!await ensureUnlocked()) {
+          await service.discardPickedDestination(partUri);
+          break;
+        }
         try {
           final outcome = await runExport(
             BackupDestination.saveToDevice,
@@ -1087,6 +1157,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (batch == true && mounted) await runBatch();
     }
 
+    // A ida ao seletor pode ter derrubado a chave (background
+    // além da janela de graça): reconferir antes de gravar.
+    if (!await ensureUnlocked()) {
+      if (saveUri != null) {
+        await ref
+            .read(backupServiceProvider)
+            .discardPickedDestination(saveUri);
+      }
+      return;
+    }
+
     // Lote em andamento desta nota: oferecer continuar de onde
     // parou ou começar outro, antes de qualquer gravação nova.
     const batchStore = BackupBatchStateStore();
@@ -1157,7 +1238,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           saveUri: saveUri,
         );
     if (!mounted) return;
-    var directOnly = false;
+    var exportDestination = destination;
     if (preflight.path == BackupPath.batch) {
       if (destination == BackupDestination.saveToDevice) {
         // Não cabe inteira: plano em partes já aberto. O documento
@@ -1237,57 +1318,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _showSnack(tr('Backup cancelado.'));
         return;
       }
-      directOnly = true;
-    } else if (preflight.path == BackupPath.direct) {
-      // Decisão mostrada com tamanhos antes de gravar: direto no
-      // destino, sem temporário dobrando a cota.
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (context) => StandardDialog(
-          icon: Icons.save_alt_outlined,
-          title: Text(tr('Gravar direto no destino')),
-          content: Text(
-            '${tr('A nota tem aproximadamente')} '
-            '${formatBytes(preflight.estimatedBytes)} '
-            '${tr('e o Android libera aproximadamente')} '
-            '${formatBytes(preflight.releasedBytes ?? 0)} '
-            '${tr('para o aplicativo neste volume. O backup será '
-                'gravado direto no destino escolhido, sem arquivo '
-                'temporário dentro do aplicativo.')}',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('Cancelar')),
-            ),
-            FilledButton.icon(
-              onPressed: () => Navigator.pop(context, true),
-              icon: const Icon(Icons.play_arrow_outlined),
-              label: Text(tr('Continuar')),
-            ),
-          ],
-        ),
-      );
-      if (!mounted) return;
-      if (proceed != true) {
-        if (saveUri != null) {
-          await ref
-              .read(backupServiceProvider)
-              .discardPickedDestination(saveUri);
-        }
-        _showSnack(tr('Backup cancelado.'));
-        return;
-      }
-      directOnly = true;
+      // Direto primeiro com reserva temporária se o provedor
+      // recusar abrir: directOnly fica falso de propósito.
+      exportDestination = BackupDestination.saveToDevice;
     }
+    // BackupPath.direct: sem diálogo de confirmação — direto é o
+    // caminho normal ao salvar, e a fase aparece no progresso.
 
     try {
       showOutcome(
-        await runExport(
-          directOnly ? BackupDestination.saveToDevice : destination,
-          saveUri,
-          directOnly: directOnly,
-        ),
+        await runExport(exportDestination, saveUri),
       );
     } on BackupDirectWriteException catch (e) {
       // Escrita direta recusada por espaço/cota mesmo depois do
@@ -1362,7 +1402,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           await runExport(
             BackupDestination.saveToDevice,
             directUri,
-            directOnly: true,
           ),
         );
       } on BackupDirectWriteException catch (error) {
@@ -1578,6 +1617,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             isCancelled: () => importCancelled,
             onProgress: onProgress,
             fallbackTitle: tr('Nota do ZIP'),
+            askBackupPassword: () async {
+              // Backup protegido: senha da nota de origem antes
+              // de extrair qualquer mídia. Pílula morre durante
+              // a pergunta e renasce depois.
+              loadingTask?.end();
+              loadingTask = null;
+              if (!mounted) return null;
+              final result = await showPasswordUnlockDialog(
+                context,
+                conversationTitle: tr('Backup protegido'),
+                allowSetupBiometric: false,
+              );
+              if (!mounted) return null;
+              if (result is PasswordUnlockResultPassword) {
+                creatingNote = true;
+                segmentBase = 0;
+                segmentTotal = 0;
+                segmentCurrent = 0;
+                segmentMessage = null;
+                loadingTask = beginLoading();
+                return result.password;
+              }
+              return null;
+            },
             confirmCreateNote: (problem) async {
               // Esperar o usuário não é carregamento: a pílula
               // morre antes da pergunta e renasce na confirmação.

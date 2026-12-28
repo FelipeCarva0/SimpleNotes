@@ -3,6 +3,8 @@ BÚSSOLA — onde cada comportamento está no código (app em simple_notes/).
 ENTRADA E NAVEGAÇÃO
 - Inicialização: lib/main.dart (main).
 - App, tema/idioma aplicados, gates montados, área segura lateral da raiz: lib/app.dart (EnveloNotesApp).
+- Configuração reaplicada na hora em toda a árvore: lib/app.dart (SettingsRebuilder).
+- Título exibido da nota conforme idioma: lib/models/conversation.dart (Conversation.tituloExibido).
 - Abas e barra principal: lib/screens/main_shell.dart (MainShell).
 - Estados vazios/carregando/erro: lib/widgets/app_state_view.dart (AppStateView).
 - Diálogo de texto genérico: lib/widgets/text_input_dialog.dart (showTextInputDialog).
@@ -100,17 +102,18 @@ FOLHA
 
 BACKUP E ZIP
 - Entradas na Home (exportar, compartilhar/salvar no dispositivo, "Restaurar backup ou criar nota de um ZIP"): lib/screens/home_screen.dart (_importZip e diálogo de destino).
-- Exportar, restaurar, importar ZIP, criar nota de ZIP qualquer: lib/services/backup_service.dart (BackupService.exportConversation, restoreBackup, importZip, createNoteFromZip, extractZipIntoNote, BackupDestination, ZipImportOutcome, ZipImportProblem).
+- Exportar (preflight instantâneo decide escrita direta/partes ao salvar e temporário/partes ao compartilhar, antes de gravar; direto primeiro, temporário só reserva se o provedor recusar abrir; pedido de alocação ao Android; lote direto retomável com estado persistido e pausa entre partes; compartilhar acima da cota avisa imediato), restaurar direto em fluxo pelo documento SAF sem cópia integral no cache (cópia só reserva se o descritor falhar), com preflight de espaço antes de extrair (parte de lote recompõe a mesma nota por ids estáveis, sem duplicar), importar ZIP, criar nota de ZIP qualquer: lib/services/backup_service.dart (BackupService.preflight, exportConversation, planBatchExport, requestAllocation, pickZipForImport, restoreSpacePreflight, restoreBackup, importZip, createNoteFromZip, extractZipIntoNote, BackupDestination, BackupSpaceLimitException, BackupDirectWriteException, BackupBatchPlan, ZipImportOutcome, ZipImportProblem), lib/backup/backup_preflight.dart (BackupPath, BackupPreflight, decideBackupPath, batchBudgetBytes), lib/backup/backup_batch_state.dart (BackupBatchState, BackupBatchStateStore), lib/backup/backup_flow_guard.dart (BackupFlowGuard: trava do fluxo, recuperação de fluxo pendurado) e lib/repositories/conversation_repository.dart (restoreBackup mergePart).
 - Formato e validação do manifesto: lib/backup/backup_manifest.dart (validateBackupManifest, remapBackupIds, isSafeEntryName).
 - Plano de pastas/arquivos do ZIP que vira nota: lib/backup/zip_note_plan.dart (ZipNotePlan, ZipNoteNode, ZipEntryDescriptor).
-- Escrita/leitura de ZIP em fluxo: lib/backup/zip_writer.dart (StreamingZipWriter), lib/backup/zip_reader.dart (StreamingZipReader, ZipEntryInfo).
-- Gravação do backup no destino escolhido (SAF): backup_service.dart (pickSaveDestination) e MainActivity.kt (canal simple_notes/save_document).
+- Escrita/leitura de ZIP em fluxo, leitura única com data descriptor: lib/backup/zip_writer.dart (StreamingZipWriter.addFile/addBytes, ZipByteSink), lib/backup/zip_reader.dart (StreamingZipReader, ZipEntryInfo).
+- Gravação do backup no destino escolhido (SAF, cópia do temporário, escrita direta em blocos, pedido de alocação StorageManager com tela de liberar espaço): backup_service.dart (pickSaveDestination, requestAllocation) e MainActivity.kt (canal simple_notes/save_document: pick/write/openDirect/writeChunk/closeDirect/abortDirect/requestAllocation/pickZip/closePickedZip/copyPickedZip, código no_space).
 
 SENHA, BLOQUEIO E BIOMETRIA
 - Definir/trocar senha: lib/widgets/password_setup_dialog.dart, lib/widgets/password_change_dialog.dart.
 - Desbloquear: lib/widgets/unlock_dialog.dart; fluxo em lib/security/unlock_flow.dart (runUnlockFlow, runBiometricSetupFlow, UnlockOutcome).
 - Biometria: lib/security/biometric_unlock.dart (BiometricUnlock), lib/security/biometric_storage_keys.dart, lib/widgets/biometric_setup_dialog.dart, lib/widgets/biometric_unlock_dialog.dart.
-- Cifragem e derivação de chave: lib/security/password_crypto.dart (PasswordCrypto); campos cifrados em conversation_repository.dart.
+- Cifragem de texto e derivação de chave: lib/security/password_crypto.dart (PasswordCrypto); campos de texto cifrados em conversation_repository.dart. Mídia/tags/marcações em claro.
+- Legado cifrado (revertido 2026-12-28): lib/security/media_crypto.dart (MediaCrypto, só decifra ENVM1); decifragem no desbloqueio em conversation_repository.dart (decryptLegacyProtectedContent), exibição/cache em lib/storage/media_storage.dart, backup formato 5 em lib/services/backup_service.dart.
 - Escudo em operações externas/ciclo de vida: lib/security/app_lock_shield.dart (AppLockShield); lib/providers/security_providers.dart.
 - Bloqueio ao sair do app: lib/widgets/lock_on_background.dart (LockOnBackground).
 
@@ -132,7 +135,7 @@ CONFIGURAÇÕES, TEMA, ESTILOS E IDIOMAS
 
 AVISOS, CARREGAMENTO E HORIZONTAL
 - Avisos no topo: lib/widgets/top_notices.dart (TopScaffoldMessenger, TopNoticeRouteObserver).
-- Pílula de carregamento de operações pesadas e aviso imediato: lib/widgets/background_loading.dart (BackgroundLoading, BackgroundLoadingTask, BackgroundLoadingOverlay); montagem em lib/app.dart.
+- Pílula de carregamento de operações pesadas, aviso imediato e botão de cancelar quando a operação aceita cancelamento: lib/widgets/background_loading.dart (BackgroundLoading, BackgroundLoadingTask, BackgroundLoadingOverlay); montagem em lib/app.dart.
 - Formulários/diálogos no horizontal: lib/widgets/landscape_form_dialog.dart (LandscapeFormDialog, StandardDialog, LandscapeFieldPair, landscapeFormAppBar).
 - Trilho lateral de ferramentas dos editores (imagem, vídeo, Folha) na horizontal: lib/widgets/editor_tool_rail.dart (EditorToolRail, EditorRailButton, EditorRailSidePanel).
 - Borda mínima (12) e pinça 1-6x nos editores de foto/vídeo: lib/widgets/editor_media_zoom.dart (EditorMediaZoom, editorMediaMargin); uso em image_editor_screen.dart e video_trim_screen.dart (_zoomController, _canvasArea/_videoArea).

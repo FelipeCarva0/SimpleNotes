@@ -133,7 +133,6 @@ const _en = <String, String>{
   'Ela será gravada direto no destino que você escolher, sem arquivo temporário.': 'It will be written straight to the destination you pick, with no temporary file.',
   'Esta nota tem um backup em partes com': 'This note has a backup in parts with',
   'Este lote já tem': 'This batch already has',
-  'Gravar direto no destino': 'Write straight to the destination',
   'Mova ou compartilhe esta parte e apague a cópia deste aparelho, se houver, para liberar espaço antes da próxima. As partes já geradas não se perdem se você parar por aqui: o lote continua de onde parou.': 'Move or share this part and delete the copy on this device, if any, to free up space before the next one. Parts already generated are not lost if you stop here: the batch continues where it stopped.',
   'o espaço que o Android libera para o aplicativo agora, com margem. Cada parte é um ZIP de backup válido gravado direto no destino; entre uma parte e outra você pode mover ou compartilhar a parte gerada e liberar espaço antes da próxima. Se parar ou fechar o aplicativo, o lote continua de onde parou. Para restaurar, escolha as partes uma por vez, em qualquer ordem: elas recompõem a mesma nota, sem duplicar.': 'the space Android makes available to the app right now, with a margin. Each part is a valid backup ZIP written straight to the destination; between parts you can move or share the generated part and free up space before the next one. If you stop or close the app, the batch continues where it stopped. To restore, pick the parts one at a time, in any order: they rebuild the same note, without duplicates.',
   'aproximadamente': 'approximately',
@@ -203,11 +202,26 @@ const _en = <String, String>{
   'Guarde o backup em um local seguro.':
       'Keep the backup in a safe place.',
   'Backup cancelado.': 'Backup cancelled.',
+  'Backup protegido': 'Protected backup',
+  'Só os textos desta nota protegida são criptografados; mídia, tags, marcações e título vão em claro dentro do arquivo ZIP. ':
+      'Only the texts of this protected note are encrypted; media, tags, marks and title go unencrypted inside the ZIP file. ',
+  'Decifrando mídia antiga da nota protegida...':
+      'Decrypting old media from the protected note...',
+  'Decifrando mídia do backup protegido...':
+      'Decrypting media from the protected backup...',
+  'Senha incorreta para este backup protegido. Nada foi extraído.':
+      'Wrong password for this protected backup. Nothing was extracted.',
+  'Este backup protegido está incompleto e não pode ser restaurado.':
+      'This protected backup is incomplete and cannot be restored.',
   'Restauração cancelada.': 'Restore cancelled.',
   'Backup criado.': 'Backup created.',
   'Backup salvo no dispositivo.': 'Backup saved to the device.',
   'Gravando direto no destino, sem arquivo temporário.':
       'Writing directly to the destination, with no temporary file.',
+  'Se escolher um arquivo existente, ele será substituído.':
+      'If you choose an existing file, it will be replaced.',
+  'O destino recusou a gravação direta; gerando arquivo temporário para salvar.':
+      'The destination refused direct writing; generating a temporary file to save.',
   'Backup grande demais para compartilhar':
       'Backup too large to share',
   'A geração do backup foi interrompida.':
@@ -662,7 +676,7 @@ const _en = <String, String>{
   'opções desta tela voltam ao padrão de instalação nova. ': 'options on this screen return to fresh-install defaults. ',
   'poderia truncar o conteúdo).': 'could truncate the content).',
   'recuperação.': 'recovery.',
-  'seus metadados serão cifrados. Guarde a senha: não há ': 'its metadata will be encrypted. Keep the password: there is no ',
+  'só seus textos serão cifrados; mídia, tags e marcações ficam em claro. Guarde a senha: não há ': 'only its texts will be encrypted; media, tags and marks stay unencrypted. Keep the password: there is no ',
   'suas notas não são apagadas': 'your notes are not deleted',
   'válidos; removida(s).': 'valid; removed.',
   'Áudio': 'Audio',

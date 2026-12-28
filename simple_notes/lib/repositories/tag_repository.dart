@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 import '../database/app_database.dart';
 import '../models/tag.dart';
+import '../security/password_crypto.dart';
 
 /// Lançada ao renomear uma Tag para um nome que já pertence a outra
 /// Tag da mesma Nota.
@@ -19,7 +20,32 @@ class TagRepository {
   final AppDatabase db;
   final _uuid = const Uuid();
 
+  /// Chave da sessão da nota (registrada pelo provider). Só
+  /// serve para ler tag legada ainda cifrada (versão revertida
+  /// de 2026-12-28) antes da decifragem no desbloqueio; tag
+  /// nova nasce em claro, protegida ou não, e bloqueada a
+  /// legada não aparece em lista nenhuma.
+  List<int>? Function(String conversationId)? keyProvider;
+
   TagRepository(this.db);
+
+  Future<Tag?> _decode(TagRow row) async {
+    if (!PasswordCrypto.looksEncrypted(row.nome)) return _toModel(row);
+    final key = keyProvider?.call(row.conversationId);
+    if (key == null) return null;
+    try {
+      return Tag(
+        id: row.id,
+        conversationId: row.conversationId,
+        nome: await PasswordCrypto.decryptField(row.nome, key),
+        cor: PasswordCrypto.looksEncrypted(row.cor)
+            ? await PasswordCrypto.decryptField(row.cor, key)
+            : row.cor,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Regra única de normalização, usada em criar, renomear e (Sprint 4) buscar.
   static String normalizeName(String raw) =>
@@ -30,7 +56,15 @@ class TagRepository {
     final query = db.select(db.tags)
       ..where((t) => t.conversationId.equals(conversationId))
       ..orderBy([(t) => OrderingTerm.asc(t.nome)]);
-    return query.watch().map((rows) => rows.map(_toModel).toList());
+    return query.watch().asyncMap((rows) async {
+      final tags = <Tag>[];
+      for (final row in rows) {
+        final tag = await _decode(row);
+        if (tag != null) tags.add(tag);
+      }
+      tags.sort((a, b) => a.nome.compareTo(b.nome));
+      return tags;
+    });
   }
 
   /// Cria a Tag na Nota, ou devolve a já existente se o nome normalizado
@@ -46,12 +80,13 @@ class TagRepository {
     }
 
     return db.transaction(() async {
-      final existing = await (db.select(db.tags)
-            ..where((t) =>
-                t.conversationId.equals(conversationId) &
-                t.nome.equals(normalized)))
-          .getSingleOrNull();
-      if (existing != null) return _toModel(existing);
+      final rows = await (db.select(
+        db.tags,
+      )..where((t) => t.conversationId.equals(conversationId))).get();
+      for (final row in rows) {
+        final decoded = await _decode(row);
+        if (decoded != null && decoded.nome == normalized) return decoded;
+      }
 
       final id = _uuid.v4();
       await db.into(db.tags).insert(
@@ -86,15 +121,22 @@ class TagRepository {
           .getSingleOrNull();
       if (row == null) throw StateError('A tag não existe mais.');
 
-      final clash = await (db.select(db.tags)
-            ..where((t) =>
-                t.conversationId.equals(row.conversationId) &
-                t.nome.equals(normalized!) &
-                t.id.equals(id).not()))
-          .getSingleOrNull();
-      if (clash != null) throw DuplicateTagNameException(normalized);
+      final siblings = await (db.select(
+        db.tags,
+      )..where((t) => t.conversationId.equals(row.conversationId))).get();
+      for (final sibling in siblings) {
+        if (sibling.id == id) continue;
+        final decoded = await _decode(sibling);
+        if (decoded != null && decoded.nome == normalized) {
+          throw DuplicateTagNameException(normalized);
+        }
+      }
     }
 
+    final row = await (db.select(
+      db.tags,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (row == null) throw StateError('A tag não existe mais.');
     await (db.update(db.tags)..where((t) => t.id.equals(id))).write(
       TagsCompanion(
         nome: normalized != null ? Value(normalized) : const Value.absent(),

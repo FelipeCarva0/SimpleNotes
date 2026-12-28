@@ -5,7 +5,19 @@ const backupFormat = 'arquivo-backup';
 // Sprint 21 — formato 4: acrescenta `modoVisualizacao` e
 // `ocultarNomesMidia` (opcionais) à nota. A restauração continua
 // aceitando formatos 1–3. `fixadaEm` NÃO entra no backup.
+// Formato 5 (2026-12-28, revertido no mesmo dia por peso):
+// backup de nota protegida cifrado — `backup-protegido.json`
+// (cabeçalho público mínimo: salt, hash e DEK embrulhada),
+// `manifest.enc` (manifesto cifrado com a chave da senha) e
+// mídia cifrada. Não é mais gerado: backup novo, protegido ou
+// comum, é formato 4 com mídia/tags/marcações/título em claro
+// e só o texto cifrado. O formato 5 continua restaurando
+// (pede a senha, decifra e a nota nasce protegida em claro),
+// assim como os formatos 1–4.
 const backupFormatVersion = 4;
+const protectedBackupFormatVersion = 5;
+const protectedBackupHeaderName = 'backup-protegido.json';
+const protectedBackupManifestName = 'manifest.enc';
 
 /// Nome efetivo da entrada: alguns compactadores prefixam `./`
 /// em tudo (`./manifest.json`, `./media/foto.jpg`). Remover o
@@ -32,7 +44,11 @@ bool isSafeEntryName(String rawName) {
   )) {
     return false;
   }
-  if (name == 'manifest.json') return true;
+  if (name == 'manifest.json' ||
+      name == protectedBackupHeaderName ||
+      name == protectedBackupManifestName) {
+    return true;
+  }
   if (segments.length != 2 || segments.first != 'media') return false;
   // Só caracteres de controle são proibidos no nome da mídia:
   // `<>:"|?*` são legais no sistema de arquivos do Android e um
@@ -90,7 +106,9 @@ Map<String, dynamic> validateBackupManifest(
     throw const FormatException('O arquivo não é um backup do SimpleNotes.');
   }
   final version = map['formatVersion'];
-  if (version is! int || version < 1 || version > backupFormatVersion) {
+  if (version is! int ||
+      version < 1 ||
+      version > protectedBackupFormatVersion) {
     throw FormatException('Versão do backup não suportada: $version.');
   }
   final backupSchema = map['appSchema'];
