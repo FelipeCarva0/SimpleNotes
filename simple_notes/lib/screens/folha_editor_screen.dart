@@ -22,6 +22,7 @@ import '../widgets/color_wheel.dart';
 import '../l10n/translations.dart';
 import '../widgets/landscape_form_dialog.dart';
 import '../widgets/background_loading.dart';
+import 'image_editor_screen.dart';
 import '../widgets/editor_tool_rail.dart';
 import '../utils/format.dart';
 
@@ -1416,6 +1417,76 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// transferência e reutilizar o caminho abaixo, a partir de `raw`
   /// (reduzir, decodificar, criar o [FolhaImage] e empilhar o
   /// desfazer).
+  /// Edita a imagem interna selecionada com o mesmo editor de
+  /// imagem das anotações (girar, inverter, cortar, desenhar).
+  /// O resultado entra como novo arquivo PNG dentro da folha,
+  /// mantendo centro e largura; a altura acompanha a nova
+  /// proporção (corte/giro mudam o aspecto). Desfazer volta à
+  /// imagem anterior, cujos bytes continuam guardados.
+  Future<void> _editSelectedImage() async {
+    if (_selectedIds.length != 1) return;
+    final image = _doc.images
+        .where((i) => i.id == _selectedIds.single)
+        .firstOrNull;
+    if (image == null) return;
+    final bytes = _imageBytes[image.fileName];
+    if (bytes == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final edited = await Navigator.of(context).push<Uint8List>(
+      MaterialPageRoute(
+        builder: (_) => ImageEditorScreen.bytes(initialBytes: bytes),
+      ),
+    );
+    if (edited == null || !mounted) return;
+    // Proporção nova para ajustar a altura sem deformar.
+    double aspect = image.width / image.height;
+    try {
+      final codec = await ui.instantiateImageCodec(edited);
+      try {
+        final frame = await codec.getNextFrame();
+        aspect = frame.image.width / frame.image.height;
+        frame.image.dispose();
+      } finally {
+        codec.dispose();
+      }
+    } catch (e) {
+      debugPrint('FolhaEditorScreen._editSelectedImage: $e');
+      return;
+    }
+    if (!mounted) return;
+    final center = imageCenter(image);
+    final newHeight = image.width / aspect;
+    final fileName =
+        'img_editada_${DateTime.now().microsecondsSinceEpoch}.png';
+    _history.push(_doc);
+    _imageBytes[fileName] = edited;
+    setState(() {
+      _doc = _doc.copyWith(
+        images: [
+          for (final i in _doc.images)
+            if (i.id == image.id)
+              FolhaImage(
+                id: i.id,
+                fileName: fileName,
+                position: ui.Offset(
+                  center.dx - i.width / 2,
+                  center.dy - newHeight / 2,
+                ),
+                width: i.width,
+                height: newHeight,
+                rotation: i.rotation,
+              )
+            else
+              i,
+        ],
+      );
+      _dirty = true;
+    });
+    await _decodeImagesForCurrentDoc();
+    if (mounted) setState(() {});
+    _scheduleDraftSave();
+  }
+
   Future<void> _insertImageFromGallery() async {
     // Pílula imediata desde antes do seletor: ao selecionar, ele
     // fecha e o sistema ainda copia a imagem para o cache, e
@@ -1888,6 +1959,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final singleText =
         _selectedIds.length == 1 &&
         _doc.texts.any((t) => t.id == _selectedIds.single);
+    final singleImage =
+        _selectedIds.length == 1 &&
+        _doc.images.any((i) => i.id == _selectedIds.single);
     final count = _selectedIds.length;
     // Barra achatada: uma linha só (rola na horizontal se não
     // couber), botões baixos e compactos para roubar o mínimo de
@@ -1933,6 +2007,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                 onPressed: _editSelectedText,
                 icon: const Icon(Icons.edit_outlined, size: 16),
                 label: Text(tr('Editar')),
+              ),
+            if (singleImage)
+              TextButton.icon(
+                style: compact,
+                onPressed: _editSelectedImage,
+                icon: const Icon(Icons.tune_outlined, size: 16),
+                label: Text(tr('Editar imagem')),
               ),
             TextButton.icon(
               style: compact,

@@ -201,6 +201,12 @@ bool _epubEntry(String name, int size) =>
       'bmp',
     }.contains(_zipExtension(name));
 
+/// Só o XML do PPTX, para a busca por texto nos slides: mídia
+/// embutida (imagem/vídeo) não é extraída nem conta no limite.
+bool _pptxTextEntry(String name, int size) =>
+    name.startsWith('ppt/') &&
+    (name.endsWith('.xml') || name.endsWith('.rels'));
+
 bool _epubImage(String name, int size) => const {
   'jpg',
   'jpeg',
@@ -234,6 +240,15 @@ List<DocxBlock> _parseDocxInIsolate((Map<String, List<int>>, String) args) {
 List<EpubChapter> _parseEpubInIsolate((Map<String, List<int>>, String) args) {
   AppStrings.currentCode = args.$2;
   return parseEpub(args.$1);
+}
+
+/// Só o texto de cada slide, para a busca no PPTX: o modelo
+/// inteiro do leitor próprio não precisa voltar do isolate.
+List<String> _parsePptxTextsInIsolate(
+  (Map<String, List<int>>, String) args,
+) {
+  AppStrings.currentCode = args.$2;
+  return parsePptx(args.$1).map((s) => s.plainText).toList();
 }
 
 
@@ -1302,6 +1317,19 @@ List<(int, int)> textMatches(List<String> lines, String query) {
     }
   }
   return out;
+}
+
+/// Trecho em volta de uma ocorrência, para a lista de resultados
+/// da busca no PPTX: até 40 caracteres de cada lado, quebras de
+/// linha viram espaço e o corte é marcado com reticências.
+String searchSnippet(String text, int at, int length) {
+  final start = math.max(0, at - 40);
+  final end = math.min(text.length, at + length + 40);
+  final core = text
+      .substring(start, end)
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return '${start > 0 ? '…' : ''}$core${end < text.length ? '…' : ''}';
 }
 
 /// Texto com ocorrências destacadas (amarelo; atual laranja) e
@@ -5055,10 +5083,63 @@ class PptxFileViewer extends StatefulWidget {
   State<PptxFileViewer> createState() => _PptxFileViewerState();
 }
 
-class _PptxFileViewerState extends State<PptxFileViewer> {
+class _PptxFileViewerState extends State<PptxFileViewer>
+    with FileSearchState {
   // Slides desenhados pelo pacote flutter_office (motor dedicado
-  // de PPTX), não mais pelo leitor próprio.
+  // de PPTX), não mais pelo leitor próprio. A busca do menu ⋮
+  // volta por cima dele: o texto de cada slide sai do extrator
+  // próprio (só XML, em fluxo, limite de contêiner) e a lista de
+  // resultados diz o número do slide e o trecho — o pacote não
+  // expõe como pular para um slide, então a navegação até ele
+  // continua pelas miniaturas dele.
   late final Future<Uint8List> _bytes = widget.file.readAsBytes();
+  List<String>? _slideTexts;
+  Object? _textsError;
+  bool _loadingTexts = false;
+
+  @override
+  void initState() {
+    super.initState();
+    initSearch();
+  }
+
+  @override
+  void dispose() {
+    disposeSearch();
+    super.dispose();
+  }
+
+  @override
+  void onSearchOpened() {
+    if (_slideTexts != null || _loadingTexts) return;
+    _loadingTexts = true;
+    _textsError = null;
+    unawaited(_loadSlideTexts());
+  }
+
+  Future<void> _loadSlideTexts() async {
+    try {
+      final entries = await _readContainerEntries(
+        widget.file,
+        _pptxTextEntry,
+      );
+      final texts = await compute(
+        _parsePptxTextsInIsolate,
+        (entries, AppStrings.currentCode),
+      );
+      if (!mounted) return;
+      setState(() {
+        _slideTexts = texts;
+        _loadingTexts = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _textsError = e;
+        _loadingTexts = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -5076,16 +5157,106 @@ class _PptxFileViewerState extends State<PptxFileViewer> {
           );
         }
         final name = widget.file.path.split('/').last;
-        return OfficePreview(
-          file: OfficeFile(
-            fileName: name.toLowerCase().endsWith('.pptx') ||
-                    name.toLowerCase().endsWith('.pptm')
-                ? name
-                : '$name.pptx',
-            bytes: bytes,
-          ),
-          onBack: () => Navigator.of(context).maybePop(),
-          onSave: (_) async => widget.onOpenExternal(),
+        final texts = _slideTexts ?? const <String>[];
+        final matches = textMatches(texts, query);
+        final scheme = Theme.of(context).colorScheme;
+        return Stack(
+          children: [
+            OfficePreview(
+              file: OfficeFile(
+                fileName: name.toLowerCase().endsWith('.pptx') ||
+                        name.toLowerCase().endsWith('.pptm')
+                    ? name
+                    : '$name.pptx',
+                bytes: bytes,
+              ),
+              onBack: () => Navigator.of(context).maybePop(),
+              onSave: (_) async => widget.onOpenExternal(),
+            ),
+            if (searching && query.isNotEmpty && _loadingTexts)
+              const Positioned(
+                top: 72,
+                left: 12,
+                right: 12,
+                child: Material(
+                  elevation: 4,
+                  borderRadius: BorderRadius.all(Radius.circular(12)),
+                  child: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Center(child: CircularProgressIndicator()),
+                  ),
+                ),
+              ),
+            if (searching && query.isNotEmpty && _textsError != null)
+              Positioned(
+                top: 72,
+                left: 12,
+                right: 12,
+                child: Material(
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(12),
+                  color: scheme.surface,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      _limitReason(_textsError) ??
+                          tr('Não foi possível ler o arquivo.'),
+                    ),
+                  ),
+                ),
+              ),
+            if (searching && matches.isNotEmpty)
+              Positioned(
+                top: 72,
+                left: 12,
+                right: 12,
+                child: Material(
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(12),
+                  color: scheme.surface,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 260),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: matches.length,
+                        itemBuilder: (context, i) {
+                          final (slide, at) = matches[i];
+                          return ListTile(
+                            dense: true,
+                            selected: i == matchIndex,
+                            selectedTileColor: scheme.primaryContainer,
+                            leading: Text(
+                              '${slide + 1}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            title: highlightedLine(
+                              searchSnippet(texts[slide], at, query.length),
+                              query,
+                              null,
+                              Theme.of(context).textTheme.bodyMedium!,
+                              linkify: false,
+                            ),
+                            onTap: () => setState(() => matchIndex = i),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (searching)
+              FileSearchBar(
+                matches: matches.length,
+                current: matchIndex,
+                onChanged: setQuery,
+                onStep: (delta) => stepMatch(delta, matches.length),
+                onClose: closeSearch,
+              ),
+          ],
         );
       },
     );

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -54,8 +55,20 @@ const _maxEditImageBytes = 64 * 1024 * 1024;
 /// passa a ser PNG mesmo se o nome termina em .jpg, e GIF animado
 /// vira o primeiro quadro. Falha ao salvar não toca no original.
 class ImageEditorScreen extends ConsumerStatefulWidget {
-  final Message message;
-  const ImageEditorScreen({super.key, required this.message});
+  final Message? message;
+
+  /// Modo bytes (imagem interna da Folha): edita os bytes dados e
+  /// devolve os bytes editados (PNG) ao salvar, sem tocar em
+  /// anotação nenhuma. Sair sem salvar devolve null.
+  final Uint8List? initialBytes;
+
+  const ImageEditorScreen({super.key, required Message this.message})
+    : initialBytes = null;
+
+  const ImageEditorScreen.bytes({
+    super.key,
+    required Uint8List this.initialBytes,
+  }) : message = null;
 
   @override
   ConsumerState<ImageEditorScreen> createState() => _ImageEditorScreenState();
@@ -89,6 +102,7 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
   bool _loading = true;
   String? _loadError;
   bool _saving = false;
+  Uint8List? _editedBytes;
   bool _busy = false; // assando uma transformação
 
   _ImageTool _tool = _ImageTool.draw;
@@ -147,7 +161,36 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
 
   Future<void> _load() async {
     try {
-      final path = widget.message.arquivoPath;
+      if (widget.initialBytes != null) {
+        final bytes = widget.initialBytes!;
+        if (bytes.length > _maxEditImageBytes) {
+          if (!mounted) return;
+          setState(() {
+            _loading = false;
+            _loadError =
+                '${tr('Esta imagem é grande demais para editar aqui: passa do limite de')} '
+                '${formatBytes(_maxEditImageBytes)} '
+                '(${formatBytes(bytes.length)}).';
+          });
+          return;
+        }
+        final codec = await ui.instantiateImageCodec(bytes);
+        try {
+          final frame = await codec.getNextFrame();
+          if (!mounted) {
+            frame.image.dispose();
+            return;
+          }
+          setState(() {
+            _base = frame.image;
+            _loading = false;
+          });
+        } finally {
+          codec.dispose();
+        }
+        return;
+      }
+      final path = widget.message!.arquivoPath;
       if (path == null) throw StateError('sem arquivo');
       final file = await _storage.resolve(path);
       if (!await file.exists()) throw StateError('arquivo ausente');
@@ -504,15 +547,22 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
             byteData.offsetInBytes,
             byteData.lengthInBytes,
           );
-          // Temporário + rename dentro do storage: se falhar, o
-          // arquivo original continua intacto.
-          await _repo.updateAttachmentContent(widget.message.id, bytes);
+          if (widget.initialBytes != null) {
+            _editedBytes = bytes;
+          } else {
+            // Temporário + rename dentro do storage: se falhar, o
+            // arquivo original continua intacto.
+            await _repo.updateAttachmentContent(widget.message!.id, bytes);
+          }
         } finally {
           rendered.dispose();
         }
       });
       if (!mounted) return;
-      Navigator.pop(context, true);
+      Navigator.pop(
+        context,
+        widget.initialBytes != null ? _editedBytes : true,
+      );
     } catch (e) {
       debugPrint('Erro ao salvar imagem editada: $e');
       if (!mounted) return;
@@ -524,7 +574,7 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
   Future<void> _confirmExit() async {
     if (_saving) return;
     if (!_dirty) {
-      Navigator.pop(context, false);
+      Navigator.pop(context, widget.initialBytes != null ? null : false);
       return;
     }
     final choice = await showDialog<String>(
@@ -553,7 +603,7 @@ class _ImageEditorScreenState extends ConsumerState<ImageEditorScreen> {
     if (choice == 'save') {
       await _saveApplyingCrop();
     } else if (choice == 'discard') {
-      Navigator.pop(context, false);
+      Navigator.pop(context, widget.initialBytes != null ? null : false);
     }
   }
 
