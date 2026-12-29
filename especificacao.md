@@ -2535,9 +2535,16 @@ gerar outro problema.
   puro, offline, navegação/zoom/miniaturas próprios). Confirmado
   no aparelho: "Ficou bão".
 - Consequências: `flutter pub get` + rebuild completo ao atualizar;
-  busca dentro do PPTX pelo menu do Envelo não funciona nesse
-  visualizador (recolocar sobre texto extraído se fizer falta);
   fonte ausente no aparelho ainda pode mudar quebra de linha.
+- Busca dentro do PPTX (2026-12-28, noite): o menu ⋮ continuava
+  oferecendo pesquisar e o toque não fazia nada, porque o
+  visualizador novo não escutava o sinal de busca. Recolocada por
+  cima do pacote: texto de cada slide extraído só do XML (fluxo,
+  limite de contêiner de 64 MB, análise em isolate), barra de
+  busca padrão e lista de resultados com número do slide e trecho
+  destacado. O pacote não expõe pular para um slide, então ir até
+  ele continua pelas miniaturas; vale na nota, no "Abrir com" e
+  na pré-visualização dentro de ZIP, que já ofereciam a busca.
 - Lição registrada: para motor completo de formato de documento,
   preferir pacote dedicado cedo, em vez de aproximar peça a peça.
 
@@ -2549,3 +2556,31 @@ gerar outro problema.
   `hs_err_pid4164.log`) segue sem retorno: roteiro passado foi
   `.\gradlew --stop` e tentar de novo; heap não foi mexido sem
   evidência.
+
+### Folha: editar imagem interna (2026-12-29)
+- Com uma imagem da folha selecionada, a barra de seleção mostra
+  "Editar imagem", que abre o mesmo editor de imagem das
+  anotações (girar, inverter, cortar, desenhar por cima), em modo
+  bytes: entra os bytes embutidos, sai PNG editado, sem tocar em
+  anotação nenhuma.
+- O resultado entra como novo arquivo dentro da folha, mantendo
+  centro e largura; a altura acompanha a nova proporção (corte e
+  giro mudam o aspecto, sem deformar). Desfazer volta à imagem
+  anterior, cujos bytes continuam guardados na sessão.
+
+### Folha: formas geométricas (2026-12-29)
+- Botão **Formas** (barra da vertical e trilho da horizontal):
+  triângulo, quadrado, círculo e linha reta. A forma entra no
+  centro da área visível, já selecionada, com cor/espessura atuais
+  na borda e sem preenchimento.
+- Operações tradicionais valem para formas: selecionar (toque e
+  laço), mover, esticar livre pela alça (largura e altura
+  independentes — círculo vira elipse, quadrado vira retângulo;
+  linha só estica no comprimento), girar pela alça, excluir,
+  p/ frente e p/ trás, desfazer/refazer.
+- Com uma forma selecionada, **Forma** na barra de seleção abre as
+  opções: cor da borda (paleta + roda de cores), preenchimento
+  (paleta + roda, ou sem preenchimento; linha reta não preenche)
+  e espessura da borda.
+- Persistência: campo `shapes` no manifesto (só gravado quando há
+  forma; folha antiga abre igual). Miniatura desenha as formas.

@@ -49,7 +49,7 @@ ANEXOS: ENTRADA NA NOTA
 VISUALIZADORES DE ARQUIVO E MÍDIA
 - Tela do visualizador, páginas de mídia (swipe), foco/tela cheia, menu ⋮ da mídia, Mostrar na nota: lib/screens/file_viewer_screen.dart (FileViewerScreen, showInNoteSignal; retorno em chat_screen.dart, _onShowInNote).
 - Arquivo externo ("Abrir com"): file_viewer_screen.dart (ExternalViewerScreen).
-- Renderizadores: lib/widgets/file_viewers.dart — ImageViewer, SvgViewer, MediaViewer (vídeo/áudio), PdfFileViewer, TextFileViewer, MarkdownFileViewer, CsvFileViewer, XlsxFileViewer, DocxFileViewer, EpubFileViewer, PptxFileViewer (slides pelo pacote flutter_office, OfficePreview), HtmlFileViewer, ZipFileViewer, UnsupportedView.
+- Renderizadores: lib/widgets/file_viewers.dart — ImageViewer, SvgViewer, MediaViewer (vídeo/áudio), PdfFileViewer, TextFileViewer, MarkdownFileViewer, CsvFileViewer, XlsxFileViewer, DocxFileViewer, EpubFileViewer, PptxFileViewer (slides pelo pacote flutter_office, OfficePreview; busca ⋮ por texto do slide com número e trecho, sobre o pacote), HtmlFileViewer, ZipFileViewer, UnsupportedView.
 - Classificação do arquivo em tipo de visualizador: lib/utils/file_kind.dart (FileKind, fileKindOf).
 - Ações do menu da mídia por tipo: lib/media/media_edit_logic.dart (MediaMenuAction, mediaMenuActions, indexAfterDelete).
 - Editar imagem (girar, espelhar, recortar, desenhar): lib/screens/image_editor_screen.dart (ImageEditorScreen); geometria do recorte/rotação em media_edit_logic.dart (clampCropRect, dragCropRect, cropHandleAt, rotatedSize).
@@ -94,8 +94,8 @@ CALENDÁRIO E LEMBRETES
 - Toque na notificação: lib/widgets/calendar_notification_gate.dart (CalendarNotificationGate).
 
 FOLHA
-- Editor: lib/screens/folha_editor_screen.dart (FolhaEditorScreen).
-- Modelo do documento e histórico: lib/folha/folha_document.dart (FolhaDocument, FolhaElement, FolhaHistory).
+- Editor: lib/screens/folha_editor_screen.dart (FolhaEditorScreen); editar imagem interna selecionada reusa lib/screens/image_editor_screen.dart (ImageEditorScreen.bytes, devolve PNG).
+- Modelo do documento e histórico: lib/folha/folha_document.dart (FolhaDocument, FolhaElement, FolhaShape/FolhaShapeKind, FolhaHistory, drawFolhaDocument).
 - Rascunho: lib/folha/folha_draft_store.dart (FolhaDraftStore).
 - Miniatura e moldura: lib/folha/folha_thumbnail.dart (FolhaThumbnail, FolhaPaperFrame).
 - Exibição na nota: message_bubble.dart, notebook_entry.dart; detalhes em message_details_sheet.dart.

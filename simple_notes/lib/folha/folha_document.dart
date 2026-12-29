@@ -58,6 +58,50 @@ void _observeElementId(String id) {
 /// ao soltar o dedo). O [bounds] é calculado na construção e usado pelo
 /// culling do pintor — com milhares de traços, só desenhar o que está na
 /// área visível.
+/// Risco da borracha parcial sobre um traço: caminho do dedo e
+/// raio. Guardado no próprio traço e recortado na pintura
+/// (BlendMode.clear), então um risco fino em curva dentro de um
+/// traço grosso abre um sulco seguindo a curva — cortar só a
+/// linha central não conseguia isso.
+class FolhaErasePath {
+  final List<ui.Offset> points;
+  final double radius;
+  const FolhaErasePath({required this.points, required this.radius});
+
+  Map<String, Object?> toJson() => {
+    'radius': radius,
+    'points': points.map((p) => [p.dx, p.dy]).toList(),
+  };
+
+  static FolhaErasePath fromJson(Map<String, Object?> json) {
+    final radius = json['radius'];
+    final rawPoints = json['points'];
+    if (radius is! num ||
+        !radius.isFinite ||
+        radius <= 0 ||
+        rawPoints is! List ||
+        rawPoints.isEmpty ||
+        rawPoints.length > 100000) {
+      throw const FormatException('Borracha inválida no manifesto.');
+    }
+    final points = <ui.Offset>[];
+    for (final raw in rawPoints) {
+      if (raw is! List ||
+          raw.length != 2 ||
+          raw[0] is! num ||
+          raw[1] is! num ||
+          !(raw[0] as num).isFinite ||
+          !(raw[1] as num).isFinite) {
+        throw const FormatException('Ponto inválido no manifesto.');
+      }
+      points.add(
+        ui.Offset((raw[0] as num).toDouble(), (raw[1] as num).toDouble()),
+      );
+    }
+    return FolhaErasePath(points: points, radius: radius.toDouble());
+  }
+}
+
 class FolhaStroke {
   final String id;
   final List<ui.Offset> points;
@@ -65,13 +109,31 @@ class FolhaStroke {
   final double width;
   final ui.Rect bounds;
 
+  /// Ponta reta (corte da borracha parcial) em vez de redonda.
+  final bool flatStart;
+  final bool flatEnd;
+  final List<FolhaErasePath> erasures;
+
   FolhaStroke({
     String? id,
     required this.points,
     required this.color,
     required this.width,
+    this.flatStart = false,
+    this.flatEnd = false,
+    this.erasures = const [],
   }) : id = id ?? _newElementId('s'),
        bounds = _boundsOf(points, width);
+
+  FolhaStroke copyWith({List<FolhaErasePath>? erasures}) => FolhaStroke(
+    id: id,
+    points: points,
+    color: color,
+    width: width,
+    flatStart: flatStart,
+    flatEnd: flatEnd,
+    erasures: erasures ?? this.erasures,
+  );
 
   static ui.Rect _boundsOf(List<ui.Offset> points, double width) {
     if (points.isEmpty) return ui.Rect.zero;
@@ -94,6 +156,10 @@ class FolhaStroke {
     'color': color,
     'width': width,
     'points': points.map((p) => [p.dx, p.dy]).toList(),
+    if (flatStart) 'flatStart': true,
+    if (flatEnd) 'flatEnd': true,
+    if (erasures.isNotEmpty)
+      'erasures': erasures.map((e) => e.toJson()).toList(),
   };
 
   static FolhaStroke fromJson(Map<String, Object?> json) {
@@ -131,6 +197,13 @@ class FolhaStroke {
       points: points,
       color: color,
       width: width.toDouble(),
+      flatStart: json['flatStart'] == true,
+      flatEnd: json['flatEnd'] == true,
+      erasures: json['erasures'] is List
+          ? (json['erasures'] as List)
+                .map((e) => FolhaErasePath.fromJson(e as Map<String, Object?>))
+                .toList()
+          : const [],
     );
   }
 }
@@ -280,6 +353,137 @@ class FolhaImage {
   }
 }
 
+enum FolhaShapeKind { triangle, square, circle, line }
+
+/// Forma geométrica da folha: triângulo, quadrado, círculo ou
+/// linha reta. [position] é o canto superior esquerdo antes da
+/// rotação (gira em torno do centro, como a imagem). Borda com
+/// [strokeColor]/[strokeWidth]; [fillColor] null = sem
+/// preenchimento (linha reta nunca preenche).
+class FolhaShape {
+  final String id;
+  final FolhaShapeKind kind;
+  final ui.Offset position;
+  final double width;
+  final double height;
+  final double rotation;
+  final int strokeColor;
+  final double strokeWidth;
+  final int? fillColor;
+
+  FolhaShape({
+    String? id,
+    required this.kind,
+    required this.position,
+    required this.width,
+    required this.height,
+    this.rotation = 0,
+    this.strokeColor = 0xFF000000,
+    this.strokeWidth = 4,
+    this.fillColor,
+  }) : id = id ?? _newElementId('f');
+
+  FolhaShape copyWith({
+    ui.Offset? position,
+    double? width,
+    double? height,
+    double? rotation,
+    int? strokeColor,
+    double? strokeWidth,
+    int? fillColor,
+    bool clearFill = false,
+  }) => FolhaShape(
+    id: id,
+    kind: kind,
+    position: position ?? this.position,
+    width: width ?? this.width,
+    height: height ?? this.height,
+    rotation: rotation ?? this.rotation,
+    strokeColor: strokeColor ?? this.strokeColor,
+    strokeWidth: strokeWidth ?? this.strokeWidth,
+    fillColor: clearFill ? null : (fillColor ?? this.fillColor),
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'kind': kind.name,
+    'x': position.dx,
+    'y': position.dy,
+    'width': width,
+    'height': height,
+    'rotation': rotation,
+    'strokeColor': strokeColor,
+    'strokeWidth': strokeWidth,
+    if (fillColor != null) 'fillColor': fillColor,
+  };
+
+  static FolhaShape fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    final kind = FolhaShapeKind.values
+        .where((k) => k.name == json['kind'])
+        .firstOrNull;
+    final x = json['x'];
+    final y = json['y'];
+    final width = json['width'];
+    final height = json['height'];
+    final rotation = json['rotation'];
+    final strokeColor = json['strokeColor'];
+    final strokeWidth = json['strokeWidth'];
+    final fillColor = json['fillColor'];
+    if (kind == null ||
+        x is! num ||
+        !x.isFinite ||
+        y is! num ||
+        !y.isFinite ||
+        width is! num ||
+        !width.isFinite ||
+        width <= 0 ||
+        width > 100000 ||
+        height is! num ||
+        !height.isFinite ||
+        height <= 0 ||
+        height > 100000 ||
+        (rotation != null && (rotation is! num || !rotation.isFinite)) ||
+        (strokeColor != null && strokeColor is! int) ||
+        (strokeWidth != null &&
+            (strokeWidth is! num || !strokeWidth.isFinite)) ||
+        (fillColor != null && fillColor is! int)) {
+      throw const FormatException('Forma inválida no manifesto da folha.');
+    }
+    if (id is String && id.isNotEmpty) _observeElementId(id);
+    return FolhaShape(
+      id: id is String && id.isNotEmpty ? id : null,
+      kind: kind,
+      position: ui.Offset(x.toDouble(), y.toDouble()),
+      width: width.toDouble(),
+      height: height.toDouble(),
+      rotation: (rotation as num?)?.toDouble() ?? 0,
+      strokeColor: strokeColor as int? ?? 0xFF000000,
+      strokeWidth: (strokeWidth as num?)?.toDouble() ?? 4,
+      fillColor: fillColor as int?,
+    );
+  }
+}
+
+ui.Offset shapeCenter(FolhaShape shape) => ui.Offset(
+  shape.position.dx + shape.width / 2,
+  shape.position.dy + shape.height / 2,
+);
+
+ui.Rect shapeBounds(FolhaShape shape) {
+  final center = shapeCenter(shape);
+  final cos = math.cos(shape.rotation).abs();
+  final sin = math.sin(shape.rotation).abs();
+  final halfWidth = shape.width / 2 * cos + shape.height / 2 * sin;
+  final halfHeight = shape.width / 2 * sin + shape.height / 2 * cos;
+  return ui.Rect.fromLTRB(
+    center.dx - halfWidth,
+    center.dy - halfHeight,
+    center.dx + halfWidth,
+    center.dy + halfHeight,
+  );
+}
+
 /// Um elemento da folha na ordem de pintura (do fundo para a frente).
 /// É a unidade do z-order e da seleção do editor.
 sealed class FolhaElement {
@@ -306,6 +510,13 @@ class FolhaImageElement extends FolhaElement {
   const FolhaImageElement(this.image);
   @override
   String get id => image.id;
+}
+
+class FolhaShapeElement extends FolhaElement {
+  final FolhaShape shape;
+  const FolhaShapeElement(this.shape);
+  @override
+  String get id => shape.id;
 }
 
 /// Centro de uma imagem (pivô da rotação).
@@ -383,6 +594,7 @@ class FolhaDocument {
   final List<FolhaStroke> strokes;
   final List<FolhaTextBox> texts;
   final List<FolhaImage> images;
+  final List<FolhaShape> shapes;
   final List<String>? order;
 
   /// Cor de fundo do papel (ARGB). Branco é o padrão histórico:
@@ -397,17 +609,20 @@ class FolhaDocument {
     this.strokes = const [],
     this.texts = const [],
     this.images = const [],
+    this.shapes = const [],
     this.order,
     this.backgroundColor = defaultBackgroundColor,
   });
 
-  bool get isEmpty => strokes.isEmpty && texts.isEmpty && images.isEmpty;
+  bool get isEmpty =>
+      strokes.isEmpty && texts.isEmpty && images.isEmpty && shapes.isEmpty;
 
   /// Ordem padrão (a ordem das listas) como lista de ids.
   List<String> get defaultOrder => [
     for (final s in strokes) s.id,
     for (final t in texts) t.id,
     for (final i in images) i.id,
+    for (final f in shapes) f.id,
   ];
 
   /// Elementos na ordem de pintura (do fundo para a frente). Ids da
@@ -423,6 +638,9 @@ class FolhaDocument {
     }
     for (final i in images) {
       byId[i.id] = FolhaImageElement(i);
+    }
+    for (final f in shapes) {
+      byId[f.id] = FolhaShapeElement(f);
     }
     final result = <FolhaElement>[];
     final seen = <String>{};
@@ -442,6 +660,9 @@ class FolhaDocument {
     for (final i in images) {
       if (seen.add(i.id)) result.add(FolhaImageElement(i));
     }
+    for (final f in shapes) {
+      if (seen.add(f.id)) result.add(FolhaShapeElement(f));
+    }
     return result;
   }
 
@@ -455,7 +676,8 @@ class FolhaDocument {
   bool hasElement(String id) =>
       strokes.any((s) => s.id == id) ||
       texts.any((t) => t.id == id) ||
-      images.any((i) => i.id == id);
+      images.any((i) => i.id == id) ||
+      shapes.any((f) => f.id == id);
 
   /// Nova ordem com [id] no topo (fim da lista = frente).
   List<String> orderWithOnTop(String id) {
@@ -489,6 +711,9 @@ class FolhaDocument {
     for (final image in images) {
       include(imageBounds(image));
     }
+    for (final shape in shapes) {
+      include(shapeBounds(shape));
+    }
     return bounds ?? ui.Rect.zero;
   }
 
@@ -497,6 +722,7 @@ class FolhaDocument {
     'strokes': strokes.map((s) => s.toJson()).toList(),
     'texts': texts.map((t) => t.toJson()).toList(),
     'images': images.map((i) => i.toJson()).toList(),
+    if (shapes.isNotEmpty) 'shapes': shapes.map((f) => f.toJson()).toList(),
     if (order != null) 'order': order,
     if (backgroundColor != defaultBackgroundColor)
       'backgroundColor': backgroundColor,
@@ -549,6 +775,11 @@ class FolhaDocument {
       images: rawImages
           .map((e) => FolhaImage.fromJson(e as Map<String, Object?>))
           .toList(),
+      shapes: json['shapes'] is List
+          ? (json['shapes'] as List)
+                .map((e) => FolhaShape.fromJson(e as Map<String, Object?>))
+                .toList()
+          : const [],
       order: order,
     );
   }
@@ -565,12 +796,14 @@ class FolhaDocument {
     List<FolhaStroke>? strokes,
     List<FolhaTextBox>? texts,
     List<FolhaImage>? images,
+    List<FolhaShape>? shapes,
     List<String>? order,
     int? backgroundColor,
   }) => FolhaDocument(
     strokes: strokes ?? this.strokes,
     texts: texts ?? this.texts,
     images: images ?? this.images,
+    shapes: shapes ?? this.shapes,
     order: order ?? this.order,
     backgroundColor: backgroundColor ?? this.backgroundColor,
   );
@@ -806,62 +1039,116 @@ bool strokeHitByPoint(FolhaStroke stroke, ui.Offset point, double tolerance) {
 /// Os pontos são adensados antes do corte (no máximo 2 unidades entre
 /// eles), para um segmento longo não ser apagado além do círculo da
 /// borracha só porque seus extremos estão fora dele. Cada pedaço vira
-/// um traço novo, com a mesma cor e espessura do original.
+/// Borracha "só uma parte": apaga somente onde o dedo passa.
+/// O círculo da borracha tem raio [tolerance] (metade da
+/// espessura escolhida) e o corte é geométrico exato: cada
+/// segmento é recortado na interseção com o círculo, os pontos
+/// originais fora dele ficam intactos (quinas preservadas, sem
+/// densificar nem simplificar) e as pontas cortadas nascem
+/// retas ([FolhaStroke.flatStart]/[FolhaStroke.flatEnd]), sem a
+/// ponta redonda invadir o buraco nem apagar além do dedo.
 List<FolhaStroke> eraseStrokePart(
   FolhaStroke stroke,
   ui.Offset point,
   double tolerance,
 ) {
-  // Raio do corte: metade da espessura da borracha (tolerance)
-  // mais metade da espessura do próprio traço, para a tinta ser
-  // removida por inteiro onde a borracha passa. Sem folga extra:
-  // o tamanho do buraco acompanha a espessura escolhida.
-  final radius = tolerance + stroke.width / 2;
+  final radius = tolerance;
   final points = stroke.points;
   if (points.isEmpty) return const [];
   if (points.length == 1) {
     return (points.first - point).distance <= radius ? const [] : [stroke];
   }
-  final dense = <ui.Offset>[];
+  final parts = <({List<ui.Offset> points, bool flatStart, bool flatEnd})>[];
+  var run = <ui.Offset>[];
+  var runFlatStart = stroke.flatStart;
+
+  void closeRun(bool flatEnd) {
+    if (run.length >= 2) {
+      parts.add((points: run, flatStart: runFlatStart, flatEnd: flatEnd));
+    }
+    run = <ui.Offset>[];
+  }
+
   for (var i = 0; i < points.length - 1; i++) {
     final a = points[i];
     final b = points[i + 1];
-    dense.add(a);
-    final distance = (b - a).distance;
-    if (distance > 2) {
-      final steps = (distance / 2).floor();
-      for (var s = 1; s <= steps; s++) {
-        dense.add(ui.Offset.lerp(a, b, s / (steps + 1))!);
+    // Intervalos do segmento [0,1] fora do círculo.
+    final outside = _segmentOutsideCircle(a, b, point, radius);
+    if (outside.isEmpty) {
+      closeRun(true);
+      runFlatStart = true;
+      continue;
+    }
+    for (final (t0, t1) in outside) {
+      final start = ui.Offset.lerp(a, b, t0)!;
+      final end = ui.Offset.lerp(a, b, t1)!;
+      if (t0 > 0) {
+        // Nasce de um corte: ponta reta.
+        closeRun(true);
+        runFlatStart = true;
+      }
+      if (run.isEmpty) {
+        run.add(start);
+      } else if ((run.last - start).distance > 0.001) {
+        run.add(start);
+      }
+      if ((run.last - end).distance > 0.001) run.add(end);
+      if (t1 < 1) {
+        closeRun(true);
+        runFlatStart = true;
       }
     }
   }
-  dense.add(points.last);
-  final parts = <List<ui.Offset>>[];
-  var run = <ui.Offset>[];
-  for (final p in dense) {
-    if ((p - point).distance <= radius) {
-      if (run.isNotEmpty) {
-        parts.add(run);
-        run = <ui.Offset>[];
-      }
-    } else {
-      run.add(p);
-    }
-  }
-  if (run.isNotEmpty) parts.add(run);
+  closeRun(stroke.flatEnd);
+  if (parts.isEmpty) return const [];
   // Nada apagado: devolve o traço original, sem trocar o id.
-  if (parts.length == 1 && parts.first.length == dense.length) {
+  if (parts.length == 1 &&
+      parts.first.points.length == points.length &&
+      !parts.first.flatStart &&
+      !parts.first.flatEnd) {
     return [stroke];
   }
   return parts
       .map(
         (part) => FolhaStroke(
-          points: simplifyPoints(part),
+          points: part.points,
           color: stroke.color,
           width: stroke.width,
+          flatStart: part.flatStart,
+          flatEnd: part.flatEnd,
         ),
       )
       .toList();
+}
+
+/// Intervalos de t em [0,1] onde o segmento a→b está fora do
+/// círculo (centro, raio), por interseção exata segmento-círculo.
+List<(double, double)> _segmentOutsideCircle(
+  ui.Offset a,
+  ui.Offset b,
+  ui.Offset center,
+  double radius,
+) {
+  final d = b - a;
+  final f = a - center;
+  final aa = d.dx * d.dx + d.dy * d.dy;
+  if (aa == 0) {
+    return f.distance > radius ? const [(0.0, 1.0)] : const [];
+  }
+  final bb = 2 * (f.dx * d.dx + f.dy * d.dy);
+  final cc = f.dx * f.dx + f.dy * f.dy - radius * radius;
+  final disc = bb * bb - 4 * aa * cc;
+  if (disc <= 0) {
+    // Sem cruzamento: ou tudo dentro, ou tudo fora.
+    return cc > 0 ? const [(0.0, 1.0)] : const [];
+  }
+  final root = math.sqrt(disc);
+  final tEnter = (-bb - root) / (2 * aa);
+  final tExit = (-bb + root) / (2 * aa);
+  final result = <(double, double)>[];
+  if (tEnter > 0) result.add((0.0, math.min(tEnter, 1.0)));
+  if (tExit < 1) result.add((math.max(tExit, 0.0), 1.0));
+  return result.where((iv) => iv.$2 > iv.$1).toList();
 }
 
 /// Desfazer/refazer do editor, com pilha limitada (estados completos do
@@ -1006,15 +1293,101 @@ void drawFolhaDocument(
         ui.Paint(),
       );
       canvas.restore();
+    } else if (element is FolhaShapeElement) {
+      final shape = element.shape;
+      if (viewport != null && !shapeBounds(shape).overlaps(viewport)) {
+        continue;
+      }
+      final center = shapeCenter(shape);
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(shape.rotation);
+      final rect = ui.Rect.fromLTWH(
+        -shape.width / 2,
+        -shape.height / 2,
+        shape.width,
+        shape.height,
+      );
+      final path = ui.Path();
+      switch (shape.kind) {
+        case FolhaShapeKind.triangle:
+          path
+            ..moveTo(0, rect.top)
+            ..lineTo(rect.right, rect.bottom)
+            ..lineTo(rect.left, rect.bottom)
+            ..close();
+        case FolhaShapeKind.square:
+          path.addRect(rect);
+        case FolhaShapeKind.circle:
+          path.addOval(rect);
+        case FolhaShapeKind.line:
+          path
+            ..moveTo(rect.left, rect.center.dy)
+            ..lineTo(rect.right, rect.center.dy);
+      }
+      if (shape.fillColor != null && shape.kind != FolhaShapeKind.line) {
+        canvas.drawPath(
+          path,
+          ui.Paint()..color = ui.Color(shape.fillColor!),
+        );
+      }
+      canvas.drawPath(
+        path,
+        ui.Paint()
+          ..color = ui.Color(shape.strokeColor)
+          ..strokeWidth = shape.strokeWidth
+          ..strokeCap = ui.StrokeCap.round
+          ..strokeJoin = ui.StrokeJoin.round
+          ..style = ui.PaintingStyle.stroke,
+      );
+      canvas.restore();
     }
   }
 }
 
 void _drawStroke(ui.Canvas canvas, FolhaStroke stroke) {
+  if (stroke.erasures.isNotEmpty) {
+    // Camada própria: desenha o traço e apaga os riscos da
+    // borracha com BlendMode.clear, seguindo a curva do dedo.
+    canvas.saveLayer(stroke.bounds.inflate(2), ui.Paint());
+    _drawStrokeInk(canvas, stroke);
+    final clear = ui.Paint()
+      ..blendMode = ui.BlendMode.clear
+      ..isAntiAlias = true
+      ..strokeCap = ui.StrokeCap.round
+      ..strokeJoin = ui.StrokeJoin.round
+      ..style = ui.PaintingStyle.stroke;
+    for (final erasure in stroke.erasures) {
+      clear.strokeWidth = erasure.radius * 2;
+      if (erasure.points.length == 1) {
+        canvas.drawCircle(
+          erasure.points.first,
+          erasure.radius,
+          ui.Paint()
+            ..blendMode = ui.BlendMode.clear
+            ..isAntiAlias = true,
+        );
+        continue;
+      }
+      final path = ui.Path()
+        ..moveTo(erasure.points.first.dx, erasure.points.first.dy);
+      for (final point in erasure.points.skip(1)) {
+        path.lineTo(point.dx, point.dy);
+      }
+      canvas.drawPath(path, clear);
+    }
+    canvas.restore();
+    return;
+  }
+  _drawStrokeInk(canvas, stroke);
+}
+
+void _drawStrokeInk(ui.Canvas canvas, FolhaStroke stroke) {
+  final flat = stroke.flatStart || stroke.flatEnd;
   final paint = ui.Paint()
     ..color = ui.Color(stroke.color)
     ..strokeWidth = stroke.width
-    ..strokeCap = ui.StrokeCap.round
+    ..strokeCap = flat ? ui.StrokeCap.butt : ui.StrokeCap.round
     ..strokeJoin = ui.StrokeJoin.round
     ..style = ui.PaintingStyle.stroke;
   final points = stroke.points;
@@ -1027,6 +1400,14 @@ void _drawStroke(ui.Canvas canvas, FolhaStroke stroke) {
     path.lineTo(points[i].dx, points[i].dy);
   }
   canvas.drawPath(path, paint);
+  // Ponta não cortada continua redonda mesmo com a outra reta.
+  final capPaint = ui.Paint()..color = ui.Color(stroke.color);
+  if (flat && !stroke.flatStart) {
+    canvas.drawCircle(points.first, stroke.width / 2, capPaint);
+  }
+  if (flat && !stroke.flatEnd) {
+    canvas.drawCircle(points.last, stroke.width / 2, capPaint);
+  }
 }
 
 /// Renderiza o documento para um PNG (miniatura em `media_thumbs`,

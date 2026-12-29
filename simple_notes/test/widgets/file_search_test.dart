@@ -31,6 +31,18 @@ void main() {
       );
     });
 
+    test('trecho do resultado: contexto, quebra vira espaço', () {
+      expect(
+        searchSnippet('linha um\nlinha dois com Casa no meio', 24, 4),
+        'linha um linha dois com Casa no meio',
+      );
+      final longo = '${'a' * 60} Casa ${'b' * 60}';
+      final trecho = searchSnippet(longo, 61, 4);
+      expect(trecho, startsWith('…'));
+      expect(trecho, contains('Casa'));
+      expect(trecho, endsWith('…'));
+    });
+
     test('tabela: célula que contém o termo', () {
       expect(
         tableMatches([
