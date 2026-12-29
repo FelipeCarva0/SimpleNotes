@@ -2452,3 +2452,100 @@ android/app/src/main/kotlin/com/example/simple_notes/
   novos (câmera interna, edição de mídia, ZIP gigante/backup grande,
   horizontal) e APK de release sem `INTERNET` (verificar com
   `aapt dump permissions`). Nada disso é dado como verificado aqui.
+
+## Rodada de correções de 2026-12-28
+
+Série de correções em grupos, cada um mexendo só nos arquivos do
+erro, entregues em zips cumulativos com carimbo de data/hora. O
+último é `SimpleNotes-2026-12-28-1556.zip`. Regra da rodada, nas
+palavras do Felipe: ser preciso nas alterações para uma solução não
+gerar outro problema.
+
+### Gravação e anexos
+- Gravação de áudio pode pausar e retomar de onde parou (trecho
+  pausado não entra no arquivo; relógio congela na pausa).
+- Gravação de vídeo na câmera interna idem; parar pausado vai para
+  a prévia.
+- Opção de anexo "Áudio do dispositivo" removida (menu 4+4). Áudio
+  existente continua entrando por Documentos.
+
+### Avisos, pílula, envelopes
+- Pílula de carregamento fica no topo, na mesma geometria dos
+  avisos (vertical: margens 16, largura máxima 420; horizontal:
+  27,5% centrados na metade direita).
+- Aviso com ação (ex.: "Itens movidos para o envelope" + Desfazer)
+  vence sozinho no timer (teto de 4s), como os demais.
+- Criar envelope com nome vazio/só espaços não fecha: o campo
+  mostra "Informe um nome." (diálogo compartilhado
+  `create_envelope_dialog.dart`).
+- Detalhes do envelope mostram o nome dele.
+
+### Envio sem duplicar e travas certas
+- Toque rápido repetido não duplica texto: trava de envio, campo
+  limpo já no toque, texto restaurado se o envio falhar.
+- Documento contra documento: tentar enviar outro documento
+  enquanto um carrega avisa "Já há um envio de documento em
+  andamento. Aguarde terminar." A trava é **só** da opção
+  Documentos — câmera, galeria, áudio, folha, lista e tabela
+  continuam livres (correção expressa do Felipe).
+- Importar/restaurar ZIP com importação em andamento avisa
+  "Importação em andamento. Aguarde terminar.", sem retorno
+  silencioso.
+
+### Documento, tag, tamanho, JSON
+- Criar documento: campo de extensão nasce vazio (sem `md`).
+- Faixa da tag: altura `13 + 20 × escala` (33px em 100%, 3px menor
+  que o balão mínimo de uma linha), ponta direita recuada 12px
+  para não vazar atrás do balão.
+- Modo Detalhes da lista de notas mostra o tamanho total atual da
+  nota (arquivos + texto em UTF-8, incluindo envelopes; nota
+  protegida mostra só o tamanho).
+- JSON válido abre formatado com quebras de linha e indentação de
+  2 espaços (só visualização; arquivo intacto; inválido/escalar
+  mostra o bruto).
+
+### Calendário e traduções
+- Marcar/desmarcar checkbox de lista no diálogo da marcação do
+  calendário atualiza a lista na hora e grava no banco (reverte e
+  avisa se salvar falhar).
+- Traduções corrigidas: Ativadas/Desativadas e "alarmes agendados
+  (limite N)" nas configurações do calendário; aviso de
+  compartilhar de nota protegida como frase completa nos 4
+  idiomas; rótulo da pílula traduzido ao exibir.
+
+### Balões (diálogos e folhas)
+- Campo rolado não vaza para fora do balão: recorte
+  (`Clip.antiAlias`) no tema para diálogos, seletores de data/hora
+  e folhas inferiores, em todos os estilos.
+- Estilo mantido: pontas quadradas em cima, arredondado embaixo
+  (`standardDialogShape`).
+- Cabeçalho do balão (título, Cancelar, Salvar) é estático: só o
+  conteúdo rola, inclusive na nova marcação do calendário.
+  (`AlertDialog(scrollable: true)` rolava título junto; removido.)
+
+### PPTX: pacote pronto, não motor próprio
+- O leitor de slides escrito à mão (fundo, formas, herança de
+  tema/layout/mestre, gráficos, geometria personalizada) nunca
+  ficou igual ao original: PPTX guarda a receita do slide, e
+  desenhar igual exige o motor completo (fontes, quebra de linha,
+  formas predefinidas, SmartArt, gráficos) — nem LibreOffice nem
+  os pacotes de Flutter prometem identidade total.
+- Decisão do Felipe em 2026-12-28: usar pacote pronto. Slides são
+  desenhados por **flutter_office ^0.4.0** (`OfficePreview`, Dart
+  puro, offline, navegação/zoom/miniaturas próprios). Confirmado
+  no aparelho: "Ficou bão".
+- Consequências: `flutter pub get` + rebuild completo ao atualizar;
+  busca dentro do PPTX pelo menu do Envelo não funciona nesse
+  visualizador (recolocar sobre texto extraído se fizer falta);
+  fonte ausente no aparelho ainda pode mudar quebra de linha.
+- Lição registrada: para motor completo de formato de documento,
+  preferir pacote dedicado cedo, em vez de aproximar peça a peça.
+
+### Pendências da rodada
+- `flutter analyze`/`flutter test` e conferência em aparelho dos
+  grupos acima seguem na máquina/telefone do Felipe (PPTX já
+  confirmado). Nada é dado como verificado fora disso.
+- Problema do Gradle da manhã de 2026-12-28 (daemon caiu,
+  `hs_err_pid4164.log`) segue sem retorno: roteiro passado foi
+  `.\gradlew --stop` e tentar de novo; heap não foi mexido sem
+  evidência.

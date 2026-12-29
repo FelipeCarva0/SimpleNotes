@@ -610,7 +610,7 @@ class AttachmentService
   Future<PickedAttachment?> pickForReplace(MessageType tipo)   // sempre unitário
       // Sprint 23: folha NÃO é substituída por arquivo (replace bloqueado
       // para MessageType.folha); a folha só muda pelo editor
-  enum AttachmentAction { camera, gallery, video, audioRecord, audioFile,
+  enum AttachmentAction { camera, gallery, video, audioRecord,
                           document, createFolha }   // createFolha na Sprint 23
   // Sprint 7 (7.3) — múltiplos
   Future<List<PickedAttachment>> pickMultipleMedia()
@@ -1126,7 +1126,7 @@ class OpenWithReceiver
   o nome continua visível aqui mesmo com ocultarNomesMidia ativo.
 
 [widgets/attachment_picker_sheet.dart]  (Sprint 7 — 7.3 revisou)
-  enum AttachmentAction { camera, gallery, video, audioRecord, audioFile,
+  enum AttachmentAction { camera, gallery, video, audioRecord,
                           document, createFolha }
   Future<AttachmentAction?> showAttachmentPickerSheet(BuildContext)
   // "Abrir câmera" único (foto/vídeo na câmera interna, 2026-12-20)

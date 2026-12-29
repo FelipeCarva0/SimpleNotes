@@ -30,7 +30,7 @@ NOTA ABERTA E ANOTAÇÕES
 - Modo de exibição por nota: chat_screen.dart (_chooseViewMode).
 
 ENVELOPES
-- Criar, abrir, enviar seleção, mover, retirar, transferir, esvaziar: lib/screens/chat_screen.dart (_createEnvelope, _sendSelectionToEnvelope, _transferEnvelopeContents, _emptyEnvelope).
+- Criar (diálogo compartilhado, nome vazio avisa no campo), abrir, enviar seleção, mover, retirar, transferir, esvaziar: lib/screens/chat_screen.dart (_createEnvelope, _sendSelectionToEnvelope, _transferEnvelopeContents, _emptyEnvelope); diálogo em lib/widgets/create_envelope_dialog.dart (showCreateEnvelopeDialog).
 - Mover no banco: conversation_repository.dart (moveToEnvelope, moveToEnvelopeEnd, EnvelopeLocation).
 - Seletor de destino: lib/widgets/envelope_picker_sheet.dart (showEnvelopePickerSheet, showEnvelopeSendSheet).
 - Ciclo e subárvore: lib/utils/envelope_tree.dart (wouldCreateCycle, collectEnvelopeSubtree).
@@ -40,8 +40,8 @@ ANEXOS: ENTRADA NA NOTA
 - Folha de opções de anexo: lib/widgets/attachment_picker_sheet.dart (showAttachmentPickerSheet, AttachmentAction).
 - Escolher foto/vídeo/áudio/documento, criar documento de texto, gravar áudio, captura pendente/perdida: lib/services/attachment_service.dart (AttachmentService, PickedAttachment, PendingCapture).
 - Criar documento (nome/extensão): lib/widgets/create_document_dialog.dart (showCreateDocumentDialog, CreateDocumentRequest).
-- Gravar áudio (interface): lib/widgets/audio_recorder_dialog.dart (showAudioRecorderDialog).
-- Câmera interna (foto/vídeo, flash, trocar câmera, foco ao tocar, prévia/confirmar): lib/screens/camera_capture_screen.dart (CameraCaptureScreen, CameraCaptureResult).
+- Gravar áudio com pausar/retomar (interface): lib/widgets/audio_recorder_dialog.dart (showAudioRecorderDialog); pausa no serviço: attachment_service.dart (pauseRecording, resumeRecording).
+- Câmera interna (foto/vídeo, pausar/retomar vídeo, flash, trocar câmera, foco ao tocar, prévia/confirmar): lib/screens/camera_capture_screen.dart (CameraCaptureScreen, CameraCaptureResult).
 - Inserção em lote no banco: conversation_repository.dart (appendMessages); item novo em lib/repositories/new_message.dart (NewMessage).
 - Arquivos físicos da mídia: lib/storage/media_storage.dart (MediaStorage, StoredMedia).
 - Miniatura de vídeo: lib/media/video_thumbnail_service.dart (VideoThumbnailService.ensure).
@@ -49,7 +49,7 @@ ANEXOS: ENTRADA NA NOTA
 VISUALIZADORES DE ARQUIVO E MÍDIA
 - Tela do visualizador, páginas de mídia (swipe), foco/tela cheia, menu ⋮ da mídia, Mostrar na nota: lib/screens/file_viewer_screen.dart (FileViewerScreen, showInNoteSignal; retorno em chat_screen.dart, _onShowInNote).
 - Arquivo externo ("Abrir com"): file_viewer_screen.dart (ExternalViewerScreen).
-- Renderizadores: lib/widgets/file_viewers.dart — ImageViewer, SvgViewer, MediaViewer (vídeo/áudio), PdfFileViewer, TextFileViewer, MarkdownFileViewer, CsvFileViewer, XlsxFileViewer, DocxFileViewer, EpubFileViewer, PptxFileViewer, HtmlFileViewer, ZipFileViewer, UnsupportedView.
+- Renderizadores: lib/widgets/file_viewers.dart — ImageViewer, SvgViewer, MediaViewer (vídeo/áudio), PdfFileViewer, TextFileViewer, MarkdownFileViewer, CsvFileViewer, XlsxFileViewer, DocxFileViewer, EpubFileViewer, PptxFileViewer (slides pelo pacote flutter_office, OfficePreview), HtmlFileViewer, ZipFileViewer, UnsupportedView.
 - Classificação do arquivo em tipo de visualizador: lib/utils/file_kind.dart (FileKind, fileKindOf).
 - Ações do menu da mídia por tipo: lib/media/media_edit_logic.dart (MediaMenuAction, mediaMenuActions, indexAfterDelete).
 - Editar imagem (girar, espelhar, recortar, desenhar): lib/screens/image_editor_screen.dart (ImageEditorScreen); geometria do recorte/rotação em media_edit_logic.dart (clampCropRect, dragCropRect, cropHandleAt, rotatedSize).
@@ -88,7 +88,7 @@ CALENDÁRIO E LEMBRETES
 - Configurações do calendário: lib/screens/calendar_settings_screen.dart (CalendarSettingsScreen).
 - Modelo: lib/calendar/calendar_mark.dart (CalendarMark, CalendarMarkDraft, MarkReminder, CalendarMarkOccurrence, RecurrenceType).
 - Recorrência: lib/calendar/recurrence.dart (occurrencesBetween).
-- Prévia da anotação marcada: lib/calendar/mark_preview.dart; conteúdo exibido em lib/widgets/message_content_view.dart (MessageContentView).
+- Prévia da anotação marcada: lib/calendar/mark_preview.dart; conteúdo exibido e editável (checkbox da lista atualiza na hora e grava) em lib/widgets/message_content_view.dart (MessageContentView).
 - Dados: lib/repositories/calendar_repository.dart (CalendarRepository); providers em conversation_providers.dart (calendarRepositoryProvider, calendarMarksProvider).
 - Agendamento de notificações: lib/services/notification_scheduler.dart (NotificationScheduler); lib/providers/notification_providers.dart.
 - Toque na notificação: lib/widgets/calendar_notification_gate.dart (CalendarNotificationGate).
@@ -134,9 +134,9 @@ CONFIGURAÇÕES, TEMA, ESTILOS E IDIOMAS
 - Idiomas (pt/en/es/fr): lib/l10n/app_strings.dart (AppStrings), lib/l10n/translations.dart (tr, inglês), lib/l10n/translations_es.dart, lib/l10n/translations_fr.dart; escolha em settings_screen.dart e settings_repository.dart (AppLanguage).
 
 AVISOS, CARREGAMENTO E HORIZONTAL
-- Avisos no topo: lib/widgets/top_notices.dart (TopScaffoldMessenger, TopNoticeRouteObserver).
-- Pílula de carregamento de operações pesadas, aviso imediato e botão de cancelar quando a operação aceita cancelamento: lib/widgets/background_loading.dart (BackgroundLoading, BackgroundLoadingTask, BackgroundLoadingOverlay); montagem em lib/app.dart.
-- Formulários/diálogos no horizontal: lib/widgets/landscape_form_dialog.dart (LandscapeFormDialog, StandardDialog, LandscapeFieldPair, landscapeFormAppBar).
+- Avisos no topo (com ação vencem no timer, persist false): lib/widgets/top_notices.dart (TopScaffoldMessenger, TopNoticeRouteObserver).
+- Pílula de carregamento no topo (mesma geometria dos avisos), aviso imediato e botão de cancelar quando a operação aceita cancelamento: lib/widgets/background_loading.dart (BackgroundLoading, BackgroundLoadingTask, BackgroundLoadingOverlay); montagem em lib/app.dart.
+- Balões/diálogos (cabeçalho estático, conteúdo rola, topo quadrado e base arredondada, recorte no tema): lib/widgets/landscape_form_dialog.dart (LandscapeFormDialog, StandardDialog, standardDialogShape, LandscapeFieldPair, landscapeFormAppBar); recorte de diálogos/folhas em lib/theme/app_theme.dart.
 - Trilho lateral de ferramentas dos editores (imagem, vídeo, Folha) na horizontal: lib/widgets/editor_tool_rail.dart (EditorToolRail, EditorRailButton, EditorRailSidePanel).
 - Borda mínima (12) e pinça 1-6x nos editores de foto/vídeo: lib/widgets/editor_media_zoom.dart (EditorMediaZoom, editorMediaMargin); uso em image_editor_screen.dart e video_trim_screen.dart (_zoomController, _canvasArea/_videoArea).
 - Adaptações ao horizontal nas telas: home_screen.dart, chat_screen.dart, calendar_screen.dart, main_shell.dart, file_viewer_screen.dart, settings_screen.dart, tags_screen.dart, search_results_screen.dart, destination_picker_screen.dart, file_editor_screen.dart, folha_editor_screen.dart, image_editor_screen.dart, video_trim_screen.dart, calendar_mark_editor.dart, calendar_settings_screen.dart.
