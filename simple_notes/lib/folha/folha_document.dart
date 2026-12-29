@@ -102,6 +102,14 @@ class FolhaErasePath {
   }
 }
 
+double _opacityOf(Map<String, Object?> json) {
+  final v = json['opacity'];
+  return v is num && v.isFinite ? v.toDouble().clamp(0.0, 1.0) : 1.0;
+}
+
+int _withOpacity(int color, double opacity) =>
+    (color & 0x00FFFFFF) | ((opacity.clamp(0.0, 1.0) * 255).round() << 24);
+
 class FolhaStroke {
   final String id;
   final List<ui.Offset> points;
@@ -113,6 +121,7 @@ class FolhaStroke {
   final bool flatStart;
   final bool flatEnd;
   final List<FolhaErasePath> erasures;
+  final double opacity;
 
   FolhaStroke({
     String? id,
@@ -122,8 +131,31 @@ class FolhaStroke {
     this.flatStart = false,
     this.flatEnd = false,
     this.erasures = const [],
+    this.opacity = 1,
   }) : id = id ?? _newElementId('s'),
        bounds = _boundsOf(points, width);
+
+  /// Cópia com todos os pontos (e riscos de borracha)
+  /// transformados: mover, duplicar, girar e esticar um traço
+  /// selecionado.
+  FolhaStroke transformed(
+    ui.Offset Function(ui.Offset) fn, {
+    String? id,
+    double? width,
+  }) => FolhaStroke(
+    id: id ?? this.id,
+    points: points.map(fn).toList(),
+    color: color,
+    width: width ?? this.width,
+    flatStart: flatStart,
+    flatEnd: flatEnd,
+    erasures: erasures
+        .map(
+          (e) => FolhaErasePath(points: e.points.map(fn).toList(), radius: e.radius),
+        )
+        .toList(),
+    opacity: opacity,
+  );
 
   FolhaStroke copyWith({List<FolhaErasePath>? erasures}) => FolhaStroke(
     id: id,
@@ -133,6 +165,7 @@ class FolhaStroke {
     flatStart: flatStart,
     flatEnd: flatEnd,
     erasures: erasures ?? this.erasures,
+    opacity: opacity,
   );
 
   static ui.Rect _boundsOf(List<ui.Offset> points, double width) {
@@ -160,6 +193,7 @@ class FolhaStroke {
     if (flatEnd) 'flatEnd': true,
     if (erasures.isNotEmpty)
       'erasures': erasures.map((e) => e.toJson()).toList(),
+    if (opacity < 1) 'opacity': opacity,
   };
 
   static FolhaStroke fromJson(Map<String, Object?> json) {
@@ -199,6 +233,7 @@ class FolhaStroke {
       width: width.toDouble(),
       flatStart: json['flatStart'] == true,
       flatEnd: json['flatEnd'] == true,
+      opacity: _opacityOf(json),
       erasures: json['erasures'] is List
           ? (json['erasures'] as List)
                 .map((e) => FolhaErasePath.fromJson(e as Map<String, Object?>))
@@ -227,6 +262,10 @@ class FolhaTextBox {
   final double fontSize;
   final int color;
   final double? width;
+  final double opacity;
+  final double rotation;
+  final double scaleX;
+  final double scaleY;
 
   FolhaTextBox({
     String? id,
@@ -235,6 +274,10 @@ class FolhaTextBox {
     required this.fontSize,
     required this.color,
     this.width,
+    this.opacity = 1,
+    this.rotation = 0,
+    this.scaleX = 1,
+    this.scaleY = 1,
   }) : id = id ?? _newElementId('t');
 
   Map<String, Object?> toJson() => {
@@ -245,6 +288,10 @@ class FolhaTextBox {
     'fontSize': fontSize,
     'color': color,
     if (width != null) 'width': width,
+    if (opacity < 1) 'opacity': opacity,
+    if (rotation != 0) 'rotation': rotation,
+    if (scaleX != 1) 'scaleX': scaleX,
+    if (scaleY != 1) 'scaleY': scaleY,
   };
 
   static FolhaTextBox fromJson(Map<String, Object?> json) {
@@ -279,6 +326,7 @@ class FolhaTextBox {
       fontSize: fontSize.toDouble(),
       color: color,
       width: (width as num?)?.toDouble(),
+      opacity: _opacityOf(json),
     );
   }
 }
@@ -296,6 +344,7 @@ class FolhaImage {
   final double width;
   final double height;
   final double rotation;
+  final double opacity;
 
   FolhaImage({
     String? id,
@@ -304,6 +353,7 @@ class FolhaImage {
     required this.width,
     required this.height,
     this.rotation = 0,
+    this.opacity = 1,
   }) : id = id ?? _newElementId('i');
 
   Map<String, Object?> toJson() => {
@@ -314,6 +364,8 @@ class FolhaImage {
     'width': width,
     'height': height,
     'rotation': rotation,
+    if (opacity < 1) 'opacity': opacity,
+    if (rotation != 0) 'rotation': rotation,
   };
 
   static FolhaImage fromJson(Map<String, Object?> json) {
@@ -349,6 +401,7 @@ class FolhaImage {
       width: width.toDouble(),
       height: height.toDouble(),
       rotation: (rotation as num?)?.toDouble() ?? 0,
+      opacity: _opacityOf(json),
     );
   }
 }
@@ -367,9 +420,10 @@ class FolhaShape {
   final double width;
   final double height;
   final double rotation;
-  final int strokeColor;
+  final int? strokeColor;
   final double strokeWidth;
   final int? fillColor;
+  final double opacity;
 
   FolhaShape({
     String? id,
@@ -381,6 +435,7 @@ class FolhaShape {
     this.strokeColor = 0xFF000000,
     this.strokeWidth = 4,
     this.fillColor,
+    this.opacity = 1,
   }) : id = id ?? _newElementId('f');
 
   FolhaShape copyWith({
@@ -389,9 +444,11 @@ class FolhaShape {
     double? height,
     double? rotation,
     int? strokeColor,
+    bool clearStroke = false,
     double? strokeWidth,
     int? fillColor,
     bool clearFill = false,
+    double? opacity,
   }) => FolhaShape(
     id: id,
     kind: kind,
@@ -399,9 +456,10 @@ class FolhaShape {
     width: width ?? this.width,
     height: height ?? this.height,
     rotation: rotation ?? this.rotation,
-    strokeColor: strokeColor ?? this.strokeColor,
+    strokeColor: clearStroke ? null : strokeColor ?? this.strokeColor,
     strokeWidth: strokeWidth ?? this.strokeWidth,
     fillColor: clearFill ? null : (fillColor ?? this.fillColor),
+    opacity: opacity ?? this.opacity,
   );
 
   Map<String, Object?> toJson() => {
@@ -412,9 +470,11 @@ class FolhaShape {
     'width': width,
     'height': height,
     'rotation': rotation,
-    'strokeColor': strokeColor,
+    if (strokeColor != null) 'strokeColor': strokeColor,
     'strokeWidth': strokeWidth,
     if (fillColor != null) 'fillColor': fillColor,
+    if (opacity < 1) 'opacity': opacity,
+    if (rotation != 0) 'rotation': rotation,
   };
 
   static FolhaShape fromJson(Map<String, Object?> json) {
@@ -458,9 +518,10 @@ class FolhaShape {
       width: width.toDouble(),
       height: height.toDouble(),
       rotation: (rotation as num?)?.toDouble() ?? 0,
-      strokeColor: strokeColor as int? ?? 0xFF000000,
+      strokeColor: strokeColor as int?,
       strokeWidth: (strokeWidth as num?)?.toDouble() ?? 4,
       fillColor: fillColor as int?,
+      opacity: _opacityOf(json),
     );
   }
 }
@@ -552,7 +613,10 @@ ui.Paragraph buildTextParagraph(FolhaTextBox box) {
     ),
   );
   builder.pushStyle(
-    ui.TextStyle(color: ui.Color(box.color), fontSize: box.fontSize),
+    ui.TextStyle(
+        color: ui.Color(_withOpacity(box.color, box.opacity)),
+        fontSize: box.fontSize,
+      ),
   );
   builder.addText(box.text);
   final paragraph = builder.build();
@@ -560,6 +624,203 @@ ui.Paragraph buildTextParagraph(FolhaTextBox box) {
     ui.ParagraphConstraints(width: box.width ?? folhaTextBoxMaxWidth),
   );
   return paragraph;
+}
+
+
+/// Lista/tabela dentro da folha: mesmo formato da conversa
+/// (checklist `- [ ] item`, tabela markdown), renderizados
+/// como lista/tabela de verdade, não texto cru.
+bool isFolhaChecklist(String text) =>
+    text.trim().isNotEmpty &&
+    text
+        .trim()
+        .split('\n')
+        .every((l) => RegExp(r'^- \[( |x|X)\] ').hasMatch(l.trim()));
+
+bool isFolhaTable(String text) {
+  final lines = text.trim().split('\n');
+  return lines.length >= 2 &&
+      lines.first.trim().startsWith('|') &&
+      RegExp(r'^\|[\s:\-|]+\|$').hasMatch(lines[1].trim());
+}
+
+List<List<String>> folhaTableRows(String text) {
+  final rows = <List<String>>[];
+  for (final line in text.trim().split('\n')) {
+    final t = line.trim();
+    if (!t.startsWith('|')) continue;
+    if (RegExp(r'^\|[\s:\-|]+\|$').hasMatch(t)) continue;
+    rows.add(
+      t
+          .substring(1, t.endsWith('|') ? t.length - 1 : t.length)
+          .split('|')
+          .map((c) => c.trim())
+          .toList(),
+    );
+  }
+  return rows;
+}
+
+double _measureText(String text, double fontSize, {bool bold = false}) {
+  final builder = ui.ParagraphBuilder(
+    ui.ParagraphStyle(textDirection: ui.TextDirection.ltr),
+  );
+  builder.pushStyle(
+    ui.TextStyle(
+      fontSize: fontSize,
+      fontWeight: bold ? ui.FontWeight.bold : ui.FontWeight.normal,
+    ),
+  );
+  builder.addText(text);
+  final paragraph = builder.build();
+  paragraph.layout(const ui.ParagraphConstraints(width: double.infinity));
+  return paragraph.longestLine;
+}
+
+ui.Size folhaStructuredSize(FolhaTextBox box) {
+  final em = box.fontSize;
+  if (isFolhaChecklist(box.text)) {
+    var width = 0.0;
+    final lines = box.text.trim().split('\n');
+    for (final line in lines) {
+      final item = line.trim().substring(6);
+      width = math.max(width, em * 1.4 + _measureText(item, em));
+    }
+    return ui.Size(width, lines.length * em * 1.4);
+  }
+  final rows = folhaTableRows(box.text);
+  final cols = rows.fold(0, (m, r) => math.max(m, r.length));
+  var width = 0.0;
+  for (var c = 0; c < cols; c++) {
+    var colWidth = 0.0;
+    for (var r = 0; r < rows.length; r++) {
+      if (c < rows[r].length) {
+        colWidth = math.max(
+          colWidth,
+          _measureText(rows[r][c], em, bold: r == 0),
+        );
+      }
+    }
+    width += colWidth + em;
+  }
+  return ui.Size(width, rows.length * em * 1.6);
+}
+
+void drawFolhaStructured(ui.Canvas canvas, FolhaTextBox box) {
+  final em = box.fontSize;
+  final color = ui.Color(_withOpacity(box.color, box.opacity));
+  final origin = box.position;
+
+  ui.Paragraph paragraphOf(String text, {bool bold = false}) {
+    final builder = ui.ParagraphBuilder(
+      ui.ParagraphStyle(textDirection: ui.TextDirection.ltr),
+    );
+    builder.pushStyle(
+      ui.TextStyle(
+        color: color,
+        fontSize: em,
+        fontWeight: bold ? ui.FontWeight.bold : ui.FontWeight.normal,
+      ),
+    );
+    builder.addText(text);
+    final paragraph = builder.build();
+    paragraph.layout(const ui.ParagraphConstraints(width: double.infinity));
+    return paragraph;
+  }
+
+  if (isFolhaChecklist(box.text)) {
+    final lines = box.text.trim().split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      final checked = line[3] == 'x' || line[3] == 'X';
+      final y = origin.dy + i * em * 1.4;
+      final square = ui.Rect.fromLTWH(
+        origin.dx,
+        y + em * 0.15,
+        em * 0.9,
+        em * 0.9,
+      );
+      canvas.drawRRect(
+        ui.RRect.fromRectAndRadius(square, ui.Radius.circular(em * 0.15)),
+        ui.Paint()
+          ..color = checked ? color : ui.Color(_withOpacity(0xFFFFFFFF, box.opacity))
+          ..style = ui.PaintingStyle.fill,
+      );
+      canvas.drawRRect(
+        ui.RRect.fromRectAndRadius(square, ui.Radius.circular(em * 0.15)),
+        ui.Paint()
+          ..color = color
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, em * 0.07),
+      );
+      if (checked) {
+        final check = ui.Path()
+          ..moveTo(square.left + em * 0.18, square.center.dy)
+          ..lineTo(square.left + em * 0.38, square.bottom - em * 0.2)
+          ..lineTo(square.right - em * 0.15, square.top + em * 0.18);
+        canvas.drawPath(
+          check,
+          ui.Paint()
+            ..color = ui.Color(_withOpacity(0xFFFFFFFF, box.opacity))
+            ..style = ui.PaintingStyle.stroke
+            ..strokeWidth = math.max(2, em * 0.11)
+            ..strokeCap = ui.StrokeCap.round
+            ..strokeJoin = ui.StrokeJoin.round,
+        );
+      }
+      canvas.drawParagraph(
+        paragraphOf(line.substring(6)),
+        ui.Offset(origin.dx + em * 1.4, y),
+      );
+    }
+    return;
+  }
+
+  final rows = folhaTableRows(box.text);
+  final cols = rows.fold(0, (m, r) => math.max(m, r.length));
+  final colWidths = <double>[];
+  for (var c = 0; c < cols; c++) {
+    var colWidth = 0.0;
+    for (var r = 0; r < rows.length; r++) {
+      if (c < rows[r].length) {
+        colWidth = math.max(
+          colWidth,
+          _measureText(rows[r][c], em, bold: r == 0),
+        );
+      }
+    }
+    colWidths.add(colWidth + em);
+  }
+  final rowHeight = em * 1.6;
+  final totalWidth = colWidths.fold(0.0, (a, b) => a + b);
+  final border = ui.Paint()
+    ..color = color
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = math.max(1.2, em * 0.05);
+  for (var r = 0; r < rows.length; r++) {
+    final y = origin.dy + r * rowHeight;
+    if (r == 0) {
+      canvas.drawRect(
+        ui.Rect.fromLTWH(origin.dx, y, totalWidth, rowHeight),
+        ui.Paint()
+          ..color = ui.Color(_withOpacity(box.color, box.opacity * 0.12)),
+      );
+    }
+    var x = origin.dx;
+    for (var c = 0; c < cols; c++) {
+      canvas.drawRect(
+        ui.Rect.fromLTWH(x, y, colWidths[c], rowHeight),
+        border,
+      );
+      if (c < rows[r].length) {
+        canvas.drawParagraph(
+          paragraphOf(rows[r][c], bold: r == 0),
+          ui.Offset(x + em * 0.5, y + em * 0.25),
+        );
+      }
+      x += colWidths[c];
+    }
+  }
 }
 
 /// Retângulo ocupado por uma caixa de texto na cena.
@@ -572,6 +833,15 @@ ui.Rect textBoxBounds(FolhaTextBox box) {
       box.fontSize,
     );
   }
+  if (isFolhaChecklist(box.text) || isFolhaTable(box.text)) {
+    final size = folhaStructuredSize(box);
+    return ui.Rect.fromLTWH(
+      box.position.dx,
+      box.position.dy,
+      size.width * box.scaleX,
+      size.height * box.scaleY,
+    );
+  }
   final paragraph = buildTextParagraph(box);
   // `paragraph.width` é a largura da restrição, não a do texto:
   // usar a linha mais longa para a caixa acompanhar o conteúdo,
@@ -579,8 +849,9 @@ ui.Rect textBoxBounds(FolhaTextBox box) {
   return ui.Rect.fromLTWH(
     box.position.dx,
     box.position.dy,
-    math.min(paragraph.longestLine, box.width ?? folhaTextBoxMaxWidth),
-    paragraph.height,
+    math.min(paragraph.longestLine, box.width ?? folhaTextBoxMaxWidth) *
+        box.scaleX,
+    paragraph.height * box.scaleY,
   );
 }
 
@@ -590,11 +861,40 @@ ui.Rect textBoxBounds(FolhaTextBox box) {
 /// para a frente); `null` significa a ordem padrão — traços, textos e
 /// imagens, na ordem das listas. Arquivos antigos (Sprint 23) não têm
 /// `order` e decodificam com `null`.
+/// Grupo de itens da folha: selecionar um membro seleciona o
+/// grupo inteiro, que se comporta como um único componente.
+class FolhaGroup {
+  final String id;
+  final List<String> memberIds;
+  FolhaGroup({String? id, required this.memberIds})
+    : id = id ?? _newElementId('g');
+
+  Map<String, Object?> toJson() => {'id': id, 'members': memberIds};
+
+  static FolhaGroup fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    final members = json['members'];
+    if (members is! List) {
+      throw const FormatException('Grupo inválido no manifesto.');
+    }
+    if (id is String && id.isNotEmpty) _observeElementId(id);
+    return FolhaGroup(
+      id: id is String && id.isNotEmpty ? id : null,
+      memberIds: members.whereType<String>().toList(),
+    );
+  }
+}
+
 class FolhaDocument {
   final List<FolhaStroke> strokes;
   final List<FolhaTextBox> texts;
   final List<FolhaImage> images;
   final List<FolhaShape> shapes;
+  final List<FolhaGroup> groups;
+
+  /// Vistas marcadas (Origem, Vista 1-3): matriz de
+  /// transformação guardada, null = não marcada.
+  final List<List<double>?> views;
   final List<String>? order;
 
   /// Cor de fundo do papel (ARGB). Branco é o padrão histórico:
@@ -610,6 +910,8 @@ class FolhaDocument {
     this.texts = const [],
     this.images = const [],
     this.shapes = const [],
+    this.groups = const [],
+    this.views = const [null, null, null, null],
     this.order,
     this.backgroundColor = defaultBackgroundColor,
   });
@@ -673,6 +975,25 @@ class FolhaDocument {
     return null;
   }
 
+  /// Grupo que contém [id], ou null.
+  FolhaGroup? groupOf(String id) {
+    for (final group in groups) {
+      if (group.memberIds.contains(id)) return group;
+    }
+    return null;
+  }
+
+  /// Expande ids para os grupos inteiros a que pertencem.
+  Set<String> expandGroups(Iterable<String> ids) {
+    final result = {...ids};
+    for (final group in groups) {
+      if (group.memberIds.any(result.contains)) {
+        result.addAll(group.memberIds.where(hasElement));
+      }
+    }
+    return result;
+  }
+
   bool hasElement(String id) =>
       strokes.any((s) => s.id == id) ||
       texts.any((t) => t.id == id) ||
@@ -723,6 +1044,9 @@ class FolhaDocument {
     'texts': texts.map((t) => t.toJson()).toList(),
     'images': images.map((i) => i.toJson()).toList(),
     if (shapes.isNotEmpty) 'shapes': shapes.map((f) => f.toJson()).toList(),
+    if (groups.isNotEmpty) 'groups': groups.map((g) => g.toJson()).toList(),
+    if (views.any((v) => v != null))
+      'views': views.map((v) => v).toList(),
     if (order != null) 'order': order,
     if (backgroundColor != defaultBackgroundColor)
       'backgroundColor': backgroundColor,
@@ -780,6 +1104,23 @@ class FolhaDocument {
                 .map((e) => FolhaShape.fromJson(e as Map<String, Object?>))
                 .toList()
           : const [],
+      views: json['views'] is List
+          ? [
+              for (var i = 0; i < 4; i++)
+                i < (json['views'] as List).length &&
+                        (json['views'] as List)[i] is List
+                    ? ((json['views'] as List)[i] as List)
+                          .whereType<num>()
+                          .map((e) => e.toDouble())
+                          .toList()
+                    : null,
+            ]
+          : const [null, null, null, null],
+      groups: json['groups'] is List
+          ? (json['groups'] as List)
+                .map((e) => FolhaGroup.fromJson(e as Map<String, Object?>))
+                .toList()
+          : const [],
       order: order,
     );
   }
@@ -797,6 +1138,8 @@ class FolhaDocument {
     List<FolhaTextBox>? texts,
     List<FolhaImage>? images,
     List<FolhaShape>? shapes,
+    List<FolhaGroup>? groups,
+    List<List<double>?>? views,
     List<String>? order,
     int? backgroundColor,
   }) => FolhaDocument(
@@ -804,6 +1147,8 @@ class FolhaDocument {
     texts: texts ?? this.texts,
     images: images ?? this.images,
     shapes: shapes ?? this.shapes,
+    groups: groups ?? this.groups,
+    views: views ?? this.views,
     order: order ?? this.order,
     backgroundColor: backgroundColor ?? this.backgroundColor,
   );
@@ -1264,7 +1609,22 @@ void drawFolhaDocument(
       if (viewport != null && !textBoxBounds(box).overlaps(viewport)) {
         continue;
       }
-      canvas.drawParagraph(paragraph, box.position);
+      canvas.save();
+      canvas.translate(box.position.dx, box.position.dy);
+      canvas.scale(box.scaleX, box.scaleY);
+      canvas.translate(-box.position.dx, -box.position.dy);
+      if (box.rotation != 0) {
+        final bounds = textBoxBounds(box);
+        canvas.translate(bounds.center.dx, bounds.center.dy);
+        canvas.rotate(box.rotation);
+        canvas.translate(-bounds.center.dx, -bounds.center.dy);
+      }
+      if (isFolhaChecklist(box.text) || isFolhaTable(box.text)) {
+        drawFolhaStructured(canvas, box);
+      } else {
+        canvas.drawParagraph(paragraph, box.position);
+      }
+      canvas.restore();
     } else if (element is FolhaImageElement) {
       final image = element.image;
       final uiImage = images[image.fileName];
@@ -1290,7 +1650,8 @@ void drawFolhaDocument(
           image.width,
           image.height,
         ),
-        ui.Paint(),
+        ui.Paint()
+          ..color = ui.Color(_withOpacity(0xFFFFFFFF, image.opacity)),
       );
       canvas.restore();
     } else if (element is FolhaShapeElement) {
@@ -1328,18 +1689,21 @@ void drawFolhaDocument(
       if (shape.fillColor != null && shape.kind != FolhaShapeKind.line) {
         canvas.drawPath(
           path,
-          ui.Paint()..color = ui.Color(shape.fillColor!),
+          ui.Paint()
+            ..color = ui.Color(_withOpacity(shape.fillColor!, shape.opacity)),
         );
       }
-      canvas.drawPath(
+      if (shape.strokeColor != null) {
+        canvas.drawPath(
         path,
         ui.Paint()
-          ..color = ui.Color(shape.strokeColor)
+          ..color = ui.Color(_withOpacity(shape.strokeColor!, shape.opacity))
           ..strokeWidth = shape.strokeWidth
           ..strokeCap = ui.StrokeCap.round
           ..strokeJoin = ui.StrokeJoin.round
           ..style = ui.PaintingStyle.stroke,
-      );
+        );
+      }
       canvas.restore();
     }
   }
@@ -1385,7 +1749,7 @@ void _drawStroke(ui.Canvas canvas, FolhaStroke stroke) {
 void _drawStrokeInk(ui.Canvas canvas, FolhaStroke stroke) {
   final flat = stroke.flatStart || stroke.flatEnd;
   final paint = ui.Paint()
-    ..color = ui.Color(stroke.color)
+    ..color = ui.Color(_withOpacity(stroke.color, stroke.opacity))
     ..strokeWidth = stroke.width
     ..strokeCap = flat ? ui.StrokeCap.butt : ui.StrokeCap.round
     ..strokeJoin = ui.StrokeJoin.round
@@ -1401,7 +1765,8 @@ void _drawStrokeInk(ui.Canvas canvas, FolhaStroke stroke) {
   }
   canvas.drawPath(path, paint);
   // Ponta não cortada continua redonda mesmo com a outra reta.
-  final capPaint = ui.Paint()..color = ui.Color(stroke.color);
+  final capPaint = ui.Paint()
+    ..color = ui.Color(_withOpacity(stroke.color, stroke.opacity));
   if (flat && !stroke.flatStart) {
     canvas.drawCircle(points.first, stroke.width / 2, capPaint);
   }

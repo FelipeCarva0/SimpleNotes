@@ -441,6 +441,29 @@ void main() {
       expect(parts, [stroke]);
     });
 
+    test('eraseStrokePart preserva quinas e pontas retas no corte', () {
+      final stroke = FolhaStroke(
+        points: [
+          const ui.Offset(0, 0),
+          const ui.Offset(40, 0),
+          const ui.Offset(40, 40),
+          const ui.Offset(100, 40),
+        ],
+        color: 0xFF000000,
+        width: 4,
+      );
+      final parts = eraseStrokePart(stroke, const ui.Offset(70, 40), 8);
+      expect(parts.length, 2);
+      // Quina (40,40) intacta, corte exato em x=62 e x=78.
+      expect(parts.first.points, contains(const ui.Offset(40, 40)));
+      expect(parts.first.points.last.dx, closeTo(62, 0.001));
+      expect(parts.last.points.first.dx, closeTo(78, 0.001));
+      expect(parts.first.flatEnd, isTrue);
+      expect(parts.last.flatStart, isTrue);
+      expect(parts.first.flatStart, isFalse);
+      expect(parts.last.flatEnd, isFalse);
+    });
+
     test('eraseStrokePart: buraco acompanha a espessura da borracha', () {
       final stroke = FolhaStroke(
         points: [
@@ -457,11 +480,10 @@ void main() {
         return parts.last.points.first.dx - parts.first.points.last.dx;
       }
 
-      // Espessura 1 (tolerance 0,5): buraco pequeno, só o traço e a
-      // própria largura dele. Espessura 24 (tolerance 12): buraco
-      // proporcionalmente maior.
-      expect(gap(0.5), lessThan(10));
-      expect(gap(12), greaterThan(gap(0.5) * 3));
+      // Corte exato no círculo do dedo: buraco = diâmetro da
+      // borracha, nem um pouco além.
+      expect(gap(0.5), closeTo(1, 0.001));
+      expect(gap(12), closeTo(24, 0.001));
     });
 
     test('pilha limitada a 100 estados', () {

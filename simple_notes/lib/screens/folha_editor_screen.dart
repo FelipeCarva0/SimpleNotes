@@ -24,6 +24,7 @@ import '../widgets/landscape_form_dialog.dart';
 import '../widgets/background_loading.dart';
 import 'image_editor_screen.dart';
 import '../widgets/editor_tool_rail.dart';
+import '../widgets/structured_text.dart';
 import '../utils/format.dart';
 
 /// Ponto único de entrada para abrir uma folha existente no editor.
@@ -47,16 +48,18 @@ Future<bool?> openFolhaEditor(
 
 enum _FolhaTool { pen, eraser, pan, select, text }
 
+enum _TextMode { text, table, list }
+
 /// Modo da borracha: [partial] apaga só o pedaço do traço por onde
 /// ela passa (o traço é cortado ali); [whole] apaga o traço inteiro
 /// que ela tocar.
 enum _EraserMode { partial, whole }
 
 /// Gesto de seleção em curso (mover, redimensionar ou girar).
-enum _DragKind { none, move, resize, rotate, stretchH, stretchV }
+enum _DragKind { none, move, resize, rotate, stretchH, stretchV, endpointA, endpointB }
 
 /// Alça de seleção sob o ponteiro.
-enum _SelectionHandle { resize, rotate, stretchH, stretchV }
+enum _SelectionHandle { resize, rotate, stretchH, stretchV, endpointA, endpointB }
 
 /// Resultado do diálogo de edição de uma caixa de texto.
 class _TextEditResult {
@@ -158,10 +161,9 @@ class _TextEditDialogState extends State<_TextEditDialog> {
             const SizedBox(height: 16),
             Text(tr('Tamanho da fonte: ${_fontSize.round()}')),
             Slider(
-              value: _fontSize,
-              min: 12,
-              max: 72,
-              divisions: 30,
+              value: _fontSize.clamp(2, 128),
+              min: 2,
+              max: 128,
               label: _fontSize.round().toString(),
               onChanged: (v) => setState(() => _fontSize = v),
             ),
@@ -235,8 +237,11 @@ class _TextEditDialogState extends State<_TextEditDialog> {
 /// de ~28 px na tela. O mesmo cálculo no pintor e no hit-test, para a
 /// alça desenhada ser a alça tocável em qualquer zoom.
 double _selectionHandleRadius(double scale) {
-  if (scale <= 0) return 14;
-  return (15 / scale).clamp(6.0, 48.0);
+  if (scale <= 0) return 15;
+  // Sem trava estreita: o zoom vai de 0,1x a 10x, então o raio em
+  // cena vai de 150 a 1,5 para o círculo de 15 px na tela continuar
+  // sendo exatamente a área tocável nos dois extremos.
+  return (15 / scale).clamp(1.5, 150.0);
 }
 
 /// Gira [offset] por [angle] radianos em torno da origem.
@@ -277,6 +282,14 @@ ui.Offset _shapeCorner(FolhaShape shape, double sx, double sy) {
         ui.Offset(sx * shape.width / 2, sy * shape.height / 2),
         shape.rotation,
       );
+}
+
+/// Extremidades da linha reta (seletores nas pontas, como no
+/// Figma): comprimento e orientação seguem esses dois pontos.
+(ui.Offset, ui.Offset) _lineEndpoints(FolhaShape shape) {
+  final center = shapeCenter(shape);
+  final half = _rotateOffset(ui.Offset(shape.width / 2, 0), shape.rotation);
+  return (center - half, center + half);
 }
 
 ui.Offset _shapeRotateHandlePosition(FolhaShape shape, double gap) {
@@ -423,6 +436,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     if (picked == null || !mounted) return;
     setState(() {
       _color = picked.toARGB32();
+      _registerColor(_color);
       _tool = _FolhaTool.pen;
     });
   }
@@ -455,7 +469,20 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   List<ui.Offset> _currentPoints = const [];
   _FolhaTool _tool = _FolhaTool.pen;
   _EraserMode _eraserMode = _EraserMode.partial;
+  _TextMode _textMode = _TextMode.text;
   int _color = _palette.first;
+
+  /// Fila das cores usadas no desenho: cor nova entra na
+  /// frente e a última da fila sai.
+  final List<int> _recentColors = [..._palette];
+
+  void _registerColor(int color) {
+    _recentColors.remove(color);
+    _recentColors.insert(0, color);
+    while (_recentColors.length > _palette.length) {
+      _recentColors.removeLast();
+    }
+  }
   double _width = 4;
 
   /// Faixa de opções junto ao trilho na horizontal (cores,
@@ -465,6 +492,26 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// devolvendo a largura para a folha. Na vertical não é usada;
   /// girar o aparelho não perde o estado nem o rascunho.
   bool _landscapePanelOpen = true;
+  bool _shapesPanelOpen = false;
+  bool _eyedropper = false;
+  bool _chromeHidden = false;
+  DateTime? _lastNavigateTap;
+  DateTime? _lastCanvasTap;
+  final Set<int> _hiddenPointers = {};
+  bool _hiddenPinch = false;
+
+  /// Candidato a toque no modo sem ferramentas: só conta como
+  /// toque (para o toque duplo que restaura) se o dedo descer e
+  /// subir quase no mesmo lugar e rápido — arrastar para navegar
+  /// não pode restaurar as ferramentas.
+  Offset? _hiddenTapDownPosition;
+  DateTime? _hiddenTapDownTime;
+  double _textFontSize = 24;
+  int? _textColor;
+  FolhaShapeKind? _pendingShapeKind;
+  bool _shapeConfigInSelection = false;
+  ui.Offset? _pendingTextPoint;
+  ui.Offset? _pendingShapePoint;
 
   bool _dirty = false;
   bool _saving = false;
@@ -667,13 +714,77 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   // Desenho / borracha
   // ---------------------------------------------------------------
 
+  Future<void> _pickColorAt(ui.Offset point) async {
+    int? picked;
+    for (final element in _doc.orderedElements.reversed) {
+      switch (element) {
+        case FolhaStrokeElement(:final stroke):
+          if (strokeHitByPoint(stroke, point, 4)) picked = stroke.color;
+        case FolhaTextElement(:final box):
+          if (textBoxBounds(box).contains(point)) picked = box.color;
+        case FolhaShapeElement(:final shape):
+          if (_hitShape(shape, point)) {
+            picked = shape.fillColor ?? shape.strokeColor;
+          }
+        case FolhaImageElement(:final image):
+          final rect = imageBounds(image);
+          if (rect.contains(point)) {
+            final decoded = _decodedImages[image.fileName];
+            if (decoded != null) {
+              final data = await decoded.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              );
+              if (data != null) {
+                final px = ((point.dx - rect.left) / rect.width *
+                        decoded.width)
+                    .floor()
+                    .clamp(0, decoded.width - 1);
+                final py = ((point.dy - rect.top) / rect.height *
+                        decoded.height)
+                    .floor()
+                    .clamp(0, decoded.height - 1);
+                final i = (py * decoded.width + px) * 4;
+                picked = (0xFF << 24) |
+                    (data.getUint8(i) << 16) |
+                    (data.getUint8(i + 1) << 8) |
+                    data.getUint8(i + 2);
+              }
+            }
+          }
+      }
+      if (picked != null) break;
+    }
+    picked ??= _doc.backgroundColor;
+    if (!mounted) return;
+    setState(() {
+      _color = picked!;
+      _eyedropper = false;
+      _registerColor(picked);
+    });
+  }
+
   void _onPointerDown(PointerDownEvent event) {
+    if (_chromeHidden) {
+      _hiddenPointers.add(event.pointer);
+      if (_hiddenPointers.length == 1) {
+        _hiddenTapDownPosition = event.localPosition;
+        _hiddenTapDownTime = DateTime.now();
+      } else {
+        // Pinça: navega sem voltar ao modo normal.
+        _hiddenPinch = true;
+        _lastCanvasTap = null;
+        _hiddenTapDownPosition = null;
+        _hiddenTapDownTime = null;
+      }
+    }
     if (_tool == _FolhaTool.pan) return;
     _pointers[event.pointer] = event.localPosition;
     if (_pointers.length == 2) {
       // Segundo dedo: vira gesto de locomoção (pan + pinça). O
       // traço/gesto de um dedo em curso é cancelado sem aplicar —
       // nada de linha fantasma grudada entre os dedos.
+      _pendingTextPoint = null;
+      _pendingShapePoint = null;
       _beginTwoFingerGesture();
       return;
     }
@@ -682,6 +793,17 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     // O Listener fica FORA do InteractiveViewer, então localPosition
     // está em coordenadas da tela: toScene() converte para a cena.
     final point = _transformationController.toScene(event.localPosition);
+    if (_eyedropper) {
+      _pickColorAt(point);
+      return;
+    }
+    if (_shapesPanelOpen) {
+      // Com Formas aberto, a folha não executa a ferramenta
+      // anterior. A forma só entra ao soltar um dedo: com
+      // dois dedos a pinça navega, igual ao Texto.
+      if (_pendingShapeKind != null) _pendingShapePoint = point;
+      return;
+    }
     switch (_tool) {
       case _FolhaTool.pan:
         break;
@@ -698,7 +820,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         _selectPointerDown(point);
         break;
       case _FolhaTool.text:
-        unawaited(_addTextBoxAt(point));
+        // Só cria o texto ao soltar o dedo: com dois dedos a
+        // pinça navega, sem abrir o editor no meio do gesto.
+        _pendingTextPoint = point;
         break;
     }
   }
@@ -736,6 +860,39 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   void _onPointerUp(PointerUpEvent event) {
+    if (_chromeHidden) {
+      _hiddenPointers.remove(event.pointer);
+      if (_hiddenPointers.isEmpty) {
+        final downPosition = _hiddenTapDownPosition;
+        final downTime = _hiddenTapDownTime;
+        _hiddenTapDownPosition = null;
+        _hiddenTapDownTime = null;
+        final now = DateTime.now();
+        // Só toque de verdade conta: dedo quase parado e rápido.
+        // Arrastar para navegar (pan de um dedo) ou segurar não
+        // restaura as ferramentas, e também quebra a sequência.
+        final isTap =
+            !_hiddenPinch &&
+            downPosition != null &&
+            downTime != null &&
+            (event.localPosition - downPosition).distance <= 18 &&
+            now.difference(downTime) <
+                const Duration(milliseconds: 350);
+        if (isTap) {
+          if (_lastCanvasTap != null &&
+              now.difference(_lastCanvasTap!) <
+                  const Duration(milliseconds: 400)) {
+            setState(() => _chromeHidden = false);
+            _lastCanvasTap = null;
+          } else {
+            _lastCanvasTap = now;
+          }
+        } else {
+          _lastCanvasTap = null;
+        }
+        _hiddenPinch = false;
+      }
+    }
     _pointers.remove(event.pointer);
     if (_twoFingerGesture) {
       // Só sai do modo dois dedos quando todos soltarem: o dedo que
@@ -745,9 +902,21 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     }
     if (event.pointer != _activePointer) return;
     _activePointer = null;
+    if (_shapesPanelOpen && _pendingShapePoint != null) {
+      final shapePoint = _pendingShapePoint;
+      _pendingShapePoint = null;
+      if (_pendingShapeKind != null) {
+        _insertShape(_pendingShapeKind!, shapePoint);
+      }
+      return;
+    }
     switch (_tool) {
       case _FolhaTool.pan:
       case _FolhaTool.text:
+        final textPoint = _pendingTextPoint;
+        _pendingTextPoint = null;
+        if (textPoint != null) unawaited(_addTextBoxAt(textPoint));
+        return;
       case _FolhaTool.select:
         _endSelectGesture();
         return;
@@ -776,6 +945,16 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
+    // Sem isto, um gesto cancelado pelo sistema no modo sem
+    // ferramentas deixava o ponteiro registrado para sempre e o
+    // toque duplo nunca mais restaurava as ferramentas.
+    _hiddenPointers.remove(event.pointer);
+    if (_hiddenPointers.isEmpty) {
+      _hiddenPinch = false;
+      _hiddenTapDownPosition = null;
+      _hiddenTapDownTime = null;
+      _lastCanvasTap = null;
+    }
     _pointers.remove(event.pointer);
     if (_twoFingerGesture) {
       if (_pointers.isEmpty) _twoFingerGesture = false;
@@ -882,13 +1061,12 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     ];
 
     if (_eraserMode == _EraserMode.whole) {
+      // Apagar componente: some o item inteiro tocado (traço,
+      // texto, imagem, forma; grupo vai junto).
       final hitIds = <String>{};
       for (final sample in samples) {
-        for (final stroke in _doc.strokes) {
-          if (strokeHitByPoint(stroke, sample, tolerance)) {
-            hitIds.add(stroke.id);
-          }
-        }
+        final hit = _elementIdAt(sample);
+        if (hit != null) hitIds.addAll(_doc.expandGroups({hit}));
       }
       if (hitIds.isEmpty) return;
       if (!_erasingGesturePushed) {
@@ -898,8 +1076,15 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       setState(() {
         _doc = _doc.copyWith(
           strokes: _doc.strokes.where((s) => !hitIds.contains(s.id)).toList(),
+          texts: _doc.texts.where((t) => !hitIds.contains(t.id)).toList(),
+          images: _doc.images.where((i) => !hitIds.contains(i.id)).toList(),
+          shapes: _doc.shapes.where((f) => !hitIds.contains(f.id)).toList(),
+          groups: _doc.groups
+              .where((g) => !g.memberIds.any(hitIds.contains))
+              .toList(),
           order: _doc.orderWithout(hitIds),
         );
+        _selectedIds = _selectedIds.difference(hitIds);
         _dirty = true;
       });
       _scheduleDraftSave();
@@ -1004,8 +1189,8 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     };
   }
 
-  /// Id do elemento mais à frente sob [point] (textos, imagens e formas;
-  /// traços não são selecionáveis), ou null.
+  /// Id do elemento mais à frente sob [point] (traços, textos,
+  /// imagens e formas), ou null.
   String? _elementIdAt(ui.Offset point) {
     for (final element in _doc.orderedElements.reversed) {
       if (element is FolhaTextElement) {
@@ -1014,6 +1199,10 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         if (_hitImage(element.image, point)) return element.image.id;
       } else if (element is FolhaShapeElement) {
         if (_hitShape(element.shape, point)) return element.shape.id;
+      } else if (element is FolhaStrokeElement) {
+        if (strokeHitByPoint(element.stroke, point, 8)) {
+          return element.stroke.id;
+        }
       }
     }
     return null;
@@ -1022,11 +1211,48 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// Alça de seleção sob [point] (só para seleção única), ou null.
   _SelectionHandle? _handleAt(ui.Offset point, String id) {
     final radius = _handleRadius;
-    final element = _doc.elementById(id);
-    if (element is FolhaTextElement) {
-      final rect = textBoxBounds(element.box);
+    if (_selectedIds.length > 1) {
+      final rect = _selectionBounds;
+      if (rect == null) return null;
       if ((point - rect.bottomRight).distance <= radius) {
         return _SelectionHandle.resize;
+      }
+      if ((point - rect.centerRight).distance <= radius) {
+        return _SelectionHandle.stretchH;
+      }
+      if ((point - rect.bottomCenter).distance <= radius) {
+        return _SelectionHandle.stretchV;
+      }
+      final rotate = rect.topCenter + ui.Offset(0, -(radius * 2 + 8));
+      if ((point - rotate).distance <= radius) {
+        return _SelectionHandle.rotate;
+      }
+      return null;
+    }
+    final element = _doc.elementById(id);
+    if (element is FolhaTextElement) {
+      final box = element.box;
+      final rect = textBoxBounds(box);
+      ui.Offset corner(double sx, double sy) =>
+          rect.center +
+          _rotateOffset(
+            ui.Offset(sx * rect.width / 2, sy * rect.height / 2),
+            box.rotation,
+          );
+      if ((point - corner(1, 1)).distance <= radius) {
+        return _SelectionHandle.resize;
+      }
+      if ((point - corner(1, 0)).distance <= radius) {
+        return _SelectionHandle.stretchH;
+      }
+      if ((point - corner(0, 1)).distance <= radius) {
+        return _SelectionHandle.stretchV;
+      }
+      final rotate =
+          corner(0, -1) +
+          _rotateOffset(ui.Offset(0, -(radius * 2 + 8)), box.rotation);
+      if ((point - rotate).distance <= radius) {
+        return _SelectionHandle.rotate;
       }
       return null;
     }
@@ -1047,15 +1273,46 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       }
       return null;
     }
+    if (element is FolhaStrokeElement) {
+      final rect = element.stroke.bounds;
+      if ((point - rect.bottomRight).distance <= radius) {
+        return _SelectionHandle.resize;
+      }
+      if ((point - rect.centerRight).distance <= radius) {
+        return _SelectionHandle.stretchH;
+      }
+      if ((point - rect.bottomCenter).distance <= radius) {
+        return _SelectionHandle.stretchV;
+      }
+      final rotate =
+          rect.topCenter + ui.Offset(0, -(radius * 2 + 8));
+      if ((point - rotate).distance <= radius) {
+        return _SelectionHandle.rotate;
+      }
+      return null;
+    }
     if (element is FolhaShapeElement) {
       final shape = element.shape;
+      if (shape.kind == FolhaShapeKind.line) {
+        final (a, b) = _lineEndpoints(shape);
+        if ((point - a).distance <= radius) {
+          return _SelectionHandle.endpointA;
+        }
+        if ((point - b).distance <= radius) {
+          return _SelectionHandle.endpointB;
+        }
+        return null;
+      }
       if ((point - _shapeCorner(shape, 1, 1)).distance <= radius) {
         return _SelectionHandle.resize;
       }
       if ((point - _shapeCorner(shape, 1, 0)).distance <= radius) {
         return _SelectionHandle.stretchH;
       }
-      if ((point - _shapeCorner(shape, 0, 1)).distance <= radius) {
+      // Linha reta não tem altura para esticar: sem alça vertical
+      // (o redimensionar dela já trava a altura do mesmo jeito).
+      if (shape.kind != FolhaShapeKind.line &&
+          (point - _shapeCorner(shape, 0, 1)).distance <= radius) {
         return _SelectionHandle.stretchV;
       }
       final rotate = _shapeRotateHandlePosition(shape, radius * 2 + 8);
@@ -1069,18 +1326,63 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
 
   void _selectPointerDown(ui.Offset point) {
     // 1. Alças da seleção única.
-    if (_selectedIds.length == 1) {
-      final handle = _handleAt(point, _selectedIds.single);
+    if (_selectedIds.isNotEmpty) {
+      final handle = _handleAt(point, _selectedIds.first);
       if (handle != null) {
-        _beginHandleGesture(handle, _selectedIds.single, point);
+        _beginHandleGesture(handle, _selectedIds.first, point);
         return;
+      }
+    }
+    // Lista funcional: tocar no quadradinho marca/desmarca.
+    final hitForCheck = _elementIdAt(point);
+    if (hitForCheck != null) {
+      final box = _firstWhereOrNull(_doc.texts, (t) => t.id == hitForCheck);
+      if (box != null && isFolhaChecklist(box.text)) {
+        final local = point - box.position;
+        if (local.dx >= 0 && local.dx <= box.fontSize * 1.2) {
+          final index = (local.dy / (box.fontSize * 1.4)).floor();
+          final lines = box.text.trim().split('\n');
+          if (index >= 0 && index < lines.length) {
+            final line = lines[index].trim();
+            final checked = line[3] == 'x' || line[3] == 'X';
+            lines[index] =
+                '- [${checked ? ' ' : 'x'}] ${line.substring(6)}';
+            _history.push(_doc);
+            setState(() {
+              _doc = _doc.copyWith(
+                texts: _doc.texts
+                    .map(
+                      (t) => t.id == box.id
+                          ? FolhaTextBox(
+                              id: t.id,
+                              position: t.position,
+                              text: lines.join('\n'),
+                              fontSize: t.fontSize,
+                              color: t.color,
+                              width: t.width,
+                              opacity: t.opacity,
+                      rotation: t.rotation,
+                      scaleX: t.scaleX,
+                      scaleY: t.scaleY,
+                            )
+                          : t,
+                    )
+                    .toList(),
+              );
+              _selectedIds = {box.id};
+              _dirty = true;
+            });
+            _scheduleDraftSave();
+            return;
+          }
+        }
       }
     }
     // 2. Toque num elemento: seleciona (e começa a mover).
     final hitId = _elementIdAt(point);
     if (hitId != null) {
       if (!_selectedIds.contains(hitId)) {
-        setState(() => _selectedIds = {hitId});
+        setState(() => _selectedIds = _doc.expandGroups({hitId}));
       }
       _beginMoveGesture(point);
       return;
@@ -1120,6 +1422,12 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       case _DragKind.stretchV:
         _applyStretch(point, horizontal: false);
         break;
+      case _DragKind.endpointA:
+        _applyEndpoint(point, first: true);
+        break;
+      case _DragKind.endpointB:
+        _applyEndpoint(point, first: false);
+        break;
     }
   }
 
@@ -1135,6 +1443,8 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         if (_selectedIds.contains(i.id)) i.id: i.position,
       for (final f in _doc.shapes)
         if (_selectedIds.contains(f.id)) f.id: f.position,
+      for (final t in _doc.strokes)
+        if (_selectedIds.contains(t.id)) t.id: t.bounds.topLeft,
     };
   }
 
@@ -1147,7 +1457,12 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     _dragStartDoc = _doc;
     _dragPushed = false;
     _dragElementId = id;
-    if (handle == _SelectionHandle.resize ||
+    if (handle == _SelectionHandle.endpointA ||
+        handle == _SelectionHandle.endpointB) {
+      _dragKind = handle == _SelectionHandle.endpointA
+          ? _DragKind.endpointA
+          : _DragKind.endpointB;
+    } else if (handle == _SelectionHandle.resize ||
         handle == _SelectionHandle.stretchH ||
         handle == _SelectionHandle.stretchV) {
       _dragKind = switch (handle) {
@@ -1156,7 +1471,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         _ => _DragKind.resize,
       };
       final element = _doc.elementById(id);
-      if (element is FolhaImageElement) {
+      if (_selectedIds.length > 1 && _selectionBounds != null) {
+        final rect = _selectionBounds!;
+        _dragCenter = rect.center;
+        _dragStartDistance = (point - _dragCenter).distance;
+        _dragStartWidth = rect.width;
+        _dragStartHeight = rect.height;
+      } else if (element is FolhaImageElement) {
         final image = element.image;
         _dragCenter = imageCenter(image);
         _dragStartDistance = (point - _dragCenter).distance;
@@ -1168,14 +1489,31 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         _dragStartDistance = (point - _dragCenter).distance;
         _dragStartWidth = shape.width;
         _dragStartHeight = shape.height;
+      } else if (element is FolhaStrokeElement) {
+        final rect = element.stroke.bounds;
+        _dragCenter = rect.center;
+        _dragStartDistance = (point - _dragCenter).distance;
+        _dragStartWidth = rect.width;
+        _dragStartHeight = rect.height;
       } else if (element is FolhaTextElement) {
         final box = element.box;
-        _dragStartWidth = box.width ?? textBoxBounds(box).width;
+        final rect = textBoxBounds(box);
+        _dragCenter = rect.center;
+        _dragStartDistance = (point - _dragCenter).distance;
+        _dragStartWidth = rect.width;
+        _dragStartHeight = rect.height;
       }
     } else {
       _dragKind = _DragKind.rotate;
       final element = _doc.elementById(id);
-      if (element is FolhaImageElement) {
+      if (_selectedIds.length > 1 && _selectionBounds != null) {
+        _dragCenter = _selectionBounds!.center;
+        _dragStartAngle = math.atan2(
+          point.dy - _dragCenter.dy,
+          point.dx - _dragCenter.dx,
+        );
+        _dragStartRotation = 0;
+      } else if (element is FolhaImageElement) {
         final image = element.image;
         _dragCenter = imageCenter(image);
         _dragStartAngle = math.atan2(
@@ -1191,6 +1529,20 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
           point.dx - _dragCenter.dx,
         );
         _dragStartRotation = shape.rotation;
+      } else if (element is FolhaTextElement) {
+        _dragCenter = textBoxBounds(element.box).center;
+        _dragStartAngle = math.atan2(
+          point.dy - _dragCenter.dy,
+          point.dx - _dragCenter.dx,
+        );
+        _dragStartRotation = element.box.rotation;
+      } else if (element is FolhaStrokeElement) {
+        _dragCenter = element.stroke.bounds.center;
+        _dragStartAngle = math.atan2(
+          point.dy - _dragCenter.dy,
+          point.dx - _dragCenter.dx,
+        );
+        _dragStartRotation = 0;
       }
     }
   }
@@ -1211,6 +1563,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     _pushGestureOnce();
     setState(() {
       _doc = start.copyWith(
+        strokes: start.strokes
+            .map(
+              (t) => _dragStartPositions.containsKey(t.id)
+                  ? t.transformed((p) => p + delta)
+                  : t,
+            )
+            .toList(),
         texts: start.texts
             .map(
               (t) => _dragStartPositions.containsKey(t.id)
@@ -1221,6 +1580,10 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                       color: t.color,
                       width: t.width,
                       id: t.id,
+                      opacity: t.opacity,
+                      rotation: t.rotation,
+                      scaleX: t.scaleX,
+                      scaleY: t.scaleY,
                     )
                   : t,
             )
@@ -1235,6 +1598,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                       height: i.height,
                       rotation: i.rotation,
                       id: i.id,
+                      opacity: i.opacity,
                     )
                   : i,
             )
@@ -1253,10 +1617,164 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     });
   }
 
+  /// Arrastar uma extremidade da linha reta: a outra fica fixa,
+  /// comprimento e orientação seguem os dois pontos.
+  void _applyEndpoint(ui.Offset point, {required bool first}) {
+    final start = _dragStartDoc;
+    final id = _dragElementId;
+    if (start == null || id == null) return;
+    final shape = _firstWhereOrNull(start.shapes, (f) => f.id == id);
+    if (shape == null || shape.kind != FolhaShapeKind.line) return;
+    final (a, b) = _lineEndpoints(shape);
+    final fixed = first ? b : a;
+    final moving = point;
+    final length = math.max(20.0, (moving - fixed).distance);
+    final center = ui.Offset(
+      (fixed.dx + moving.dx) / 2,
+      (fixed.dy + moving.dy) / 2,
+    );
+    final rotation = math.atan2(
+      (first ? fixed.dy - moving.dy : moving.dy - fixed.dy),
+      (first ? fixed.dx - moving.dx : moving.dx - fixed.dx),
+    );
+    _pushGestureOnce();
+    setState(() {
+      _doc = start.copyWith(
+        shapes: start.shapes
+            .map(
+              (f) => f.id == id
+                  ? f.copyWith(
+                      position: ui.Offset(
+                        center.dx - length / 2,
+                        center.dy - f.height / 2,
+                      ),
+                      width: length,
+                      rotation: rotation,
+                    )
+                  : f,
+            )
+            .toList(),
+      );
+      _dirty = true;
+    });
+  }
+
+  /// Transforma todos os itens selecionados (grupo ou vários)
+  /// em torno do centro da seleção: redimensionar, esticar e
+  /// rotacionar o conjunto como um único componente.
+  void _transformSelection(
+    FolhaDocument start,
+    ui.Offset Function(ui.Offset) fn, {
+    double scaleX = 1,
+    double scaleY = 1,
+    double rotationDelta = 0,
+  }) {
+    bool selected(String id) => _selectedIds.contains(id);
+    setState(() {
+      _doc = start.copyWith(
+        strokes: start.strokes
+            .map(
+              (t) => selected(t.id)
+                  ? t.transformed(fn, width: t.width * scaleX)
+                  : t,
+            )
+            .toList(),
+        texts: start.texts
+            .map(
+              (t) => selected(t.id)
+                  ? FolhaTextBox(
+                      id: t.id,
+                      position: fn(t.position),
+                      text: t.text,
+                      fontSize: t.fontSize * scaleY,
+                      color: t.color,
+                      width: t.width == null ? null : t.width! * scaleX,
+                      opacity: t.opacity,
+                      rotation: t.rotation,
+                      scaleX: t.scaleX,
+                      scaleY: t.scaleY,
+                    )
+                  : t,
+            )
+            .toList(),
+        images: start.images
+            .map((i) {
+              if (!selected(i.id)) return i;
+              final center = fn(imageCenter(i));
+              final w = i.width * scaleX;
+              final h = i.height * scaleY;
+              return FolhaImage(
+                id: i.id,
+                fileName: i.fileName,
+                position: ui.Offset(center.dx - w / 2, center.dy - h / 2),
+                width: w,
+                height: h,
+                rotation: i.rotation + rotationDelta,
+                opacity: i.opacity,
+              );
+            })
+            .toList(),
+        shapes: start.shapes
+            .map((f) {
+              if (!selected(f.id)) return f;
+              final center = fn(shapeCenter(f));
+              final w = f.width * scaleX;
+              final h = f.height * scaleY;
+              return f.copyWith(
+                position: ui.Offset(center.dx - w / 2, center.dy - h / 2),
+                width: w,
+                height: h,
+                rotation: f.rotation + rotationDelta,
+              );
+            })
+            .toList(),
+      );
+      _dirty = true;
+    });
+  }
+
   void _applyResize(ui.Offset point) {
     final start = _dragStartDoc;
     final id = _dragElementId;
     if (start == null || id == null) return;
+    if (_selectedIds.length > 1) {
+      if (_dragStartDistance <= 0) return;
+      final scale = ((point - _dragCenter).distance / _dragStartDistance)
+          .clamp(0.05, 50.0);
+      if (!_dragPushed && (scale - 1).abs() < 0.01) return;
+      _pushGestureOnce();
+      _transformSelection(
+        start,
+        (p) => _dragCenter + (p - _dragCenter) * scale,
+        scaleX: scale,
+        scaleY: scale,
+      );
+      return;
+    }
+    final stroke = _firstWhereOrNull(start.strokes, (t) => t.id == id);
+    if (stroke != null) {
+      if (_dragStartDistance <= 0) return;
+      final scale = ((point - _dragCenter).distance / _dragStartDistance)
+          .clamp(0.05, 50.0);
+      if (!_dragPushed && (scale - 1).abs() < 0.01) return;
+      _pushGestureOnce();
+      setState(() {
+        _doc = start.copyWith(
+          strokes: start.strokes
+              .map(
+                (t) => t.id == id
+                    ? t.transformed(
+                        (p) => _dragCenter + (p - _dragCenter) * scale,
+                        width: t.width * scale,
+                      )
+                    : t,
+              )
+              .toList(),
+        );
+        _dirty = true;
+      });
+      return;
+    }
     final image = _firstWhereOrNull(start.images, (i) => i.id == id);
     if (image != null) {
       // Imagem: escala proporcional ao centro (a alça afasta/aproxima
@@ -1283,6 +1801,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                         height: newHeight,
                         rotation: i.rotation,
                         id: i.id,
+                      opacity: i.opacity,
                       )
                     : i,
               )
@@ -1294,13 +1813,14 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     }
     final shape = _firstWhereOrNull(start.shapes, (f) => f.id == id);
     if (shape != null) {
-      // Forma: estica livre (largura e altura independentes, a
-      // partir do centro), para virar elipse/retângulo alongado.
-      final local = _rotateOffset(point - _dragCenter, -shape.rotation);
-      final newWidth = math.max(20.0, local.dx.abs() * 2);
-      final newHeight = shape.kind == FolhaShapeKind.line
-          ? shape.height
-          : math.max(20.0, local.dy.abs() * 2);
+      // Forma: redimensionar na diagonal é proporcional, igual
+      // ao da imagem (largura e altura crescem juntas, a partir
+      // do centro). Esticar livre continua nas alças do meio.
+      if (_dragStartDistance <= 0) return;
+      final scale = ((point - _dragCenter).distance / _dragStartDistance)
+          .clamp(0.05, 50.0);
+      final newWidth = math.max(20.0, _dragStartWidth * scale);
+      final newHeight = math.max(20.0, _dragStartHeight * scale);
       if (!_dragPushed && (newWidth - _dragStartWidth).abs() < 1) return;
       _pushGestureOnce();
       setState(() {
@@ -1326,10 +1846,12 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     }
     final text = _firstWhereOrNull(start.texts, (t) => t.id == id);
     if (text == null) return;
-    // Texto: a alça muda a largura de quebra (o texto refluí).
-    final newWidth = (_dragStartWidth + (point.dx - _dragStart.dx))
-        .clamp(40.0, 5000.0);
-    if (!_dragPushed && (newWidth - _dragStartWidth).abs() < 1) return;
+    // Texto igual à imagem: diagonal proporcional (fonte e
+    // largura crescem juntas, centro fixo).
+    if (_dragStartDistance <= 0) return;
+    final scale = ((point - _dragCenter).distance / _dragStartDistance)
+        .clamp(0.05, 50.0);
+    if (!_dragPushed && (scale - 1).abs() < 0.01) return;
     _pushGestureOnce();
     setState(() {
       _doc = start.copyWith(
@@ -1337,12 +1859,19 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             .map(
               (t) => t.id == id
                   ? FolhaTextBox(
-                      position: t.position,
+                      position: ui.Offset(
+                        _dragCenter.dx - _dragStartWidth * scale / 2,
+                        _dragCenter.dy - _dragStartHeight * scale / 2,
+                      ),
                       text: t.text,
-                      fontSize: t.fontSize,
+                      fontSize: t.fontSize * scale,
                       color: t.color,
-                      width: newWidth,
+                      width: _dragStartWidth * scale,
                       id: t.id,
+                      opacity: t.opacity,
+                      rotation: t.rotation,
+                      scaleX: t.scaleX,
+                      scaleY: t.scaleY,
                     )
                   : t,
             )
@@ -1358,6 +1887,95 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final start = _dragStartDoc;
     final id = _dragElementId;
     if (start == null || id == null) return;
+    if (_selectedIds.length > 1) {
+      final local = point - _dragCenter;
+      final scaleX = horizontal
+          ? (local.dx.abs() * 2 / _dragStartWidth).clamp(0.05, 50.0)
+          : 1.0;
+      final scaleY = horizontal
+          ? 1.0
+          : (local.dy.abs() * 2 / _dragStartHeight).clamp(0.05, 50.0);
+      _pushGestureOnce();
+      _transformSelection(
+        start,
+        (p) => ui.Offset(
+          _dragCenter.dx + (p.dx - _dragCenter.dx) * scaleX,
+          _dragCenter.dy + (p.dy - _dragCenter.dy) * scaleY,
+        ),
+        scaleX: scaleX,
+        scaleY: scaleY,
+      );
+      return;
+    }
+    final stroke = _firstWhereOrNull(start.strokes, (t) => t.id == id);
+    if (stroke != null) {
+      final local = point - _dragCenter;
+      final scaleX = horizontal
+          ? (local.dx.abs() * 2 / _dragStartWidth).clamp(0.05, 50.0)
+          : 1.0;
+      final scaleY = horizontal
+          ? 1.0
+          : (local.dy.abs() * 2 / _dragStartHeight).clamp(0.05, 50.0);
+      _pushGestureOnce();
+      setState(() {
+        _doc = start.copyWith(
+          strokes: start.strokes
+              .map(
+                (t) => t.id == id
+                    ? t.transformed(
+                        (p) => ui.Offset(
+                          _dragCenter.dx + (p.dx - _dragCenter.dx) * scaleX,
+                          _dragCenter.dy + (p.dy - _dragCenter.dy) * scaleY,
+                        ),
+                      )
+                    : t,
+              )
+              .toList(),
+        );
+        _dirty = true;
+      });
+      return;
+    }
+    final text = _firstWhereOrNull(start.texts, (t) => t.id == id);
+    if (text != null) {
+      // Achatar/alongar texto: horizontal muda a largura,
+      // vertical muda o tamanho da fonte, centro fixo.
+      final local = _rotateOffset(point - _dragCenter, -text.rotation);
+      final scaleX = horizontal
+          ? (local.dx.abs() * 2 / _dragStartWidth).clamp(0.05, 50.0)
+          : 1.0;
+      final scaleY = horizontal
+          ? 1.0
+          : (local.dy.abs() * 2 / _dragStartHeight).clamp(0.05, 50.0);
+      _pushGestureOnce();
+      setState(() {
+        _doc = start.copyWith(
+          texts: start.texts
+              .map(
+                (t) => t.id == id
+                    ? FolhaTextBox(
+                        position: ui.Offset(
+                          _dragCenter.dx - _dragStartWidth * scaleX / 2,
+                          _dragCenter.dy - _dragStartHeight * scaleY / 2,
+                        ),
+                        text: t.text,
+                        fontSize: t.fontSize,
+                        color: t.color,
+                        width: t.width,
+                        id: t.id,
+                        opacity: t.opacity,
+                        rotation: t.rotation,
+                        scaleX: t.scaleX * scaleX,
+                        scaleY: t.scaleY * scaleY,
+                      )
+                    : t,
+              )
+              .toList(),
+        );
+        _dirty = true;
+      });
+      return;
+    }
     final image = _firstWhereOrNull(start.images, (i) => i.id == id);
     final shape = _firstWhereOrNull(start.shapes, (f) => f.id == id);
     if (image == null && shape == null) return;
@@ -1366,7 +1984,8 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final newWidth = horizontal
         ? math.max(20.0, local.dx.abs() * 2)
         : _dragStartWidth;
-    final newHeight = horizontal
+    // Linha reta: altura travada também aqui, como no redimensionar.
+    final newHeight = horizontal || shape?.kind == FolhaShapeKind.line
         ? _dragStartHeight
         : math.max(20.0, local.dy.abs() * 2);
     final changed = horizontal
@@ -1389,6 +2008,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                       height: newHeight,
                       rotation: i.rotation,
                       id: i.id,
+                      opacity: i.opacity,
                     )
                   : i,
             )
@@ -1418,7 +2038,11 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     if (start == null || id == null) return;
     final image = _firstWhereOrNull(start.images, (i) => i.id == id);
     final shape = _firstWhereOrNull(start.shapes, (f) => f.id == id);
-    if (image == null && shape == null) return;
+    final stroke = _firstWhereOrNull(start.strokes, (t) => t.id == id);
+    final text = _firstWhereOrNull(start.texts, (t) => t.id == id);
+    if (image == null && shape == null && stroke == null && text == null) {
+      return;
+    }
     final angle = math.atan2(
       point.dy - _dragCenter.dy,
       point.dx - _dragCenter.dx,
@@ -1426,6 +2050,14 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final rotation = _dragStartRotation + (angle - _dragStartAngle);
     if (!_dragPushed && (rotation - _dragStartRotation).abs() < 0.02) return;
     _pushGestureOnce();
+    if (_selectedIds.length > 1) {
+      _transformSelection(
+        start,
+        (p) => _dragCenter + _rotateOffset(p - _dragCenter, rotation),
+        rotationDelta: rotation,
+      );
+      return;
+    }
     setState(() {
       _doc = start.copyWith(
         images: start.images
@@ -1438,12 +2070,40 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                       height: i.height,
                       rotation: rotation,
                       id: i.id,
+                      opacity: i.opacity,
                     )
                   : i,
             )
             .toList(),
         shapes: start.shapes
             .map((f) => f.id == id ? f.copyWith(rotation: rotation) : f)
+            .toList(),
+        texts: start.texts
+            .map(
+              (t) => t.id == id
+                  ? FolhaTextBox(
+                      position: t.position,
+                      text: t.text,
+                      fontSize: t.fontSize,
+                      color: t.color,
+                      width: t.width,
+                      id: t.id,
+                      opacity: t.opacity,
+                      rotation: rotation,
+                    )
+                  : t,
+            )
+            .toList(),
+        strokes: start.strokes
+            .map(
+              (t) => t.id == id
+                  ? t.transformed(
+                      (p) =>
+                          _dragCenter +
+                          _rotateOffset(p - _dragCenter, rotation),
+                    )
+                  : t,
+            )
             .toList(),
       );
       _dirty = true;
@@ -1470,8 +2130,13 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
           inside.add(shape.id);
         }
       }
+      for (final stroke in _doc.strokes) {
+        if (_pointInPolygon(stroke.bounds.center, polygon)) {
+          inside.add(stroke.id);
+        }
+      }
       setState(() {
-        _selectedIds = inside;
+        _selectedIds = _doc.expandGroups(inside);
         _lassoPoints = const [];
       });
     } else if (_lassoPoints.isNotEmpty) {
@@ -1492,6 +2157,267 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   // Seleção: excluir e z-order
   // ---------------------------------------------------------------
 
+  /// Duplica os itens selecionados (traço, texto, imagem e
+  /// forma), deslocados um pouco para não ficarem escondidos
+  /// atrás do original; a cópia fica selecionada.
+  /// Ajusta a opacidade dos itens selecionados (traço, texto,
+  /// imagem e forma), de 0% a 100%.
+  Future<void> _editSelectionOpacity() async {
+    if (_selectedIds.isEmpty) return;
+    double currentOf() {
+      for (final element in _doc.orderedElements) {
+        if (!_selectedIds.contains(element.id)) continue;
+        return switch (element) {
+          FolhaStrokeElement(:final stroke) => stroke.opacity,
+          FolhaTextElement(:final box) => box.opacity,
+          FolhaImageElement(:final image) => image.opacity,
+          FolhaShapeElement(:final shape) => shape.opacity,
+        };
+      }
+      return 1;
+    }
+
+    var opacity = currentOf();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => StandardDialog(
+          icon: Icons.opacity_outlined,
+          title: Text(tr('Opacidade')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${(opacity * 100).round()}%'),
+              Slider(
+                value: opacity,
+                min: 0,
+                max: 1,
+                onChanged: (v) => setLocal(() => opacity = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('Cancelar')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('Salvar')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(
+        strokes: _doc.strokes
+            .map(
+              (t) => _selectedIds.contains(t.id)
+                  ? FolhaStroke(
+                      id: t.id,
+                      points: t.points,
+                      color: t.color,
+                      width: t.width,
+                      flatStart: t.flatStart,
+                      flatEnd: t.flatEnd,
+                      erasures: t.erasures,
+                      opacity: opacity,
+                    )
+                  : t,
+            )
+            .toList(),
+        texts: _doc.texts
+            .map(
+              (t) => _selectedIds.contains(t.id)
+                  ? FolhaTextBox(
+                      id: t.id,
+                      position: t.position,
+                      text: t.text,
+                      fontSize: t.fontSize,
+                      color: t.color,
+                      width: t.width,
+                      opacity: opacity,
+                    )
+                  : t,
+            )
+            .toList(),
+        images: _doc.images
+            .map(
+              (i) => _selectedIds.contains(i.id)
+                  ? FolhaImage(
+                      id: i.id,
+                      fileName: i.fileName,
+                      position: i.position,
+                      width: i.width,
+                      height: i.height,
+                      rotation: i.rotation,
+                      opacity: opacity,
+                    )
+                  : i,
+            )
+            .toList(),
+        shapes: _doc.shapes
+            .map(
+              (f) => _selectedIds.contains(f.id)
+                  ? f.copyWith(opacity: opacity)
+                  : f,
+            )
+            .toList(),
+      );
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _duplicateSelection() {
+    if (_selectedIds.isEmpty) return;
+    const offset = ui.Offset(24, 24);
+    final newIds = <String>{};
+    final strokes = [..._doc.strokes];
+    final texts = [..._doc.texts];
+    final images = [..._doc.images];
+    final shapes = [..._doc.shapes];
+    for (final element in _doc.orderedElements) {
+      if (!_selectedIds.contains(element.id)) continue;
+      switch (element) {
+        case FolhaStrokeElement(:final stroke):
+          final copy = stroke.transformed(
+            (p) => p + offset,
+            id: null,
+          );
+          // transformed mantém o id sem parâmetro: gera novo.
+          final fresh = FolhaStroke(
+            points: copy.points,
+            color: copy.color,
+            width: copy.width,
+            flatStart: copy.flatStart,
+            flatEnd: copy.flatEnd,
+            erasures: copy.erasures,
+            opacity: copy.opacity,
+          );
+          strokes.add(fresh);
+          newIds.add(fresh.id);
+        case FolhaTextElement(:final box):
+          final copy = FolhaTextBox(
+            position: box.position + offset,
+            text: box.text,
+            fontSize: box.fontSize,
+            color: box.color,
+            width: box.width,
+            opacity: box.opacity,
+                              rotation: box.rotation,
+          );
+          texts.add(copy);
+          newIds.add(copy.id);
+        case FolhaImageElement(:final image):
+          final copy = FolhaImage(
+            fileName: image.fileName,
+            position: image.position + offset,
+            width: image.width,
+            height: image.height,
+            rotation: image.rotation,
+            opacity: image.opacity,
+          );
+          images.add(copy);
+          newIds.add(copy.id);
+        case FolhaShapeElement(:final shape):
+          final copy = FolhaShape(
+            kind: shape.kind,
+            position: shape.position + offset,
+            width: shape.width,
+            height: shape.height,
+            rotation: shape.rotation,
+            strokeColor: shape.strokeColor,
+            strokeWidth: shape.strokeWidth,
+            fillColor: shape.fillColor,
+            opacity: shape.opacity,
+          );
+          shapes.add(copy);
+          newIds.add(copy.id);
+      }
+    }
+    if (newIds.isEmpty) return;
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(
+        strokes: strokes,
+        texts: texts,
+        images: images,
+        shapes: shapes,
+        order: [...(_doc.order ?? _doc.defaultOrder), ...newIds],
+      );
+      _selectedIds = newIds;
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  /// Retângulo que contém todos os itens selecionados.
+  ui.Rect? get _selectionBounds {
+    ui.Rect? bounds;
+    void include(ui.Rect rect) {
+      bounds = bounds == null ? rect : bounds!.expandToInclude(rect);
+    }
+
+    for (final element in _doc.orderedElements) {
+      if (!_selectedIds.contains(element.id)) continue;
+      switch (element) {
+        case FolhaStrokeElement(:final stroke):
+          include(stroke.bounds);
+        case FolhaTextElement(:final box):
+          include(textBoxBounds(box));
+        case FolhaImageElement(:final image):
+          include(imageBounds(image));
+        case FolhaShapeElement(:final shape):
+          include(shapeBounds(shape));
+      }
+    }
+    return bounds;
+  }
+
+  bool get _selectionIsGroup =>
+      _selectedIds.length > 1 &&
+      _doc.groups.any(
+        (g) =>
+            g.memberIds.length == _selectedIds.length &&
+            g.memberIds.every(_selectedIds.contains),
+      );
+
+  void _groupSelection() {
+    if (_selectedIds.length < 2 || _selectionIsGroup) return;
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(
+        groups: [
+          ..._doc.groups.where(
+            (g) => !g.memberIds.any(_selectedIds.contains),
+          ),
+          FolhaGroup(memberIds: _selectedIds.toList()),
+        ],
+      );
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _ungroupSelection() {
+    final groups = _doc.groups
+        .where((g) => g.memberIds.any(_selectedIds.contains))
+        .toList();
+    if (groups.isEmpty) return;
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(
+        groups: _doc.groups.where((g) => !groups.contains(g)).toList(),
+      );
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
   void _deleteSelection() {
     if (_selectedIds.isEmpty) return;
     _history.push(_doc);
@@ -1501,6 +2427,18 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         texts: _doc.texts.where((t) => !ids.contains(t.id)).toList(),
         images: _doc.images.where((i) => !ids.contains(i.id)).toList(),
         shapes: _doc.shapes.where((f) => !ids.contains(f.id)).toList(),
+        strokes: _doc.strokes.where((t) => !ids.contains(t.id)).toList(),
+        groups: _doc.groups
+            .map(
+              (g) => FolhaGroup(
+                id: g.id,
+                memberIds: g.memberIds
+                    .where((id) => !ids.contains(id))
+                    .toList(),
+              ),
+            )
+            .where((g) => g.memberIds.length > 1)
+            .toList(),
         order: _doc.orderWithout(ids),
       );
       _selectedIds = {};
@@ -1552,10 +2490,22 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   // ---------------------------------------------------------------
 
   Future<void> _addTextBoxAt(ui.Offset point) async {
+    if (_textMode == _TextMode.list) {
+      final items = await showChecklistEditorDialog(context);
+      if (items == null || !mounted) return;
+      _insertTextContent(point, replaceChecklist('', items));
+      return;
+    }
+    if (_textMode == _TextMode.table) {
+      final rows = await showTableEditorDialog(context);
+      if (rows == null || !mounted) return;
+      _insertTextContent(point, tableToMarkdown(rows));
+      return;
+    }
     final result = await _showTextEditDialog(
       initialText: '',
-      initialFontSize: 24,
-      initialColor: _color,
+      initialFontSize: _textFontSize,
+      initialColor: _textColor ?? _color,
       title: tr('Nova caixa de texto'),
     );
     if (result == null || result.text.trim().isEmpty) return;
@@ -1581,6 +2531,55 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     _scheduleDraftSave();
   }
 
+  void _insertTextContent(ui.Offset point, String content) {
+    if (content.trim().isEmpty) return;
+    final box = FolhaTextBox(
+      position: point,
+      text: content,
+      fontSize: _textFontSize,
+      color: _textColor ?? _color,
+    );
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(
+        texts: [..._doc.texts, box],
+        order: [...(_doc.order ?? _doc.defaultOrder), box.id],
+      );
+      _selectedIds = {box.id};
+      _tool = _FolhaTool.select;
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _replaceTextContent(FolhaTextBox box, String content) {
+    _history.push(_doc);
+    setState(() {
+      _doc = _doc.copyWith(
+        texts: _doc.texts
+            .map(
+              (t) => t.id == box.id
+                  ? FolhaTextBox(
+                      id: t.id,
+                      position: t.position,
+                      text: content,
+                      fontSize: t.fontSize,
+                      color: t.color,
+                      width: t.width,
+                      opacity: t.opacity,
+                      rotation: t.rotation,
+                      scaleX: t.scaleX,
+                      scaleY: t.scaleY,
+                    )
+                  : t,
+            )
+            .toList(),
+      );
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
   void _editSelectedText() {
     if (_selectedIds.length != 1) return;
     final box = _firstWhereOrNull(
@@ -1592,6 +2591,24 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   Future<void> _editTextBox(FolhaTextBox box) async {
+    if (isFolhaChecklist(box.text)) {
+      final items = await showChecklistEditorDialog(
+        context,
+        initial: checklistItems(box.text),
+      );
+      if (items == null || !mounted) return;
+      _replaceTextContent(box, replaceChecklist('', items));
+      return;
+    }
+    if (isFolhaTable(box.text)) {
+      final rows = await showTableEditorDialog(
+        context,
+        initial: folhaTableRows(box.text),
+      );
+      if (rows == null || !mounted) return;
+      _replaceTextContent(box, tableToMarkdown(rows));
+      return;
+    }
     final result = await _showTextEditDialog(
       initialText: box.text,
       initialFontSize: box.fontSize,
@@ -1620,6 +2637,10 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                         color: result.color,
                         width: t.width,
                         id: t.id,
+                      opacity: t.opacity,
+                      rotation: t.rotation,
+                      scaleX: t.scaleX,
+                      scaleY: t.scaleY,
                       )
                     : t,
               )
@@ -1714,6 +2735,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             if (i.id == image.id)
               FolhaImage(
                 id: i.id,
+                      opacity: i.opacity,
                 fileName: fileName,
                 position: ui.Offset(
                   center.dx - i.width / 2,
@@ -1738,40 +2760,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// A forma entra no centro da área visível, já selecionada no
   /// modo Selecionar, com a cor/espessura atuais na borda e sem
   /// preenchimento.
-  Future<void> _showShapesSheet() async {
-    final kind = await showModalBottomSheet<FolhaShapeKind>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.change_history),
-              title: Text(tr('Triângulo')),
-              onTap: () =>
-                  Navigator.pop(context, FolhaShapeKind.triangle),
-            ),
-            ListTile(
-              leading: const Icon(Icons.crop_square),
-              title: Text(tr('Quadrado')),
-              onTap: () => Navigator.pop(context, FolhaShapeKind.square),
-            ),
-            ListTile(
-              leading: const Icon(Icons.circle_outlined),
-              title: Text(tr('Círculo')),
-              onTap: () => Navigator.pop(context, FolhaShapeKind.circle),
-            ),
-            ListTile(
-              leading: const Icon(Icons.horizontal_rule),
-              title: Text(tr('Linha reta')),
-              onTap: () => Navigator.pop(context, FolhaShapeKind.line),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (kind == null || !mounted) return;
-    final center = _viewportCenterScene();
+  void _insertShape(FolhaShapeKind kind, [ui.Offset? at]) {
+
+    final center = at ?? _viewportCenterScene();
     final width = kind == FolhaShapeKind.line ? 320.0 : 240.0;
     final height = kind == FolhaShapeKind.line ? 40.0 : 240.0;
     final shape = FolhaShape(
@@ -1790,6 +2781,8 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       );
       _selectedIds = {shape.id};
       _tool = _FolhaTool.select;
+      _pendingShapeKind = null;
+      _shapesPanelOpen = false;
       _dirty = true;
     });
     _scheduleDraftSave();
@@ -1797,149 +2790,6 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
 
   /// Opções da forma selecionada: cor da borda, preenchimento
   /// (ou sem preenchimento) e espessura da borda.
-  Future<void> _editSelectedShape() async {
-    if (_selectedIds.length != 1) return;
-    final shape = _firstWhereOrNull(
-      _doc.shapes,
-      (f) => f.id == _selectedIds.single,
-    );
-    if (shape == null) return;
-    var strokeColor = shape.strokeColor;
-    var fillColor = shape.fillColor;
-    var strokeWidth = shape.strokeWidth;
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setLocal) {
-          Widget colorRow(
-            String label,
-            int? current,
-            void Function(int?) onPick, {
-            bool allowNone = false,
-          }) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    if (allowNone)
-                      ChoiceChip(
-                        label: Text(tr('Sem preenchimento')),
-                        selected: current == null,
-                        onSelected: (_) => setLocal(() => onPick(null)),
-                      ),
-                    for (final c in _palette)
-                      GestureDetector(
-                        onTap: () => setLocal(() => onPick(c)),
-                        child: Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: Color(c),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: current == c
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Theme.of(context).colorScheme.outline,
-                              width: current == c ? 3 : 1,
-                            ),
-                          ),
-                        ),
-                      ),
-                    IconButton(
-                      icon: const Icon(Icons.color_lens_outlined),
-                      tooltip: tr('Cor personalizada'),
-                      onPressed: () async {
-                        final picked = await showColorWheelDialog(
-                          context,
-                          initialColor: Color(current ?? 0xFF000000),
-                          title: label,
-                        );
-                        if (picked != null) {
-                          setLocal(() => onPick(picked.toARGB32()));
-                        }
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            );
-          }
-
-          return StandardDialog(
-            icon: Icons.category_outlined,
-            title: Text(tr('Forma')),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  colorRow(
-                    tr('Borda'),
-                    strokeColor,
-                    (c) => strokeColor = c ?? strokeColor,
-                  ),
-                  if (shape.kind != FolhaShapeKind.line) ...[
-                    const SizedBox(height: 12),
-                    colorRow(
-                      tr('Preenchimento'),
-                      fillColor,
-                      (c) => fillColor = c,
-                      allowNone: true,
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Text('${tr('Espessura da borda')}: '
-                      '${strokeWidth.toStringAsFixed(0)}'),
-                  Slider(
-                    value: strokeWidth.clamp(1, 24),
-                    min: 1,
-                    max: 24,
-                    onChanged: (v) => setLocal(() => strokeWidth = v),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(tr('Cancelar')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(tr('Salvar')),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (saved != true || !mounted) return;
-    _history.push(_doc);
-    setState(() {
-      _doc = _doc.copyWith(
-        shapes: _doc.shapes
-            .map(
-              (f) => f.id == shape.id
-                  ? f.copyWith(
-                      strokeColor: strokeColor,
-                      strokeWidth: strokeWidth,
-                      fillColor: fillColor,
-                      clearFill: fillColor == null,
-                    )
-                  : f,
-            )
-            .toList(),
-      );
-      _dirty = true;
-    });
-    _scheduleDraftSave();
-  }
-
   Future<void> _insertImageFromGallery() async {
     // Pílula imediata desde antes do seletor: ao selecionar, ele
     // fecha e o sistema ainda copia a imagem para o cache, e
@@ -2229,6 +3079,11 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   void _centerCanvasIfNeeded() {
     if (_centered || _viewportSize == Size.zero) return;
     _centered = true;
+    final origin = _doc.views[0];
+    if (origin != null && origin.length == 16) {
+      _transformationController.value = Matrix4.fromList(origin);
+      return;
+    }
     _transformationController.value = Matrix4.translationValues(
       (_viewportSize.width - _canvasSize) / 2,
       (_viewportSize.height - _canvasSize) / 2,
@@ -2258,7 +3113,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         await _confirmExit();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: _chromeHidden ? null : AppBar(
           title: Text(title, overflow: TextOverflow.ellipsis),
           actions: [
             IconButton(
@@ -2299,21 +3154,19 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                         // A barra de seleção continua compacta, na
                         // base da folha (fora da área de gestos do
                         // canvas), como na vertical.
-                        if (_selectedIds.isNotEmpty)
-                          _buildSelectionToolbar(context),
+
                       ],
                     ),
                   ),
-                  if (_landscapePanelOpen) _landscapePanel(context),
-                  _landscapeRail(context),
+                  if (!_chromeHidden && _landscapePanelOpen)
+                    _landscapePanel(context),
+                  if (!_chromeHidden) _landscapeRail(context),
                 ],
               )
             : Column(
                 children: [
                   Expanded(child: _canvasArea(context)),
-                  if (_selectedIds.isNotEmpty)
-                    _buildSelectionToolbar(context),
-                  _buildToolbar(context),
+                  if (!_chromeHidden) _buildToolbar(context),
                 ],
               ),
       ),
@@ -2402,7 +3255,10 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             ),
               ),
               // Seleção por cima, em coordenadas de tela (ver
-              // _SelectionOverlayPainter): sem serrilhar.
+              // _SelectionOverlayPainter): sem serrilhar. No modo
+              // sem ferramentas ela some junto com o resto; a
+              // seleção em si continua valendo ao restaurar.
+              if (!_chromeHidden)
               Positioned.fill(
                 child: IgnorePointer(
                   child: AnimatedBuilder(
@@ -2439,9 +3295,8 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         _selectedIds.length == 1 &&
         _doc.shapes.any((f) => f.id == _selectedIds.single);
     final count = _selectedIds.length;
-    // Barra achatada: uma linha só (rola na horizontal se não
-    // couber), botões baixos e compactos para roubar o mínimo de
-    // altura do canvas.
+    // Tabela de botões: todos visíveis no espaço dedicado,
+    // quebrando em linhas, sem rolagem horizontal.
     final compact = ButtonStyle(
       visualDensity: VisualDensity.compact,
       minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
@@ -2458,13 +3313,16 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         border: Border(top: BorderSide(color: scheme.outlineVariant)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
+      child: Wrap(
+        direction: _isLandscape(context) ? Axis.vertical : Axis.horizontal,
+        spacing: 4,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
             Text(
-              count == 1 ? tr('1 selecionado') : '$count selecionados',
+              count == 1 || _selectionIsGroup
+                  ? tr('1 selecionado')
+                  : '$count selecionados',
               style: const TextStyle(fontSize: 12.5),
             ),
             const SizedBox(width: 4),
@@ -2494,10 +3352,38 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             if (singleShape)
               TextButton.icon(
                 style: compact,
-                onPressed: _editSelectedShape,
+                onPressed: () => setState(() => _shapeConfigInSelection = true),
                 icon: const Icon(Icons.palette_outlined, size: 16),
                 label: Text(tr('Forma')),
               ),
+            if (count > 1 && !_selectionIsGroup)
+              TextButton.icon(
+                style: compact,
+                onPressed: _groupSelection,
+                icon: const Icon(Icons.group_work_outlined, size: 16),
+                label: Text(tr('Agrupar')),
+              ),
+            if (_doc.groups.any(
+              (g) => g.memberIds.any(_selectedIds.contains),
+            ))
+              TextButton.icon(
+                style: compact,
+                onPressed: _ungroupSelection,
+                icon: const Icon(Icons.group_off_outlined, size: 16),
+                label: Text(tr('Desagrupar')),
+              ),
+            TextButton.icon(
+              style: compact,
+              onPressed: _editSelectionOpacity,
+              icon: const Icon(Icons.opacity_outlined, size: 16),
+              label: Text(tr('Opacidade')),
+            ),
+            TextButton.icon(
+              style: compact,
+              onPressed: _duplicateSelection,
+              icon: const Icon(Icons.content_copy_outlined, size: 16),
+              label: Text(tr('Duplicar')),
+            ),
             TextButton.icon(
               style: compact,
               onPressed: _bringSelectionToFront,
@@ -2516,11 +3402,657 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
               icon: const Icon(Icons.delete_outline, size: 16),
               label: Text(tr('Excluir')),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
+
+  /// Painel das formas na parte inferior (onde ficam cores e
+  /// espessura), sem pop-up: escolher a forma e, com uma forma
+  /// selecionada, borda/preenchimento/espessura dela.
+  /// Configuração da forma dentro do menu de seleção (borda,
+  /// preenchimento, espessura), com o subbotão Forma para
+  /// voltar às opções de seleção.
+  Widget _buildShapeConfigInSelection(BuildContext context) {
+    final shape = _selectedIds.length == 1
+        ? _firstWhereOrNull(_doc.shapes, (f) => f.id == _selectedIds.single)
+        : null;
+    if (shape == null) {
+      _shapeConfigInSelection = false;
+      return _buildSelectionToolbar(context);
+    }
+    void applyShape(FolhaShape updated) {
+      _history.push(_doc);
+      setState(() {
+        _doc = _doc.copyWith(
+          shapes: _doc.shapes
+              .map((f) => f.id == updated.id ? updated : f)
+              .toList(),
+        );
+        _dirty = true;
+      });
+      _scheduleDraftSave();
+    }
+
+    if (_isLandscape(context)) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _shapeColorGroup(
+            context,
+            label: tr('Borda'),
+            current: shape.strokeColor,
+            onToggle: () => applyShape(
+              shape.strokeColor == null
+                  ? shape.copyWith(strokeColor: 0xFF000000)
+                  : shape.copyWith(clearStroke: true),
+            ),
+            onPick: (c) => applyShape(shape.copyWith(strokeColor: c)),
+          ),
+          if (shape.strokeColor != null) ...[
+            const SizedBox(height: 8),
+            Text(tr('Espessura')),
+            Slider(
+              value: shape.strokeWidth.clamp(1, 24),
+              min: 1,
+              max: 24,
+              onChanged: (v) => applyShape(shape.copyWith(strokeWidth: v)),
+            ),
+          ],
+          const SizedBox(height: 8),
+          if (shape.kind != FolhaShapeKind.line)
+            _shapeColorGroup(
+              context,
+              label: tr('Preenchimento'),
+              current: shape.fillColor,
+              onToggle: () => applyShape(
+                shape.fillColor == null
+                    ? shape.copyWith(fillColor: 0xFF000000)
+                    : shape.copyWith(clearFill: true),
+              ),
+              onPick: (c) => applyShape(shape.copyWith(fillColor: c)),
+            ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: () =>
+                setState(() => _shapeConfigInSelection = false),
+            child: const Text('OK'),
+          ),
+        ],
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            _shapeColorGroup(
+              context,
+              label: tr('Borda'),
+              current: shape.strokeColor,
+              onToggle: () => applyShape(
+                shape.strokeColor == null
+                    ? shape.copyWith(strokeColor: 0xFF000000)
+                    : shape.copyWith(clearStroke: true),
+              ),
+              onPick: (c) => applyShape(shape.copyWith(strokeColor: c)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: shape.strokeColor != null
+                  ? Row(
+                      children: [
+                        Text(tr('Espessura')),
+                        Expanded(
+                          child: Slider(
+                            value: shape.strokeWidth.clamp(1, 24),
+                            min: 1,
+                            max: 24,
+                            onChanged: (v) =>
+                                applyShape(shape.copyWith(strokeWidth: v)),
+                          ),
+                        ),
+                      ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            if (shape.kind != FolhaShapeKind.line)
+              _shapeColorGroup(
+                context,
+                label: tr('Preenchimento'),
+                current: shape.fillColor,
+                onToggle: () => applyShape(
+                  shape.fillColor == null
+                      ? shape.copyWith(fillColor: 0xFF000000)
+                      : shape.copyWith(clearFill: true),
+                ),
+                onPick: (c) => applyShape(shape.copyWith(fillColor: c)),
+              )
+            else
+              const SizedBox.shrink(),
+            const Spacer(),
+            FilledButton.icon(
+              onPressed: () =>
+                  setState(() => _shapeConfigInSelection = false),
+              icon: const Icon(Icons.check, size: 16),
+              label: const Text('OK'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Painel da borracha no lugar das cores: Apagar traço ou
+  /// Apagar componente, com a espessura embaixo.
+  /// Painel de navegação: Origem e Vista 1-3. Botão de cima
+  /// leva para a vista marcada (com ícone de localização ao
+  /// lado do nome); botão de baixo marca a vista atual,
+  /// sobrescrevendo a anterior.
+  /// Subopções do Texto: Texto (padrão), Tabela e Lista, no
+  /// mesmo padrão da conversa.
+  bool _isLandscape(BuildContext context) =>
+      MediaQuery.orientationOf(context) == Orientation.landscape;
+
+  Widget _buildTextPanel(BuildContext context) {
+    Widget modeButton(IconData icon, String label, _TextMode mode) {
+      final selected = _textMode == mode;
+      void onPressed() => setState(() => _textMode = mode);
+      final labelWidget = Text(
+        label,
+        style: selected ? const TextStyle(fontWeight: FontWeight.bold) : null,
+      );
+      final style = FilledButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+      final button = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: selected
+              ? FilledButton.icon(
+                  style: style,
+                  onPressed: onPressed,
+                  icon: Icon(icon, size: 18),
+                  label: labelWidget,
+                )
+              : FilledButton.tonalIcon(
+                  style: style,
+                  onPressed: onPressed,
+                  icon: Icon(icon, size: 18),
+                  label: labelWidget,
+                ),
+        );
+      return _isLandscape(context)
+          ? SizedBox(width: double.infinity, child: button)
+          : Expanded(child: button);
+    }
+
+    final extras = Row(
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () async {
+            final picked = await showColorWheelDialog(
+              context,
+              initialColor: Color(_textColor ?? _color),
+            );
+            if (picked == null || !mounted) return;
+            setState(() {
+              _textColor = picked.toARGB32();
+              _registerColor(_textColor!);
+            });
+          },
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(_textColor ?? _color),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+                ),
+                child: Icon(
+                  Icons.palette_outlined,
+                  size: 18,
+                  color: Color(_textColor ?? _color).computeLuminance() > 0.5
+                      ? Colors.black
+                      : Colors.white,
+                ),
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Slider(
+            value: _textFontSize,
+            min: 2,
+            max: 128,
+            onChanged: (v) => setState(() => _textFontSize = v),
+          ),
+        ),
+      ],
+    );
+    if (_isLandscape(context)) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          modeButton(Icons.text_fields, tr('Texto'), _TextMode.text),
+          modeButton(Icons.table_chart_outlined, tr('Tabela'), _TextMode.table),
+          modeButton(Icons.checklist, tr('Lista'), _TextMode.list),
+          extras,
+        ],
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            modeButton(Icons.text_fields, tr('Texto'), _TextMode.text),
+            modeButton(Icons.table_chart_outlined, tr('Tabela'), _TextMode.table),
+            modeButton(Icons.checklist, tr('Lista'), _TextMode.list),
+          ],
+        ),
+        extras,
+      ],
+    );
+  }
+
+  Widget _buildViewsPanel(BuildContext context) {
+    final names = [tr('Origem'), tr('Vista 1'), tr('Vista 2'), tr('Vista 3')];
+    if (_isLandscape(context)) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < 4; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 7,
+                    child: FilledButton.tonal(
+                      onPressed: () => _goToView(i),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              names[i],
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (i == 0 || _doc.views[i] != null)
+                            const Icon(Icons.place, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    flex: 3,
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(0, 40),
+                      ),
+                      onPressed: () => _markView(i),
+                      child: const Icon(Icons.edit_outlined, size: 18),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        for (var i = 0; i < 4; i++)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => _goToView(i),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              names[i],
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (i == 0 || _doc.views[i] != null)
+                            const Icon(Icons.place, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => _markView(i),
+                      child: const Icon(Icons.edit_outlined, size: 18),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _markView(int index) {
+    final views = [..._doc.views];
+    views[index] = _transformationController.value.storage.toList();
+    setState(() {
+      _doc = _doc.copyWith(views: views);
+      _dirty = true;
+    });
+    _scheduleDraftSave();
+  }
+
+  void _goToView(int index) {
+    final view = _doc.views[index];
+    if (view != null && view.length == 16) {
+      _transformationController.value = Matrix4.fromList(view);
+    } else if (index == 0) {
+      _transformationController.value = Matrix4.translationValues(
+        (_viewportSize.width - _canvasSize) / 2,
+        (_viewportSize.height - _canvasSize) / 2,
+        0,
+      );
+    }
+  }
+
+  Widget _buildEraserPanel(BuildContext context) {
+    Widget modeButton(String label, _EraserMode mode) {
+      final selected = _eraserMode == mode;
+      void onPressed() => setState(() => _eraserMode = mode);
+      final labelWidget = Text(
+        label,
+        style: selected ? const TextStyle(fontWeight: FontWeight.bold) : null,
+      );
+      final style = FilledButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+      final button = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: selected
+              ? FilledButton.icon(
+                  style: style,
+                  onPressed: onPressed,
+                  icon: const Icon(Icons.auto_fix_off_outlined, size: 18),
+                  label: labelWidget,
+                )
+              : FilledButton.tonalIcon(
+                  style: style,
+                  onPressed: onPressed,
+                  icon: const Icon(Icons.auto_fix_off_outlined, size: 18),
+                  label: labelWidget,
+                ),
+        );
+      return _isLandscape(context)
+          ? SizedBox(width: double.infinity, child: button)
+          : Expanded(child: button);
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_isLandscape(context)) ...[
+          modeButton(tr('Apagar traço'), _EraserMode.partial),
+          modeButton(tr('Apagar componente'), _EraserMode.whole),
+        ] else
+          Row(
+            children: [
+              modeButton(tr('Apagar traço'), _EraserMode.partial),
+              modeButton(tr('Apagar componente'), _EraserMode.whole),
+            ],
+          ),
+        if (_isLandscape(context)) ...[
+          Row(
+            children: [
+              const Icon(Icons.line_weight, size: 20),
+              const SizedBox(width: 6),
+              Expanded(child: Text(tr('Espessura'))),
+              _widthPreview(),
+              _widthValueText(),
+            ],
+          ),
+          _widthSlider(),
+        ] else
+          SizedBox(
+            height: 52,
+            child: Row(
+              children: [
+                const Icon(Icons.line_weight, size: 20),
+                const SizedBox(width: 6),
+                Text(tr('Espessura')),
+                const SizedBox(width: 8),
+                _widthPreview(),
+                Expanded(child: _widthSlider()),
+                _widthValueText(),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildShapesPanel(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget kindButton(IconData icon, String label, FolhaShapeKind kind) {
+      final selected = _pendingShapeKind == kind;
+      void onPressed() => setState(() => _pendingShapeKind = kind);
+      final labelWidget = Text(
+        label,
+        style: selected ? const TextStyle(fontWeight: FontWeight.bold) : null,
+      );
+      final button = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: selected
+              ? FilledButton.icon(
+                  onPressed: onPressed,
+                  icon: Icon(icon),
+                  label: labelWidget,
+                )
+              : FilledButton.tonalIcon(
+                  onPressed: onPressed,
+                  icon: Icon(icon),
+                  label: labelWidget,
+                ),
+        );
+      return _isLandscape(context)
+          ? SizedBox(width: double.infinity, child: button)
+          : Expanded(child: button);
+    }
+
+    if (_isLandscape(context)) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          kindButton(Icons.change_history, tr('Triângulo'), FolhaShapeKind.triangle),
+          kindButton(Icons.crop_square, tr('Quadrado'), FolhaShapeKind.square),
+          kindButton(Icons.circle_outlined, tr('Círculo'), FolhaShapeKind.circle),
+          kindButton(Icons.horizontal_rule, tr('Linha reta'), FolhaShapeKind.line),
+        ],
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            kindButton(
+                Icons.change_history,
+                tr('Triângulo'),
+                FolhaShapeKind.triangle,
+              ),
+              kindButton(
+                Icons.crop_square,
+                tr('Quadrado'),
+                FolhaShapeKind.square,
+              ),
+          ],
+        ),
+        Row(
+          children: [
+            kindButton(
+                Icons.circle_outlined,
+                tr('Círculo'),
+                FolhaShapeKind.circle,
+              ),
+              kindButton(
+                Icons.horizontal_rule,
+                tr('Linha reta'),
+                FolhaShapeKind.line,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Grupo Borda/Preenchimento do esboço: botão clicável que
+  /// alterna ter/não ter, e 3 cores — preto, última cor usada
+  /// e selecionar cor (roda).
+  Widget _shapeColorGroup(
+    BuildContext context, {
+    required String label,
+    required int? current,
+    required VoidCallback onToggle,
+    required void Function(int) onPick,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final lastUsed = _recentColors.firstWhere(
+      (c) => c != 0xFF000000,
+      orElse: () => 0xFF2E7D32,
+    );
+
+    Widget dot(int color) {
+      return GestureDetector(
+        onTap: () {
+          _registerColor(color);
+          onPick(color);
+        },
+        child: Container(
+          width: 22,
+          height: 22,
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          decoration: BoxDecoration(
+            color: Color(color),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: current == color ? scheme.primary : scheme.outline,
+              width: current == color ? 3 : 1,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final toggleButton = FilledButton.tonal(
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(0, 40),
+            textStyle: const TextStyle(fontSize: 13),
+            backgroundColor: current != null
+                ? scheme.primaryContainer
+                : null,
+            side: current != null
+                ? BorderSide(color: scheme.primary, width: 2)
+                : null,
+          ),
+          onPressed: onToggle,
+          child: Text(label),
+        );
+    final colorDots = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        dot(0xFF000000),
+        dot(0xFFFFFFFF),
+        dot(lastUsed),
+        GestureDetector(
+          onTap: () async {
+            final picked = await showColorWheelDialog(
+              context,
+              initialColor: Color(current ?? 0xFF000000),
+              title: label,
+            );
+            if (picked != null) {
+              _registerColor(picked.toARGB32());
+              onPick(picked.toARGB32());
+            }
+          },
+          child: Container(
+            width: 32,
+            height: 32,
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(current ?? 0xFF000000),
+              border: Border.all(color: scheme.outline),
+            ),
+            child: Icon(
+              Icons.palette_outlined,
+              size: 18,
+              color: Color(current ?? 0xFF000000).computeLuminance() > 0.5
+                  ? Colors.black
+                  : Colors.white,
+            ),
+          ),
+        ),
+      ],
+    );
+    if (_isLandscape(context)) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [toggleButton, const SizedBox(height: 4), colorDots],
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [toggleButton, colorDots],
+    );
+  }
+
 
   Widget _buildToolbar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -2553,8 +4085,8 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 _toolButton(Icons.draw_outlined, tr('Desenhar'), _FolhaTool.pen),
-                _toolButton(_eraserIcon, _eraserButtonLabel, _FolhaTool.eraser),
-                _toolButton(Icons.pan_tool_outlined, tr('Mover'), _FolhaTool.pan),
+                _toolButton(_eraserIcon, tr('Borracha'), _FolhaTool.eraser),
+                _toolButton(Icons.pan_tool_outlined, tr('Navegar'), _FolhaTool.pan),
                 _toolButton(Icons.touch_app, tr('Selecionar'), _FolhaTool.select),
                 _toolButton(Icons.text_fields, tr('Texto'), _FolhaTool.text),
                 _imageButton(),
@@ -2563,6 +4095,32 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             ),
           ),
           const SizedBox(height: 8),
+          // No Selecionar com item escolhido, as operações de
+          // seleção ocupam o lugar das cores e da espessura.
+          // Com o painel de formas aberto, as opções das formas
+          // ocupam esse mesmo lugar, sem pop-up.
+          // Altura fixa, a mesma das opções de desenho (cores +
+          // espessura): trocar de painel não muda a altura da
+          // barra nem faz a folha pular.
+          SizedBox(
+            height: 104 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 24,
+            child: _shapesPanelOpen
+                ? SingleChildScrollView(child: _buildShapesPanel(context))
+                : _tool == _FolhaTool.text
+                ? SingleChildScrollView(child: _buildTextPanel(context))
+                : _tool == _FolhaTool.pan
+                ? SingleChildScrollView(child: _buildViewsPanel(context))
+                : _tool == _FolhaTool.eraser
+                ? SingleChildScrollView(child: _buildEraserPanel(context))
+                : _tool == _FolhaTool.select && _selectedIds.isNotEmpty
+                ? SingleChildScrollView(
+                    child: _shapeConfigInSelection
+                        ? _buildShapeConfigInSelection(context)
+                        : _buildSelectionToolbar(context),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
           // A linha de cores + espessuras é mais larga que a tela do
           // celular (~470 px num aparelho de ~395 px): sem scroll ela
           // estourava 78 px à direita (RenderFlex overflow). Mesmo
@@ -2572,7 +4130,18 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                for (final c in _palette)
+                IconButton(
+                  tooltip: tr('Conta-gotas'),
+                  icon: Icon(
+                    Icons.colorize,
+                    color: _eyedropper
+                        ? Theme.of(context).colorScheme.primary
+                        : null,
+                  ),
+                  onPressed: () =>
+                      setState(() => _eyedropper = !_eyedropper),
+                ),
+                for (final c in _recentColors)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: _paletteColorChoice(c, scheme, target: 44),
@@ -2620,6 +4189,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
                 _widthValueText(),
               ],
             ),
+                    ],
+                  ),
+          ),
           ],
             ),
           ),
@@ -2632,8 +4204,9 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// cheio na cor primária, com o texto em negrito — e as outras ficam
   /// em tom suave, para dar para ver de relance qual está ativa.
   Widget _toolButton(IconData icon, String label, _FolhaTool tool) {
-    final selected = _tool == tool;
-    void onPressed() => _selectTool(tool);
+    final selected = _tool == tool && !_shapesPanelOpen;
+    void onPressed() =>
+        tool == _FolhaTool.pan ? _onNavigatePressed() : _selectTool(tool);
     final labelWidget = Text(
       label,
       style: selected
@@ -2657,13 +4230,29 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   }
 
   Widget _shapesButton() {
+    void onPressed() => setState(() {
+      _shapesPanelOpen = !_shapesPanelOpen;
+      if (_shapesPanelOpen) _landscapePanelOpen = true;
+    });
+    final label = Text(
+      tr('Formas'),
+      style: _shapesPanelOpen
+          ? const TextStyle(fontWeight: FontWeight.bold)
+          : null,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: FilledButton.tonalIcon(
-        onPressed: _showShapesSheet,
-        icon: const Icon(Icons.category_outlined),
-        label: Text(tr('Formas')),
-      ),
+      child: _shapesPanelOpen
+          ? FilledButton.icon(
+              onPressed: onPressed,
+              icon: const Icon(Icons.category_outlined),
+              label: label,
+            )
+          : FilledButton.tonalIcon(
+              onPressed: onPressed,
+              icon: const Icon(Icons.category_outlined),
+              label: label,
+            ),
     );
   }
 
@@ -2684,25 +4273,34 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   IconData get _eraserIcon => _eraserMode == _EraserMode.partial
       ? Icons.blur_linear
       : Icons.delete_outline;
-
-  String get _eraserModeLabel =>
-      tr(_eraserMode == _EraserMode.partial ? 'Só a parte' : 'Tudo');
-
-  String get _eraserButtonLabel => '${tr('Borracha')} · $_eraserModeLabel';
-
   /// Troca de ferramenta (vertical e trilho da horizontal usam a
   /// mesma). A borracha incorpora os antigos botões filhos: o
   /// primeiro toque seleciona a borracha no modo atual; tocar de
   /// novo, já com ela ativa, alterna entre apagar só uma parte e
   /// apagar tudo. O modo escolhido vale até alternar de novo.
+  void _onNavigatePressed() {
+    final now = DateTime.now();
+    if (_tool == _FolhaTool.pan &&
+        _lastNavigateTap != null &&
+        now.difference(_lastNavigateTap!) <
+            const Duration(milliseconds: 400)) {
+      setState(() => _chromeHidden = true);
+      _lastNavigateTap = null;
+      return;
+    }
+    _lastNavigateTap = now;
+    _selectTool(_FolhaTool.pan);
+  }
+
   void _selectTool(_FolhaTool tool) {
     setState(() {
-      if (tool == _FolhaTool.eraser && _tool == _FolhaTool.eraser) {
-        _eraserMode = _eraserMode == _EraserMode.partial
-            ? _EraserMode.whole
-            : _EraserMode.partial;
+      if (tool == _FolhaTool.eraser && _tool != _FolhaTool.eraser) {
+        _eraserMode = _EraserMode.partial;
       }
       _tool = tool;
+      _shapesPanelOpen = false;
+      _landscapePanelOpen = true;
+      _shapeConfigInSelection = false;
       _lassoPoints = const [];
     });
   }
@@ -2721,6 +4319,7 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
       behavior: HitTestBehavior.opaque,
       onTap: () => setState(() {
         _color = color;
+        _registerColor(color);
         _tool = _FolhaTool.pen;
       }),
       child: SizedBox(
@@ -2770,32 +4369,14 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             height: visual,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: _isCustomPenColor
-                  ? null
-                  : const SweepGradient(
-                      colors: [
-                        Color(0xFFFF0000),
-                        Color(0xFFFFFF00),
-                        Color(0xFF00FF00),
-                        Color(0xFF00FFFF),
-                        Color(0xFF0000FF),
-                        Color(0xFFFF00FF),
-                        Color(0xFFFF0000),
-                      ],
-                    ),
-              color: _isCustomPenColor ? Color(_color) : null,
-              border: _isCustomPenColor
-                  ? Border.all(color: scheme.primary, width: 3)
-                  : Border.all(color: scheme.outlineVariant),
+              color: Color(_color),
+              border: Border.all(color: scheme.outline),
             ),
             child: Icon(
-              _isCustomPenColor ? Icons.check : Icons.palette_outlined,
+              Icons.palette_outlined,
               size: iconSize,
-              color: _isCustomPenColor
-                  ? (ThemeData.estimateBrightnessForColor(Color(_color)) ==
-                            Brightness.dark
-                        ? Colors.white
-                        : Colors.black87)
+              color: Color(_color).computeLuminance() > 0.5
+                  ? Colors.black
                   : Colors.white,
             ),
           ),
@@ -2874,22 +4455,17 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
   /// salvar continuam no cabeçalho, como já estavam. No fim, fixo
   /// fora da rolagem, o botão Cor abre/fecha a faixa de opções.
   Widget _landscapeRail(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return EditorToolRail(
       // Fixo no fim do trilho, fora da rolagem: abrir/fechar a
       // faixa continua à vista mesmo com as ferramentas rolando.
       footer: EditorRailButton(
-        icon: Container(
-          width: 24,
-          height: 24,
-          decoration: BoxDecoration(
-            color: Color(_color),
-            shape: BoxShape.circle,
-            border: Border.all(color: scheme.outline),
-          ),
+        icon: Icon(
+          _landscapePanelOpen
+              ? Icons.visibility_off_outlined
+              : Icons.visibility_outlined,
         ),
-        label: tr('Cor'),
-        tooltip: '${tr('Cor')} · ${tr('Espessura')}',
+        label: tr(_landscapePanelOpen ? 'Ocultar' : 'Mostrar'),
+        tooltip: tr(_landscapePanelOpen ? 'Ocultar' : 'Mostrar'),
         selected: _landscapePanelOpen,
         onPressed: () =>
             setState(() => _landscapePanelOpen = !_landscapePanelOpen),
@@ -2898,32 +4474,32 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         EditorRailButton(
           icon: const Icon(Icons.draw_outlined),
           label: tr('Desenhar'),
-          selected: _tool == _FolhaTool.pen,
+          selected: _tool == _FolhaTool.pen && !_shapesPanelOpen,
           onPressed: () => _selectTool(_FolhaTool.pen),
         ),
         EditorRailButton(
           icon: Icon(_eraserIcon),
-          label: '${tr('Borracha')}\n$_eraserModeLabel',
-          tooltip: _eraserButtonLabel,
-          selected: _tool == _FolhaTool.eraser,
+          label: tr('Borracha'),
+          tooltip: tr('Borracha'),
+          selected: _tool == _FolhaTool.eraser && !_shapesPanelOpen,
           onPressed: () => _selectTool(_FolhaTool.eraser),
         ),
         EditorRailButton(
           icon: const Icon(Icons.pan_tool_outlined),
-          label: tr('Mover'),
-          selected: _tool == _FolhaTool.pan,
-          onPressed: () => _selectTool(_FolhaTool.pan),
+          label: tr('Navegar'),
+          selected: _tool == _FolhaTool.pan && !_shapesPanelOpen,
+          onPressed: _onNavigatePressed,
         ),
         EditorRailButton(
           icon: const Icon(Icons.touch_app),
           label: tr('Selecionar'),
-          selected: _tool == _FolhaTool.select,
+          selected: _tool == _FolhaTool.select && !_shapesPanelOpen,
           onPressed: () => _selectTool(_FolhaTool.select),
         ),
         EditorRailButton(
           icon: const Icon(Icons.text_fields),
           label: tr('Texto'),
-          selected: _tool == _FolhaTool.text,
+          selected: _tool == _FolhaTool.text && !_shapesPanelOpen,
           onPressed: () => _selectTool(_FolhaTool.text),
         ),
         EditorRailButton(
@@ -2934,7 +4510,11 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
         EditorRailButton(
           icon: const Icon(Icons.category_outlined),
           label: tr('Formas'),
-          onPressed: _showShapesSheet,
+          selected: _shapesPanelOpen,
+          onPressed: () => setState(() {
+          _shapesPanelOpen = !_shapesPanelOpen;
+          if (_shapesPanelOpen) _landscapePanelOpen = true;
+        }),
         ),
       ],
     );
@@ -2952,6 +4532,29 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
     final sectionTitle = theme.textTheme.titleSmall?.copyWith(
       fontWeight: FontWeight.bold,
     );
+    if (_shapesPanelOpen) {
+      return EditorRailSidePanel(
+        child: SingleChildScrollView(child: _buildShapesPanel(context)),
+      );
+    }
+    if (_tool == _FolhaTool.text) {
+      return EditorRailSidePanel(child: _buildTextPanel(context));
+    }
+    if (_tool == _FolhaTool.pan) {
+      return EditorRailSidePanel(child: _buildViewsPanel(context));
+    }
+    if (_tool == _FolhaTool.eraser) {
+      return EditorRailSidePanel(child: _buildEraserPanel(context));
+    }
+    if (_tool == _FolhaTool.select && _selectedIds.isNotEmpty) {
+      return EditorRailSidePanel(
+        child: SingleChildScrollView(
+          child: _shapeConfigInSelection
+              ? _buildShapeConfigInSelection(context)
+              : _buildSelectionToolbar(context),
+        ),
+      );
+    }
     return EditorRailSidePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2978,8 +4581,17 @@ class _FolhaEditorScreenState extends ConsumerState<FolhaEditorScreen>
             spacing: 4,
             runSpacing: 4,
             children: [
-              for (final c in _palette)
+              for (final c in _recentColors)
                 _paletteColorChoice(c, scheme, visual: 32, target: 44),
+              IconButton(
+                tooltip: tr('Conta-gotas'),
+                icon: Icon(
+                  Icons.colorize,
+                  color: _eyedropper ? scheme.primary : null,
+                ),
+                onPressed: () =>
+                    setState(() => _eyedropper = !_eyedropper),
+              ),
               Tooltip(
                 message: tr('Cor personalizada'),
                 child: _customColorChoice(
@@ -3134,7 +4746,16 @@ class _SelectionOverlayPainter extends CustomPainter {
       canvas.drawPath(path, outlinePaint);
     }
 
-    for (final id in selectedIds) {
+    // Grupo é um único item: só o quadrado do conjunto, sem
+    // contorno para cada elemento interno.
+    final isGroup =
+        selectedIds.length > 1 &&
+        document.groups.any(
+          (g) =>
+              g.memberIds.length == selectedIds.length &&
+              g.memberIds.every(selectedIds.contains),
+        );
+    for (final id in isGroup ? const <String>{} : selectedIds) {
       final element = document.elementById(id);
       if (element == null) continue;
       if (element is FolhaTextElement) {
@@ -3155,17 +4776,31 @@ class _SelectionOverlayPainter extends CustomPainter {
         ]);
       } else if (element is FolhaShapeElement) {
         final shape = element.shape;
+        if (shape.kind == FolhaShapeKind.line) {
+          // Linha reta: só os dois pontos das extremidades,
+          // sem linha de seleção por cima.
+        } else {
+          outlineCorners([
+            _shapeCorner(shape, -1, -1),
+            _shapeCorner(shape, 1, -1),
+            _shapeCorner(shape, 1, 1),
+            _shapeCorner(shape, -1, 1),
+          ]);
+        }
+      } else if (element is FolhaStrokeElement) {
+        final rect = element.stroke.bounds;
         outlineCorners([
-          _shapeCorner(shape, -1, -1),
-          _shapeCorner(shape, 1, -1),
-          _shapeCorner(shape, 1, 1),
-          _shapeCorner(shape, -1, 1),
+          rect.topLeft,
+          rect.topRight,
+          rect.bottomRight,
+          rect.bottomLeft,
         ]);
       }
     }
-    if (selectedIds.length != 1) return;
-    final element = document.elementById(selectedIds.single);
-    if (element == null) return;
+    final element = selectedIds.length == 1
+        ? document.elementById(selectedIds.single)
+        : null;
+    if (selectedIds.length == 1 && element == null) return;
     const radius = 15.0;
     final scale = matrix.getMaxScaleOnAxis();
 
@@ -3205,7 +4840,16 @@ class _SelectionOverlayPainter extends CustomPainter {
         ..strokeJoin = ui.StrokeJoin.round
         ..style = ui.PaintingStyle.stroke;
       final r = radius * 0.52;
-      if (kind == _SelectionHandle.stretchH ||
+      if (kind == _SelectionHandle.endpointA ||
+          kind == _SelectionHandle.endpointB) {
+        canvas.drawCircle(
+          center,
+          3.5,
+          ui.Paint()
+            ..color = blue
+            ..isAntiAlias = true,
+        );
+      } else if (kind == _SelectionHandle.stretchH ||
           kind == _SelectionHandle.stretchV) {
         // Seta dupla horizontal ou vertical.
         final horizontal = kind == _SelectionHandle.stretchH;
@@ -3254,8 +4898,59 @@ class _SelectionOverlayPainter extends CustomPainter {
     }
 
     final gap = (radius * 2 + 8) / (scale <= 0 ? 1 : scale);
+    if (selectedIds.length > 1) {
+      ui.Rect? bounds;
+      for (final id in selectedIds) {
+        final el = document.elementById(id);
+        if (el == null) continue;
+        final rect = switch (el) {
+          FolhaStrokeElement(:final stroke) => stroke.bounds,
+          FolhaTextElement(:final box) => textBoxBounds(box),
+          FolhaImageElement(:final image) => imageBounds(image),
+          FolhaShapeElement(:final shape) => shapeBounds(shape),
+        };
+        bounds = bounds == null ? rect : bounds.expandToInclude(rect);
+      }
+      if (bounds == null) return;
+      final rect = bounds;
+      outlineCorners([
+        rect.topLeft,
+        rect.topRight,
+        rect.bottomRight,
+        rect.bottomLeft,
+      ]);
+      drawHandle(rect.bottomRight, kind: _SelectionHandle.resize);
+      drawHandle(rect.centerRight, kind: _SelectionHandle.stretchH);
+      drawHandle(rect.bottomCenter, kind: _SelectionHandle.stretchV);
+      final rotatePos = rect.topCenter + ui.Offset(0, -gap);
+      canvas.drawLine(
+        _toScreen(rect.topCenter),
+        _toScreen(rotatePos),
+        outlinePaint,
+      );
+      drawHandle(rotatePos, kind: _SelectionHandle.rotate);
+      return;
+    }
     if (element is FolhaTextElement) {
-      drawHandle(textBoxBounds(element.box).bottomRight, kind: _SelectionHandle.resize);
+      final box = element.box;
+      final rect = textBoxBounds(box);
+      ui.Offset corner(double sx, double sy) =>
+          rect.center +
+          _rotateOffset(
+            ui.Offset(sx * rect.width / 2, sy * rect.height / 2),
+            box.rotation,
+          );
+      drawHandle(corner(1, 1), kind: _SelectionHandle.resize);
+      drawHandle(corner(1, 0), kind: _SelectionHandle.stretchH);
+      drawHandle(corner(0, 1), kind: _SelectionHandle.stretchV);
+      final rotatePos =
+          corner(0, -1) + _rotateOffset(ui.Offset(0, -gap), box.rotation);
+      canvas.drawLine(
+        _toScreen(corner(0, -1)),
+        _toScreen(rotatePos),
+        outlinePaint,
+      );
+      drawHandle(rotatePos, kind: _SelectionHandle.rotate);
     } else if (element is FolhaImageElement) {
       final image = element.image;
       drawHandle(_imageCorner(image, 1, 1), kind: _SelectionHandle.resize);
@@ -3268,8 +4963,26 @@ class _SelectionOverlayPainter extends CustomPainter {
         outlinePaint,
       );
       drawHandle(rotatePos, kind: _SelectionHandle.rotate);
+    } else if (element is FolhaStrokeElement) {
+      final rect = element.stroke.bounds;
+      drawHandle(rect.bottomRight, kind: _SelectionHandle.resize);
+      drawHandle(rect.centerRight, kind: _SelectionHandle.stretchH);
+      drawHandle(rect.bottomCenter, kind: _SelectionHandle.stretchV);
+      final rotatePos = rect.topCenter + ui.Offset(0, -gap);
+      canvas.drawLine(
+        _toScreen(rect.topCenter),
+        _toScreen(rotatePos),
+        outlinePaint,
+      );
+      drawHandle(rotatePos, kind: _SelectionHandle.rotate);
     } else if (element is FolhaShapeElement) {
       final shape = element.shape;
+      if (shape.kind == FolhaShapeKind.line) {
+        final (a, b) = _lineEndpoints(shape);
+        drawHandle(a, kind: _SelectionHandle.endpointA);
+        drawHandle(b, kind: _SelectionHandle.endpointB);
+        return;
+      }
       drawHandle(_shapeCorner(shape, 1, 1), kind: _SelectionHandle.resize);
       drawHandle(_shapeCorner(shape, 1, 0), kind: _SelectionHandle.stretchH);
       drawHandle(_shapeCorner(shape, 0, 1), kind: _SelectionHandle.stretchV);

@@ -74,6 +74,8 @@ class _ColorWheelState extends State<ColorWheel> {
   /// dele (o Column pode centralizar o disco, então a origem do
   /// widget inteiro não serve).
   final _wheelKey = GlobalKey();
+  final _hexController = TextEditingController();
+  bool _editingHex = false;
   late HSVColor _hsv;
 
   Color get _color => _hsv.toColor();
@@ -82,6 +84,50 @@ class _ColorWheelState extends State<ColorWheel> {
   void initState() {
     super.initState();
     _hsv = HSVColor.fromColor(widget.initialColor);
+    _hexController.text = colorToHex(_color);
+  }
+
+  @override
+  void dispose() {
+    _hexController.dispose();
+    super.dispose();
+  }
+
+  Color? _parseTypedColor(String text) {
+    final raw = text.trim().replaceAll('#', '');
+    if (RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(raw)) {
+      return Color(0xFF000000 | int.parse(raw, radix: 16));
+    }
+    final parts = raw
+        .split(RegExp(r'[,; ]+'))
+        .where((part) => part.isNotEmpty)
+        .toList();
+    if (parts.length == 3) {
+      final values = parts.map(int.tryParse).toList();
+      if (values.every((v) => v != null && v >= 0 && v <= 255)) {
+        return Color.fromARGB(255, values[0]!, values[1]!, values[2]!);
+      }
+    }
+    return null;
+  }
+
+  /// Aplica a cor digitada assim que ela fica válida, ainda
+  /// durante a digitação: tocar em "Escolher" sem confirmar pelo
+  /// teclado não pode perder a cor que já está escrita no campo.
+  void _onTypedColorChanged(String text) {
+    final parsed = _parseTypedColor(text);
+    if (parsed == null) return;
+    _update(HSVColor.fromColor(parsed));
+  }
+
+  void _applyTypedColor(String text) {
+    final parsed = _parseTypedColor(text);
+    if (parsed == null) {
+      _hexController.text = colorToHex(_color);
+      return;
+    }
+    _update(HSVColor.fromColor(parsed));
+    _finishSelection();
   }
 
   @override
@@ -89,6 +135,7 @@ class _ColorWheelState extends State<ColorWheel> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialColor != oldWidget.initialColor) {
       _hsv = HSVColor.fromColor(widget.initialColor);
+      if (!_editingHex) _hexController.text = colorToHex(_color);
     }
   }
 
@@ -116,6 +163,7 @@ class _ColorWheelState extends State<ColorWheel> {
   void _update(HSVColor hsv) {
     if (hsv == _hsv) return;
     setState(() => _hsv = hsv);
+    if (!_editingHex) _hexController.text = colorToHex(_color);
     widget.onChanged?.call(_color);
   }
 
@@ -185,11 +233,23 @@ class _ColorWheelState extends State<ColorWheel> {
                 ),
               ),
               const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  colorToHex(_color),
+              SizedBox(
+                width: 110,
+                child: TextField(
                   key: const Key('color_wheel_hex'),
+                  controller: _hexController,
                   style: Theme.of(context).textTheme.titleMedium,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    border: UnderlineInputBorder(),
+                  ),
+                  onTap: () => _editingHex = true,
+                  onChanged: _onTypedColorChanged,
+                  onSubmitted: (text) {
+                    _editingHex = false;
+                    _applyTypedColor(text);
+                  },
+                  onEditingComplete: () => _editingHex = false,
                 ),
               ),
             ],

@@ -40,6 +40,31 @@ void main() {
     );
   });
 
+  test('risco de borracha em curva sobrevive ao manifesto', () {
+    final doc = FolhaDocument(
+      strokes: [
+        FolhaStroke(
+          points: [const ui.Offset(0, 0), const ui.Offset(100, 0)],
+          color: 0xFF000000,
+          width: 24,
+          erasures: [
+            FolhaErasePath(
+              points: [
+                const ui.Offset(10, -5),
+                const ui.Offset(50, 5),
+                const ui.Offset(90, -5),
+              ],
+              radius: 2,
+            ),
+          ],
+        ),
+      ],
+    );
+    final decoded = FolhaDocument.fromManifestString(doc.toManifestString());
+    expect(decoded.strokes.single.erasures.single.radius, 2);
+    expect(decoded.strokes.single.erasures.single.points, hasLength(3));
+  });
+
   test('folha antiga sem formas abre igual', () {
     final decoded = FolhaDocument.fromManifestString(
       '{"version":1,"strokes":[],"texts":[],"images":[]}',
